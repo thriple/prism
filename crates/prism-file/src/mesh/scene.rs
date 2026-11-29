@@ -36,6 +36,7 @@ pub fn structured(asm: &Assembly, o: &ExportOptions, name: &str, visible_only: b
         visible_only,
         scene: Scene::default(),
         meshes: BTreeMap::new(),
+        node_of: BTreeMap::new(),
     };
     let mut roots = Vec::new();
     let mut names = Names::default();
@@ -50,6 +51,7 @@ pub fn structured(asm: &Assembly, o: &ExportOptions, name: &str, visible_only: b
     }
     roots.extend(b.children(ROOT, None, &mut names));
     b.scene.roots = roots;
+    b.joints();
     b.scene
 }
 
@@ -84,6 +86,9 @@ struct Builder<'a> {
     scene: Scene,
     /// A definition's mesh, per material shown on its Default faces.
     meshes: BTreeMap<(DefId, Option<MaterialId>), Option<usize>>,
+    /// Each exported instance's node (the first, for a component's
+    /// instance reached more than once).
+    node_of: BTreeMap<InstanceId, usize>,
 }
 
 impl Builder<'_> {
@@ -140,6 +145,20 @@ impl Builder<'_> {
         if !tags.is_empty() {
             extras["prism"]["tags"] = json!(tags);
         }
+        // A wheel's built-in hinge (brief 57): its axle, in its own axes.
+        if let Some(w) = self.asm.wheel(inst.def) {
+            let axis = frame(self.o) * DVec3::X;
+            extras["prism"]["joint"] = json!({
+                "kind": "hinge",
+                "space": "local",
+                "anchor": [0.0, 0.0, 0.0],
+                "axis": [axis.x, axis.y, axis.z],
+            });
+            extras["prism"]["wheel"] = json!({
+                "radius": w.tire.radius / self.o.unit.metres(),
+                "width": w.tire.width / self.o.unit.metres(),
+            });
+        }
         let at = self.push(Node {
             name: names.unique(&base),
             matrix: Some(matrix(&inst.transform, self.o)),
@@ -147,10 +166,51 @@ impl Builder<'_> {
             children: Vec::new(),
             extras: Some(extras),
         });
+        self.node_of.entry(id).or_insert(at);
         let mut inner = Names::default();
         let children = self.children(inst.def, paint, &mut inner);
         self.scene.nodes[at].children = children;
         at
+    }
+
+    /// Hinge and Slide joints (Fit & Mechanisms part 1), each on its first
+    /// part's node, naming the other part's node: the axis in the file's
+    /// frame and unit, in the world, and the limits (radians for a hinge,
+    /// the file's unit for a slide), laid out like the Khronos physics
+    /// draft's joint. Joints whose parts were not exported are left out.
+    fn joints(&mut self) {
+        let r = frame(self.o);
+        let unit = self.o.unit.metres();
+        for j in self.asm.joints().0.values() {
+            let (Some(&a), Some(&b)) = (self.node_of.get(&j.a), self.node_of.get(&j.b)) else {
+                continue;
+            };
+            let (kind, k) = match j.kind {
+                prism_doc::JointKind::Hinge => ("hinge", 1.0),
+                prism_doc::JointKind::Slide => ("slide", 1.0 / unit),
+            };
+            let o = r * j.axis_origin / unit;
+            let d = r * j.axis_dir;
+            let mut joint = json!({
+                "kind": kind,
+                "space": "world",
+                "anchor": [o.x, o.y, o.z],
+                "axis": [d.x, d.y, d.z],
+                "other": self.scene.nodes[b].name,
+            });
+            if let Some(m) = j.min {
+                joint["min"] = json!(m * k);
+            }
+            if let Some(m) = j.max {
+                joint["max"] = json!(m * k);
+            }
+            if j.stopped {
+                joint["stopped"] = json!(true);
+            }
+            if let Some(e) = self.scene.nodes[a].extras.as_mut() {
+                e["prism"]["joint"] = joint;
+            }
+        }
     }
 
     /// `def`'s own geometry as a mesh in its own coordinates (None when it

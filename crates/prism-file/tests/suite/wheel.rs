@@ -142,3 +142,88 @@ fn a_wheel_is_kept_by_the_file() {
     );
     let _ = ROOT;
 }
+
+// ---------- for Beverly (part 7) ----------
+
+fn glb() -> prism_file::mesh::ExportOptions {
+    prism_file::mesh::ExportOptions {
+        unit: prism_math::LengthUnit::Metres,
+        ..prism_file::mesh::ExportOptions::for_format(prism_file::mesh::Format::Glb)
+    }
+}
+
+#[test]
+fn a_wheels_node_carries_its_hinge_for_game_engines() {
+    let (mut d, t) = tread();
+    d.run(Command::MakeWheel { tread: t });
+    let s = prism_file::mesh::structured(d.assembly(), &glb(), "Car", true);
+    let wheel = s
+        .nodes
+        .iter()
+        .find(|n| n.name.starts_with("Wheel"))
+        .expect("a wheel node");
+    let j = &wheel.extras.as_ref().unwrap()["prism"]["joint"];
+    assert_eq!(j["kind"], "hinge");
+    assert_eq!(j["space"], "local");
+    assert_eq!(j["axis"], serde_json::json!([1.0, 0.0, 0.0]));
+    // It survives the file: written and read back.
+    let bytes = prism_file::mesh::gltf::write_scene(&s);
+    let back = prism_file::mesh::read_structured(&bytes).expect("reads");
+    let wheel = back
+        .nodes
+        .iter()
+        .find(|n| n.name.starts_with("Wheel"))
+        .unwrap();
+    assert_eq!(
+        wheel.extras.as_ref().unwrap()["prism"]["joint"]["kind"],
+        "hinge"
+    );
+}
+
+#[test]
+fn a_door_hinge_is_written_on_its_part_naming_the_other() {
+    let mut d = Document::new();
+    for x in [0.0, 2.0] {
+        d.run(Command::AddPrimitive {
+            primitive: Primitive::Box {
+                w: 1.0,
+                d: 1.0,
+                h: 1.0,
+            },
+            at: DVec3::X * x,
+        });
+    }
+    let ids: Vec<InstanceId> = d.assembly().root().instances.keys().copied().collect();
+    d.run(Command::AddJoint {
+        kind: prism_doc::JointKind::Hinge,
+        a: ids[0],
+        b: ids[1],
+        origin: DVec3::new(1.0, 0.0, 0.0),
+        dir: DVec3::Z,
+    });
+    let id = *d.assembly().joints().0.keys().next().unwrap();
+    d.run(Command::SetJointBound {
+        id,
+        max: true,
+        value: Some(1.5),
+    });
+    let s = prism_file::mesh::structured(d.assembly(), &glb(), "Yard", true);
+    let with: Vec<_> = s
+        .nodes
+        .iter()
+        .filter(|n| {
+            n.extras
+                .as_ref()
+                .is_some_and(|e| !e["prism"]["joint"].is_null())
+        })
+        .collect();
+    assert_eq!(with.len(), 1);
+    let j = &with[0].extras.as_ref().unwrap()["prism"]["joint"];
+    assert_eq!(j["kind"], "hinge");
+    assert_eq!(j["max"], 1.5);
+    assert!(j["min"].is_null());
+    // Y up: Prism's blue axis is the file's Y.
+    assert_eq!(j["axis"], serde_json::json!([0.0, 1.0, 0.0]));
+    let other = j["other"].as_str().unwrap();
+    assert!(s.nodes.iter().any(|n| n.name == other) && other != with[0].name);
+}
