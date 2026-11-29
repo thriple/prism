@@ -393,6 +393,12 @@ pub enum Command {
         mode: prism_ops::text::TextMode,
         at: DAffine3,
     },
+    /// A new instance of a component already in the document, placed by
+    /// `at` (the Components window's Place, brief 57 part 1).
+    AddInstance {
+        def: DefId,
+        at: DAffine3,
+    },
     /// A new group made as a primitive (Shapes & Placement part 4), its
     /// base middle at `at`, standing along `z` of the world.
     AddPrimitive {
@@ -891,6 +897,7 @@ impl Command {
             Command::DeleteSection { .. } => "Delete Section Plane",
             Command::AddText { .. } => "Text",
             Command::AddPrimitive { primitive, .. } => primitive.name(),
+            Command::AddInstance { .. } => "Place Component",
             Command::SetPrimitive { .. } => "Resize Primitive",
             Command::AddDimension { .. } => "Dimension",
             Command::MoveDimension { .. } => "Move Dimension",
@@ -1215,6 +1222,10 @@ impl Command {
                 clip: clip.clone(),
                 at: *to_local * *at,
             },
+            Command::AddInstance { def, at } => Command::AddInstance {
+                def: *def,
+                at: *to_local * *at,
+            },
             Command::IntersectWith { others } => {
                 let mut others = others.clone();
                 transform::affine(&mut others, to_local);
@@ -1269,6 +1280,9 @@ impl Command {
             }
             Command::AddPrimitive { primitive, at } => {
                 asm.add_primitive(ctx, *primitive, DAffine3::from_translation(*at));
+            }
+            Command::AddInstance { def, at } => {
+                asm.add_instance(ctx, *def, *at);
             }
             Command::AddHole { spec, frame, body } => {
                 let _ = asm.add_hole(ctx, *spec, *frame, *body);
@@ -1935,6 +1949,7 @@ impl Command {
             | Command::SetLocked { .. }
             | Command::AddText { .. }
             | Command::AddPrimitive { .. }
+            | Command::AddInstance { .. }
             | Command::AddHole { .. }
             | Command::SetPrimitive { .. }
             | Command::Taper { .. }

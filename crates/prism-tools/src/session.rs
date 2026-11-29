@@ -296,6 +296,11 @@ pub enum Input {
     Loft {
         op: LoftOp,
     },
+    /// The Components window's Place: a new instance of this component
+    /// follows the cursor (brief 57 part 1).
+    Place {
+        def: prism_doc::DefId,
+    },
     Tool {
         id: String,
     },
@@ -1599,6 +1604,7 @@ impl Session {
             Input::Round { op } => self.round_set(*op),
             Input::Shell { op } => self.shell_set(*op),
             Input::Loft { op } => self.loft_set(*op),
+            Input::Place { def } => self.place_start(*def),
             Input::AltTap => self.toggle_loop(),
             Input::ShiftUp => {
                 self.shift_held = false;

@@ -52,6 +52,7 @@ mod sweep;
 mod taper;
 mod texture;
 mod thresholds;
+mod tire;
 mod trim;
 mod trimmed;
 mod validate;

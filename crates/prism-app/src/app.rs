@@ -162,6 +162,9 @@ struct App {
     start_file: Option<String>,
     /// The model version Model Health last checked.
     health_version: Option<u64>,
+    /// The tab and model version the Components window's pictures were
+    /// last checked at.
+    thumbs_seen: Option<(usize, u64)>,
     /// The model version the Solids window's rows were made for.
     solids_version: Option<u64>,
     /// Screenshots the assistant asked for, taken after the next frame.
@@ -214,6 +217,7 @@ impl App {
             tab_actions: Vec::new(),
             start_file,
             health_version: None,
+            thumbs_seen: None,
             solids_version: None,
             shots: Vec::new(),
         }
@@ -379,6 +383,29 @@ impl App {
         let mut health_version = self.health_version;
         let mut solids_version = self.solids_version;
         chrome.viewport_texture = gpu.viewport_texture();
+        // The Components window's pictures: checked when the model
+        // changed, one drawn a frame until all show what they should.
+        if chrome.components.is_some() {
+            let s = &viewport.session;
+            let seen = (active_tab, s.version());
+            if self.thumbs_seen != Some(seen) {
+                let rows = s.component_rows();
+                let defs = rows.iter().map(|r| r.0.0).collect();
+                gpu.keep_thumbs(&defs);
+                let stale = rows.iter().find_map(|(d, ..)| {
+                    let m = s.component_model(*d)?;
+                    (!gpu.thumb_current(d.0, &m)).then_some((d.0, m))
+                });
+                match stale {
+                    Some((d, m)) => {
+                        gpu.draw_thumb(d, &m, &s.style);
+                        window.request_redraw();
+                    }
+                    None => self.thumbs_seen = Some(seen),
+                }
+            }
+            chrome.component_pictures = gpu.thumb_ids();
+        }
         viewport.session.reduce_motion = motion.reduce_motion;
         let mut viewport_px = [1u32, 1u32];
         let output = self.egui_ctx.run_ui(raw_input, |ui| {
@@ -405,6 +432,11 @@ impl App {
                 .collect();
             for op in std::mem::take(&mut chrome.component_ops) {
                 match op {
+                    crate::chrome::ComponentOp::Place(d) => {
+                        viewport.drive(prism_tools::Input::Place {
+                            def: prism_doc::DefId(d),
+                        });
+                    }
                     crate::chrome::ComponentOp::Select(d) => {
                         viewport.session.select_component(prism_doc::DefId(d));
                     }

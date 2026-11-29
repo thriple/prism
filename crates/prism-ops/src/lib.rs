@@ -47,6 +47,7 @@ pub mod sweep;
 pub mod taper;
 pub mod text;
 pub mod thicken;
+pub mod tire;
 pub mod transform;
 pub mod trim;
 pub mod validate;

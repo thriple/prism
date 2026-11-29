@@ -491,6 +491,12 @@ impl Session {
             .collect()
     }
 
+    /// A component's geometry and everything inside it, in its own axes
+    /// (the Components window's picture).
+    pub fn component_model(&self, def: prism_doc::DefId) -> Option<prism_topo::Model> {
+        self.doc.assembly().def_flattened(def)
+    }
+
     /// Select every instance of a component in the open group.
     pub fn select_component(&mut self, def: prism_doc::DefId) {
         let asm = self.doc.assembly();

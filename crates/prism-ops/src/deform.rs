@@ -163,6 +163,18 @@ pub fn refusal(model: &Model, d: &Deform) -> Option<&'static str> {
     deform(&mut m, d).err()
 }
 
+/// Any smooth map of a whole model, refit the same way as a deform: where
+/// each point goes, where the shape would fold through itself, and the
+/// lines across which the map is only joined, not smooth (planes square
+/// to `axis` at these heights from `origin`), where the fit may crease.
+pub(crate) struct Warp<'a> {
+    pub map: &'a dyn Fn(DVec3) -> DVec3,
+    pub folds: &'a dyn Fn(DVec3, f64) -> bool,
+    pub origin: DVec3,
+    pub axis: DVec3,
+    pub creases: Vec<f64>,
+}
+
 /// Bend, twist or taper every vertex, edge and face of `model` by `d`.
 /// Nothing changes when refused.
 pub fn deform(model: &mut Model, d: &Deform) -> Result<(), &'static str> {
@@ -177,6 +189,26 @@ pub fn deform(model: &mut Model, d: &Deform) -> Result<(), &'static str> {
     if d.is_identity() {
         return Ok(());
     }
+    let map = |p: DVec3| d.map(p);
+    let folds = |p: DVec3, m: f64| d.folds(p, m);
+    let w = Warp {
+        map: &map,
+        folds: &folds,
+        origin: d.origin,
+        axis: d.axis(),
+        creases: if d.kind == DeformKind::Bend {
+            vec![d.low, d.high]
+        } else {
+            Vec::new()
+        },
+    };
+    warp(model, &w)
+}
+
+/// Move every vertex, edge and face of `model` by `w`, refit within a
+/// tenth of the tolerance. Nothing changes when refused.
+pub(crate) fn warp(model: &mut Model, w: &Warp) -> Result<(), &'static str> {
+    let d = w;
     let tol = model.tol();
     let eps = tol.dist * 0.1;
     if model.faces().any(|(_, f)| match &f.surface {
@@ -192,7 +224,7 @@ pub fn deform(model: &mut Model, d: &Deform) -> Result<(), &'static str> {
         .edges()
         .map(|(id, e)| {
             let (pa, pb) = (model.vertex(e.a), model.vertex(e.b));
-            if (0..=8).any(|i| d.folds(e.curve.point(pa, pb, i as f64 / 8.0), tol.dist)) {
+            if (0..=8).any(|i| (d.folds)(e.curve.point(pa, pb, i as f64 / 8.0), tol.dist)) {
                 return Err(FOLD);
             }
             refit_edge(&e.curve, pa, pb, d, eps).map(|c| (id, c))
@@ -204,7 +236,7 @@ pub fn deform(model: &mut Model, d: &Deform) -> Result<(), &'static str> {
         .collect::<Result<_, _>>()?;
 
     let before = model.clone();
-    let moved: Vec<_> = model.vertices().map(|(v, p)| (v, d.map(p))).collect();
+    let moved: Vec<_> = model.vertices().map(|(v, p)| (v, (d.map)(p))).collect();
     for (v, p) in moved {
         model.set_vertex(v, p);
     }
@@ -227,10 +259,10 @@ fn refit_edge(
     curve: &Curve,
     pa: DVec3,
     pb: DVec3,
-    d: &Deform,
+    d: &Warp,
     eps: f64,
 ) -> Result<Curve, &'static str> {
-    let along = |t: f64| d.map(curve.point(pa, pb, t));
+    let along = |t: f64| (d.map)(curve.point(pa, pb, t));
     let (a, b) = (along(0.0), along(1.0));
     let samples = || (1..16).map(|i| i as f64 / 16.0);
     match curve {
@@ -238,7 +270,7 @@ fn refit_edge(
             return Ok(Curve::Line);
         }
         Curve::Arc { centre, .. } => {
-            let c = d.map(*centre);
+            let c = (d.map)(*centre);
             let r = a.distance(c);
             let n = (a - c).cross(along(0.25) - c).normalize_or_zero();
             let on = |p: DVec3| (p.distance(c) - r).abs() <= eps && (p - c).dot(n).abs() <= eps;
@@ -268,14 +300,14 @@ fn refit_edge(
                 .filter(|x| *x > prism_math::tol::PARAM && *x < 1.0 - prism_math::tol::PARAM),
         );
     }
-    if d.kind == DeformKind::Bend {
-        let ax = d.axis();
+    if !d.creases.is_empty() {
+        let ax = d.axis;
         let height = |t: f64| (curve.point(pa, pb, t) - d.origin).dot(ax);
         const N: usize = 64;
         for i in 0..N {
             let (t0, t1) = (i as f64 / N as f64, (i + 1) as f64 / N as f64);
             let (h0, h1) = (height(t0), height(t1));
-            for end in [d.low, d.high] {
+            for &end in &d.creases {
                 // On or across it (a sample can land exactly on an end).
                 if (h0 - end) * (h1 - end) <= 0.0 && h0 != h1 {
                     let t = t0 + (t1 - t0) * (end - h0) / (h1 - h0);
@@ -300,7 +332,7 @@ fn refit_edge(
 
 /// The face's surface, deformed: still a plane where it is flat within
 /// `eps`, else a NURBS patch within `eps` that its deformed edges lie on.
-fn refit_face(model: &Model, f: &Face, d: &Deform, eps: f64) -> Result<Surface, &'static str> {
+fn refit_face(model: &Model, f: &Face, d: &Warp, eps: f64) -> Result<Surface, &'static str> {
     let tol = model.tol();
     match &f.surface {
         Surface::Plane(pl) => {
@@ -309,7 +341,7 @@ fn refit_face(model: &Model, f: &Face, d: &Deform, eps: f64) -> Result<Surface, 
             // from straight to curved) are lines straight across, where
             // the fit can crease.
             let canonical = pl.frame();
-            let along = d.axis() - canonical.normal * d.axis().dot(canonical.normal);
+            let along = d.axis - canonical.normal * d.axis.dot(canonical.normal);
             let frame = if along.length() > 1e-9 {
                 let v = along.normalize();
                 prism_math::plane::Frame {
@@ -335,23 +367,23 @@ fn refit_face(model: &Model, f: &Face, d: &Deform, eps: f64) -> Result<Surface, 
                 .flat_map(|i| (0..=6).map(move |j| (i as f64 / 6.0, j as f64 / 6.0)))
                 .map(|(s, t)| at(s, t))
                 .collect();
-            if grid.iter().any(|p| d.folds(*p, tol.dist)) {
+            if grid.iter().any(|p| (d.folds)(*p, tol.dist)) {
                 return Err(FOLD);
             }
             // Which way the face looks once deformed: its own normal,
             // carried along.
             let middle = at(0.5, 0.5);
             let step = tol.dist * 100.0;
-            let looks = d.map(middle + pl.normal * step) - d.map(middle);
+            let looks = (d.map)(middle + pl.normal * step) - (d.map)(middle);
 
             let outer: Vec<DVec3> = loops
                 .first()
-                .map_or_else(Vec::new, |l| l.iter().map(|p| d.map(*p)).collect());
+                .map_or_else(Vec::new, |l| l.iter().map(|p| (d.map)(*p)).collect());
             let everything = loops
                 .iter()
                 .flatten()
-                .map(|p| d.map(*p))
-                .chain(grid.iter().map(|p| d.map(*p)));
+                .map(|p| (d.map)(*p))
+                .chain(grid.iter().map(|p| (d.map)(*p)));
             if let Some(q) = Plane::fit(&outer, &tol) {
                 let mut all = everything;
                 if all.all(|p| (p - q.origin).dot(q.normal).abs() <= eps) {
@@ -363,15 +395,16 @@ fn refit_face(model: &Model, f: &Face, d: &Deform, eps: f64) -> Result<Surface, 
                     return Ok(Surface::Plane(Plane::new(q.origin, n)));
                 }
             }
-            let g = |s: f64, t: f64| d.map(at(s, t));
+            let g = |s: f64, t: f64| (d.map)(at(s, t));
             // Height along the axis is a function of t alone in this frame.
             let mut across = vec![0.0, 1.0];
             let mut corner = Vec::new();
-            if d.kind == DeformKind::Bend {
-                let height = |t: f64| (at(0.0, t) - d.origin).dot(d.axis());
+            if !d.creases.is_empty() {
+                let height = |t: f64| (at(0.0, t) - d.origin).dot(d.axis);
                 let (h0, h1) = (height(0.0), height(1.0));
                 if (h1 - h0).abs() > 1e-12 {
-                    corner = [d.low, d.high]
+                    corner = d
+                        .creases
                         .iter()
                         .map(|end| (end - h0) / (h1 - h0))
                         .filter(|x| {
@@ -398,7 +431,7 @@ fn refit_face(model: &Model, f: &Face, d: &Deform, eps: f64) -> Result<Surface, 
             let at = |a: f64, b: f64| s.eval(u0 + (u1 - u0) * a, v0 + (v1 - v0) * b);
             if (0..=6)
                 .flat_map(|i| (0..=6).map(move |j| (i as f64 / 6.0, j as f64 / 6.0)))
-                .any(|(a, b)| d.folds(at(a, b), tol.dist))
+                .any(|(a, b)| (d.folds)(at(a, b), tol.dist))
             {
                 return Err(FOLD);
             }
@@ -417,7 +450,7 @@ fn refit_face(model: &Model, f: &Face, d: &Deform, eps: f64) -> Result<Surface, 
                 out
             };
             let creases = [crease(0, u0, u1), crease(1, v0, v1)];
-            let g = |a: f64, b: f64| d.map(at(a, b));
+            let g = |a: f64, b: f64| (d.map)(at(a, b));
             let surface = crate::thicken::fit_unit(&g, &creases, eps).ok_or(FAILED)?;
             Ok(Surface::Nurbs(Patch {
                 flipped: p.flipped,

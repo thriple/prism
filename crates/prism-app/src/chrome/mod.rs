@@ -125,6 +125,8 @@ pub struct Chrome {
     pub component_rows: Vec<components::ComponentRow>,
     /// What the Components window asked for, for the app to pass on.
     pub component_ops: Vec<components::ComponentOp>,
+    /// Each component's picture, once drawn (brief 57 part 1).
+    pub component_pictures: std::collections::BTreeMap<u32, egui::TextureId>,
     /// Outliner, Entity Info and Tags: which are open, their data, and
     /// what they asked for.
     pub(crate) panels: panels::Panels,
@@ -234,6 +236,7 @@ impl Chrome {
             features_open: false,
             components: None,
             component_rows: Vec::new(),
+            component_pictures: Default::default(),
             component_ops: Vec::new(),
             panels: Default::default(),
             panel_data: Default::default(),

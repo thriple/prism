@@ -4802,6 +4802,62 @@ fn copy_then_paste_follows_the_cursor_and_a_click_places_it() {
     assert_eq!(d.s.document().assembly().root().instances.len(), 1);
 }
 
+// ---------- Wheel Designer part 1 (brief 57): placing a component ----------
+
+#[test]
+fn the_components_window_places_instances_until_esc() {
+    let mut d = Driver::empty();
+    component_box(&mut d);
+    let def = d.s.document().assembly().components()[0].0;
+    act(&mut d, "edit.desel");
+    d.send(Input::Place { def });
+    assert!(d.s.in_operation(), "the component follows the cursor");
+    assert!(d.s.hint().contains("place the component"), "{}", d.s.hint());
+    // Held at its own axes' origin: each click drops an instance there.
+    d.click(DVec3::new(5.0, 0.0, 0.0));
+    assert!(d.s.in_operation(), "still placing");
+    d.click(DVec3::new(9.0, 0.0, 0.0));
+    key(&mut d, Key::Escape);
+    assert!(!d.s.in_operation());
+    let asm = d.s.document().assembly();
+    assert_eq!(asm.uses(def), 3, "the same component, not a copy of it");
+    let mut at: Vec<f64> = asm
+        .root()
+        .instances
+        .keys()
+        .map(|i| asm.world_of(&[*i]).unwrap().translation.x)
+        .collect();
+    at.sort_by(f64::total_cmp);
+    assert!(
+        (at[1] - 5.0).abs() < 1e-6 && (at[2] - 9.0).abs() < 1e-6,
+        "{at:?}"
+    );
+    // The last one dropped is selected; one undo takes away only it.
+    assert_eq!(d.s.selected_groups().len(), 1);
+    undo(&mut d);
+    assert_eq!(d.s.document().assembly().uses(def), 2);
+}
+
+#[test]
+fn a_component_is_not_placed_inside_itself() {
+    let mut d = Driver::empty();
+    component_box(&mut d);
+    let def = d.s.document().assembly().components()[0].0;
+    d.tool(SELECT);
+    act(&mut d, "edit.desel");
+    double_click(&mut d, DVec3::new(1.0, 0.0, 1.0));
+    assert_eq!(d.s.open_path().len(), 1, "opened");
+    d.send(Input::Place { def });
+    assert!(!d.s.in_operation());
+    assert!(d.s.hint().contains("inside itself"), "{}", d.s.hint());
+    // The document refuses it too.
+    let mut asm = d.s.document().assembly().clone();
+    assert!(
+        asm.add_instance(def, def, prism_math::DAffine3::IDENTITY)
+            .is_none()
+    );
+}
+
 #[test]
 fn esc_cancels_a_paste_and_paste_in_place_puts_it_back() {
     let mut d = Driver::empty();

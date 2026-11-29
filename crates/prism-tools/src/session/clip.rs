@@ -12,7 +12,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use prism_doc::{Assembly, Command, InstanceId};
+use prism_doc::{Assembly, Command, DefId, InstanceId};
 use prism_math::{DAffine3, DVec3};
 use prism_ops::Selection;
 use prism_view::overlay::{Line, Overlay};
@@ -22,6 +22,7 @@ use super::Session;
 /// What the status bar says when an edit would change a locked group.
 pub const LOCKED: &str = "Locked: Edit > Hide & Lock > Unlock it first";
 pub const ISECT_FIRST: &str = "Select the faces or groups to intersect first";
+pub const PLACE_INSIDE: &str = "A component cannot be placed inside itself: close it first";
 
 /// The most edges a pasted copy shows while it follows the cursor.
 const PREVIEW_EDGES: usize = 4000;
@@ -30,12 +31,20 @@ const PREVIEW_EDGES: usize = 4000;
 /// its edges (drawn where it would go).
 #[derive(Clone, Debug)]
 pub(super) struct Pasting {
-    clip: Arc<Assembly>,
+    what: Placing,
     grab: DVec3,
     lines: Vec<(DVec3, DVec3)>,
     /// From where it was copied to where it is now (Smart Guides adjust
     /// the cursor's point).
     delta: Option<DVec3>,
+}
+
+/// What follows the cursor: a paste, or a component from the Components
+/// window (brief 57 part 1), held at its own axes' origin.
+#[derive(Clone, Debug)]
+enum Placing {
+    Clip(Arc<Assembly>),
+    Component(DefId),
 }
 
 impl Session {
@@ -99,10 +108,39 @@ impl Session {
         };
         self.cancel();
         let flat = clip.flattened();
+        if let Some((lo, _)) = flat.bbox() {
+            self.follow_cursor(Placing::Clip(clip), &flat, lo);
+        }
+    }
+
+    /// The Components window's Place: a new instance of `def` follows the
+    /// cursor, held at its own axes' origin, until a click drops it; more
+    /// clicks drop more, Esc stops. Says why when it cannot.
+    pub(super) fn place_start(&mut self, def: DefId) {
+        self.cancel();
+        let asm = self.doc.assembly();
+        if !asm.def(def).is_some_and(|d| d.is_component()) {
+            return;
+        }
+        let inside = asm
+            .context_def(&self.ctx)
+            .is_some_and(|here| asm.holds(def, here));
+        if inside {
+            self.notice = Some(PLACE_INSIDE);
+            return;
+        }
+        let Some(flat) = asm.def_flattened(def) else {
+            return;
+        };
+        self.follow_cursor(Placing::Component(def), &flat, DVec3::ZERO);
+    }
+
+    /// Start something following the cursor, held at `grab`.
+    fn follow_cursor(&mut self, what: Placing, flat: &prism_topo::Model, grab: DVec3) {
         let Some((lo, hi)) = flat.bbox() else {
             return;
         };
-        let scene = prism_view::Scene::build(&flat);
+        let scene = prism_view::Scene::build(flat);
         let lines = scene
             .edges
             .iter()
@@ -116,8 +154,8 @@ impl Session {
             .take(PREVIEW_EDGES)
             .collect();
         self.pasting = Some(Pasting {
-            clip,
-            grab: lo,
+            what,
+            grab,
             lines,
             delta: None,
         });
@@ -137,7 +175,21 @@ impl Session {
         };
         self.smart_end();
         let d = p.delta.unwrap_or(to - p.grab);
-        self.paste_at(p.clip, DAffine3::from_translation(d));
+        let at = DAffine3::from_translation(d);
+        match &p.what {
+            Placing::Clip(clip) => self.paste_at(clip.clone(), at),
+            Placing::Component(def) => {
+                let def = *def;
+                let before = self.groups_in_open();
+                if self.run(Command::AddInstance { def, at }) {
+                    let after = self.groups_in_open();
+                    self.set_groups(after.difference(&before).copied().collect());
+                    self.set_selection(Selection::default());
+                }
+                // Keep placing the same component until Esc.
+                self.place_start(def);
+            }
+        }
     }
 
     /// The cursor moved while pasting: where the copy would go.
@@ -199,9 +251,12 @@ impl Session {
     }
 
     pub(super) fn paste_hint(&self) -> Option<&'static str> {
-        self.pasting
-            .is_some()
-            .then_some("Click to place the copy · it snaps like Move · Esc cancels")
+        self.pasting.as_ref().map(|p| match p.what {
+            Placing::Clip(_) => "Click to place the copy · it snaps like Move · Esc cancels",
+            Placing::Component(_) => {
+                "Click to place the component · click again for another · Esc stops"
+            }
+        })
     }
 
     /// The copy drawn where a click would put it.

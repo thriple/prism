@@ -12,10 +12,19 @@
 
 Missing: placing a component from the Components window; joints in GLB; a normal-map slot on materials.
 
+## What the research said (2026-11-29)
+
+- **Artists already work this way.** Blender and Max users model one flat tread piece that tiles, array it, and bend it round the wheel with a curve or bend modifier, then bake the detail onto a low-poly tire. The common complaint is the gap between the first and last piece, which they fix by nudging by hand. Prism fits the pitch exactly instead, so there is no gap. Baking from the flat piece is the usual tip, because the tiling is easy to check there.
+- **Tire profiles are tangent arcs.** Tire patents describe the cross-section as a crown arc, smaller shoulder arcs tangent to it (shoulder radius about 0.2 to 0.4 of the crown's), and a side wall arc running on to the rim, all smoothly joined. A car's crown radius is several times the tread width; a motorcycle's is under the section width. So roundness runs the crown radius from very large (nearly flat) down to half the tread width (a round motorcycle crown).
+- **glTF and Bevy normal maps:** glTF's normal maps are tangent space with green up (+Y), in MikkTSpace. Bevy follows glTF and only flips green for DirectX-style maps. Bevy makes tangents when a file has none, but writing our own keeps the map and mesh in step.
+- **Joints in glTF have no finished standard.** Khronos has a draft physics extension (`KHR_physics_rigid_bodies`) with joints and limits; OMI has `OMI_physics_joint` (used by Godot). Bevy reads neither by itself (its physics crates, Avian and Rapier, have revolute joints). So Prism writes its own `extras.prism.joint`, which Beverly reads, laid out like the Khronos draft's joint (an anchor, an axis, an angle limit) so moving to it later is easy.
+
+Sources: [Polycount](https://polycount.com/discussion/comment/974423), [Blender Artists](https://blenderartists.org/t/trouble-bending-tread-around-wheel-base/643399), [Wheel and Tire Pro](https://superhivemarket.com/products/wheel-and-tire-pro/docs), [tire profile patent](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/11440353), [KHR_physics_rigid_bodies](https://github.com/eoineoineoin/glTF_Physics), [OMI_physics_joint](https://omigroup.github.io/gltf-extensions/OMI_physics_joint), [Bevy normal mapping fix](https://github.com/bevyengine/bevy/pull/10326).
+
 ## Design decisions (defaults; say so if any should be different)
 
 - **The tread is the owner's own component, laid flat.** It sits in the model like any other component. Its axes say how it is read: x across the tread, y along the tire's rolling direction (one pitch, the repeating length), z up out of the tread. The base is z = 0. A group handed to the window is made into a component first, so the wheel can link to it.
-- **The tire body is a revolved profile, kept exact.** The cross-section is made of lines and arcs: the crown (tread band), the shoulders, and the side walls down to the rim. Its faces are revolution surfaces (torus, cone, cylinder), not a mesh. Parameters:
+- **The tire body is a revolved profile, kept exact.** The cross-section is tangent arcs: the crown arc (tread band), a shoulder arc each side, and a side wall arc each side down to the rim, each joining the next smoothly. Roundness sets the crown radius (from nearly flat to half the tread width); the shoulder radius follows it (a quarter of the crown's, never more than the shoulder room allows). Its faces are revolution surfaces (torus, cone, cylinder), not a mesh. Parameters:
   - outer radius;
   - width;
   - rim radius (the hole is a blank disc on each side);

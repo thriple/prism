@@ -1583,6 +1583,26 @@ impl Assembly {
         out
     }
 
+    /// A definition's geometry and everything inside it, in its own axes,
+    /// as one model (the Components window's preview while placing).
+    pub fn def_flattened(&self, def: DefId) -> Option<Model> {
+        let top = self.def(def)?;
+        let mut out = top.model.clone();
+        let mut stack: Vec<(DefId, DAffine3)> = top
+            .instances
+            .values()
+            .map(|i| (i.def, i.transform))
+            .collect();
+        while let Some((d, t)) = stack.pop() {
+            let Some(x) = self.def(d) else { continue };
+            let mut m = x.model.clone();
+            transform::affine(&mut m, &t);
+            out.append(&m);
+            stack.extend(x.instances.values().map(|i| (i.def, t * i.transform)));
+        }
+        Some(out)
+    }
+
     /// What is shown as one model in world coordinates (mesh export),
     /// groups' materials on their Default faces.
     pub fn flattened_visible(&self) -> Model {
@@ -1916,6 +1936,38 @@ impl Assembly {
             .insert(id, Instance { def, transform: at });
         self.set_name(id, name);
         Some(id)
+    }
+
+    /// A new instance of the component `def` in `ctx`, placed by `at`
+    /// (Components window, brief 57 part 1). Nothing when `def` is not a
+    /// component, or when `ctx` is `def` itself or inside it (a component
+    /// cannot hold itself).
+    pub fn add_instance(&mut self, ctx: DefId, def: DefId, at: DAffine3) -> Option<InstanceId> {
+        if !self.def(def)?.is_component() || self.def(ctx).is_none() || self.holds(def, ctx) {
+            return None;
+        }
+        let id = self.new_instance();
+        self.def_mut_live(ctx)?
+            .instances
+            .insert(id, Instance { def, transform: at });
+        Some(id)
+    }
+
+    /// Whether `inner` is `outer` or used anywhere inside it.
+    pub fn holds(&self, outer: DefId, inner: DefId) -> bool {
+        let mut stack = vec![outer];
+        let mut seen = BTreeSet::new();
+        while let Some(d) = stack.pop() {
+            if d == inner {
+                return true;
+            }
+            if seen.insert(d)
+                && let Some(x) = self.def(d)
+            {
+                stack.extend(x.instances.values().map(|i| i.def));
+            }
+        }
+        false
     }
 
     /// A new group made as a primitive, placed by `at` (Shapes &

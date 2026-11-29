@@ -1,6 +1,7 @@
 //! GPU setup and the per-frame draw: the viewport's picture (when it
 //! changed), then the screen with the egui interface over it.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use winit::dpi::PhysicalSize;
@@ -19,7 +20,27 @@ pub struct Gpu {
     viewport: prism_render::gpu::Renderer,
     /// The viewport's picture, as egui knows it.
     viewport_texture: Option<egui::TextureId>,
+    thumbs: Thumbs,
 }
+
+/// The Components window's pictures (brief 57 part 1): each component
+/// drawn off screen from the iso view, again only when its geometry
+/// changes. Made on first use.
+#[derive(Default)]
+struct Thumbs {
+    renderer: Option<prism_render::gpu::Renderer>,
+    made: BTreeMap<u32, Thumb>,
+}
+
+struct Thumb {
+    /// What it shows.
+    model: prism_topo::Model,
+    id: egui::TextureId,
+    _texture: wgpu::Texture,
+}
+
+/// A component's picture, in pixels each way.
+pub const THUMB_PX: u32 = 96;
 
 /// What the viewport needs this frame.
 pub struct ViewportDraw<'a> {
@@ -95,7 +116,119 @@ impl Gpu {
             egui,
             viewport,
             viewport_texture: None,
+            thumbs: Thumbs::default(),
         }
+    }
+
+    /// The components' pictures made so far.
+    pub fn thumb_ids(&self) -> BTreeMap<u32, egui::TextureId> {
+        self.thumbs.made.iter().map(|(d, t)| (*d, t.id)).collect()
+    }
+
+    /// Whether the picture of `def` already shows `model`.
+    pub fn thumb_current(&self, def: u32, model: &prism_topo::Model) -> bool {
+        self.thumbs
+            .made
+            .get(&def)
+            .is_some_and(|t| t.model == *model)
+    }
+
+    /// Forget the pictures of components no longer listed.
+    pub fn keep_thumbs(&mut self, defs: &BTreeSet<u32>) {
+        let gone: Vec<u32> = self
+            .thumbs
+            .made
+            .keys()
+            .filter(|d| !defs.contains(d))
+            .copied()
+            .collect();
+        for d in gone {
+            if let Some(t) = self.thumbs.made.remove(&d) {
+                self.egui.free_texture(&t.id);
+            }
+        }
+    }
+
+    /// Draw the picture of `def` from its geometry, in the viewport's
+    /// colours without the grid, axes or ground shadow.
+    pub fn draw_thumb(&mut self, def: u32, model: &prism_topo::Model, style: &prism_render::Style) {
+        let scene = prism_render::Scene::build(model);
+        let Some((lo, hi)) = scene.bounds else {
+            return;
+        };
+        let style = prism_render::Style {
+            show_grid: false,
+            show_axes: false,
+            ground_shadow: false,
+            ..*style
+        };
+        let (device, queue) = (&self.device, &self.queue);
+        let r = self
+            .thumbs
+            .renderer
+            .get_or_insert_with(|| prism_render::gpu::Renderer::new(device));
+        r.resize(device, THUMB_PX, THUMB_PX);
+        r.set_scene(device, queue, &scene, &style);
+        r.set_highlight(device, &scene, &Default::default(), &style);
+        let iso = prism_render::camera::standard_view("iso").unwrap_or(prism_math::DVec3::X);
+        let camera = prism_render::Camera {
+            eye: -iso,
+            target: prism_math::DVec3::ZERO,
+        }
+        .extents(lo, hi, 1.0);
+        let mut enc = device.create_command_encoder(&Default::default());
+        r.render(
+            device,
+            queue,
+            &mut enc,
+            &prism_render::gpu::Frame {
+                camera,
+                lens: Default::default(),
+                ppp: 1.0,
+                style: &style,
+                shadow: false,
+                bounds: scene.bounds,
+            },
+        );
+        let Some(src) = r.color_texture() else {
+            return;
+        };
+        let size = src.size();
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("component picture"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: src.format(),
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        enc.copy_texture_to_texture(src.as_image_copy(), texture.as_image_copy(), size);
+        queue.submit([enc.finish()]);
+        let view = texture.create_view(&Default::default());
+        let id = match self.thumbs.made.get(&def) {
+            Some(t) => {
+                self.egui.update_egui_texture_from_wgpu_texture(
+                    device,
+                    &view,
+                    wgpu::FilterMode::Linear,
+                    t.id,
+                );
+                t.id
+            }
+            None => self
+                .egui
+                .register_native_texture(device, &view, wgpu::FilterMode::Linear),
+        };
+        self.thumbs.made.insert(
+            def,
+            Thumb {
+                model: model.clone(),
+                id,
+                _texture: texture,
+            },
+        );
     }
 
     pub fn adapter_summary(&self) -> String {
