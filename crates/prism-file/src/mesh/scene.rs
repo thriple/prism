@@ -450,6 +450,7 @@ impl Reader<'_> {
                         name,
                         stack: None,
                         primitive: None,
+                        wheel: None,
                     },
                 );
                 if component {

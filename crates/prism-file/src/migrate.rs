@@ -87,6 +87,8 @@ pub fn migrate(mut raw: Raw) -> Result<Raw, FileError> {
             17 => raw,
             // Schema 19 adds joints (`joints.json`, optional).
             18 => raw,
+            // Schema 20 adds wheels (an optional field).
+            19 => raw,
             s => return Err(FileError::Damaged(format!("no migration from schema {s}"))),
         };
         schema += 1;

@@ -16,7 +16,7 @@ pub mod stack;
 pub use assembly::{
     Anchor, Assembly, Attributes, DefId, Definition, DimId, Dimension, Instance, InstanceId, Joint,
     JointId, JointKind, NESTED, Placed, ROOT, Section, SectionId, SolidOp, TWO_SOLIDS, Tag, TagId,
-    WorkPlane, WorkPlaneId,
+    Wheel, WorkPlane, WorkPlaneId,
 };
 pub use image::{Image, ImageId, Pixels, Texture};
 pub use material::{FaceSide, Material, Principled};
@@ -398,6 +398,16 @@ pub enum Command {
     AddInstance {
         def: DefId,
         at: DAffine3,
+    },
+    /// A wheel from the group or component `tread`, above it (brief 57
+    /// part 4).
+    MakeWheel {
+        tread: InstanceId,
+    },
+    /// Change a wheel; it is made again.
+    SetWheel {
+        def: DefId,
+        wheel: Box<Wheel>,
     },
     /// A new group made as a primitive (Shapes & Placement part 4), its
     /// base middle at `at`, standing along `z` of the world.
@@ -898,6 +908,8 @@ impl Command {
             Command::AddText { .. } => "Text",
             Command::AddPrimitive { primitive, .. } => primitive.name(),
             Command::AddInstance { .. } => "Place Component",
+            Command::MakeWheel { .. } => "Make Wheel",
+            Command::SetWheel { .. } => "Change Wheel",
             Command::SetPrimitive { .. } => "Resize Primitive",
             Command::AddDimension { .. } => "Dimension",
             Command::MoveDimension { .. } => "Move Dimension",
@@ -1283,6 +1295,12 @@ impl Command {
             }
             Command::AddInstance { def, at } => {
                 asm.add_instance(ctx, *def, *at);
+            }
+            Command::MakeWheel { tread } => {
+                asm.make_wheel(ctx, *tread);
+            }
+            Command::SetWheel { def, wheel } => {
+                asm.set_wheel(*def, (**wheel).clone());
             }
             Command::AddHole { spec, frame, body } => {
                 let _ = asm.add_hole(ctx, *spec, *frame, *body);
@@ -1950,6 +1968,8 @@ impl Command {
             | Command::AddText { .. }
             | Command::AddPrimitive { .. }
             | Command::AddInstance { .. }
+            | Command::MakeWheel { .. }
+            | Command::SetWheel { .. }
             | Command::AddHole { .. }
             | Command::SetPrimitive { .. }
             | Command::Taper { .. }
@@ -2048,6 +2068,7 @@ impl Document {
     pub fn run(&mut self, command: Command) -> bool {
         let before = self.asm.clone();
         command.apply_in(&mut self.asm, ROOT);
+        self.asm.refresh_wheels(&before);
         self.asm.part_crossed_curves(&before);
         self.asm.follow_dimensions();
         // A model the command built afresh takes the document's tolerance.

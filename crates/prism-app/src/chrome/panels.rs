@@ -52,6 +52,9 @@ pub enum PanelOp {
     ShellSize(String),
     /// The Loft window.
     Loft(prism_tools::session::LoftOp),
+    /// The Wheel Designer window: a change, or a field's text.
+    Wheel(prism_tools::session::WheelOp),
+    WheelText(prism_tools::session::WheelField, String),
     /// The Text window: a change to its settings.
     Text(prism_tools::session::TextSet),
     Array(prism_tools::session::ArraySet),
@@ -108,6 +111,8 @@ pub struct PanelData {
     pub array: Option<prism_tools::session::ArrayPanel>,
     /// The Hole window (while its tool is active).
     pub hole: Option<prism_tools::session::HolePanel>,
+    /// The Wheel Designer window (brief 57 part 4).
+    pub wheel: prism_tools::session::WheelPanel,
     /// The Draft Angle window (while its tool is active).
     pub draft: Option<prism_tools::session::DraftPanel>,
     /// The Primitives window (while its tool is active).
@@ -194,6 +199,9 @@ pub struct Panels {
     pub align: bool,
     pub distribute: bool,
     pub align_plane: usize,
+    /// The Wheel Designer window, and the field being typed in.
+    pub wheel: bool,
+    pub wheel_typing: Option<(prism_tools::session::WheelField, String)>,
     /// Model Health's problems not drawn in the model (its switch off).
     pub health_marks_off: bool,
     /// The name field in Entity Info, and which instance it is for.
@@ -225,6 +233,7 @@ impl Panels {
             || self.materials
             || self.align
             || self.distribute
+            || self.wheel
     }
 }
 
@@ -273,6 +282,7 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
                         super::texting::card(ui, &mut p, &data, &mut ops);
                     }
                     super::placing::align_card(ui, &mut p, &data, &mut ops);
+                    super::wheels::card(ui, &mut p, &data, &mut ops);
                     super::placing::distribute_card(ui, &mut p, &data, &mut ops);
                     super::hints::card(chrome, ui, &mut p);
                     super::inspector::card(ui, &mut p, &data, &mut ops);

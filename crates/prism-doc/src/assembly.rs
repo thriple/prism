@@ -21,6 +21,9 @@ use crate::material::Material;
 use crate::stack::{BoolKind, EdgeRef, FaceRef, Feature, Stack};
 use serde::{Deserialize, Serialize};
 
+mod wheel;
+pub use wheel::{Built, NOT_A_WHEEL, TREAD_GONE, Wheel};
+
 /// A definition's id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct DefId(pub u32);
@@ -210,6 +213,10 @@ pub struct Definition {
     /// exactly what that makes (Shapes & Placement part 4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub primitive: Option<prism_ops::primitives::Primitive>,
+    /// A wheel made from a tire and a tread, kept live (brief 57 part 4):
+    /// what is inside is made from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wheel: Option<Wheel>,
 }
 
 impl Definition {
@@ -349,6 +356,7 @@ impl Assembly {
                     name: None,
                     stack: None,
                     primitive: None,
+                    wheel: None,
                 }),
             )]
             .into(),
@@ -1704,6 +1712,7 @@ impl Assembly {
             name: d.name,
             stack: d.stack,
             primitive: None,
+            wheel: None,
         }))
     }
 
@@ -1897,6 +1906,7 @@ impl Assembly {
             name: None,
             stack: carried,
             primitive: None,
+            wheel: None,
         });
         let id = self.new_instance();
         self.def_mut_live(ctx)?.instances.insert(
@@ -1929,6 +1939,7 @@ impl Assembly {
             name: None,
             stack: None,
             primitive: None,
+            wheel: None,
         });
         let id = self.new_instance();
         self.def_mut_live(ctx)?
@@ -2214,6 +2225,7 @@ impl Assembly {
                 name: None,
                 stack: None,
                 primitive: None,
+                wheel: None,
             }),
         );
         out.prune();
@@ -2342,6 +2354,7 @@ impl Assembly {
             name,
             stack: None,
             primitive: None,
+            wheel: None,
         });
         map.defs.insert(d, k);
         Some(k)
@@ -2773,6 +2786,7 @@ impl Assembly {
                 name: None,
                 stack: None,
                 primitive: None,
+                wheel: None,
             });
             let id = self.new_instance();
             if let Some(d) = self.def_mut_live(ctx) {

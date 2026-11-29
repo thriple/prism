@@ -29,6 +29,7 @@ mod palette;
 mod prefs;
 mod toolbar_list;
 mod updates;
+mod wheels;
 
 use std::collections::{HashMap, HashSet};
 
@@ -525,6 +526,10 @@ impl Chrome {
                     "win.info" => self.panels.info = true,
                     "win.inspector" => self.panels.inspector = true,
                     "win.tags" => self.panels.tags = true,
+                    "win.wheel" => {
+                        self.panels.wheel = true;
+                        self.panels.folded.remove(wheels::WHEEL);
+                    }
                     "win.align" => {
                         self.panels.align = true;
                         self.panels.folded.remove("Align");

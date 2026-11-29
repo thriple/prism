@@ -1553,6 +1553,13 @@ pub const ACTIONS: &[RawAction] = &[
         when: "",
     },
     RawAction {
+        id: "win.wheel",
+        name: "Wheel Designer",
+        key: "",
+        proto_run: "",
+        when: "",
+    },
+    RawAction {
         id: "win.tags",
         name: "Tags",
         key: "",
@@ -2230,6 +2237,7 @@ pub const MENUBAR: &[(&str, &[Item])] = &[
             Item::Action("win.info"),
             Item::Action("win.materials"),
             Item::Action("win.components"),
+            Item::Action("win.wheel"),
             Item::Action("win.tags"),
             Item::Action("win.align"),
             Item::Action("win.distribute"),
@@ -2356,6 +2364,7 @@ pub const DOCK: &[(&str, &[&str])] = &[
             "surf.sweep",
             "tool.shell",
             "tool.subd",
+            "win.wheel",
         ],
     ),
     (
@@ -2570,6 +2579,10 @@ pub const ICONS: &[(&str, &str)] = &[
     (
         "tool.array",
         "<rect x=\"2.5\" y=\"9\" width=\"5\" height=\"6\" rx=\"1\"/><rect x=\"9.5\" y=\"9\" width=\"5\" height=\"6\" rx=\"1\"/><rect x=\"16.5\" y=\"9\" width=\"5\" height=\"6\" rx=\"1\" stroke-dasharray=\"2 2\"/>",
+    ),
+    (
+        "win.wheel",
+        "<circle cx=\"12\" cy=\"12\" r=\"9\"/><circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4\"/>",
     ),
     (
         "win.align",

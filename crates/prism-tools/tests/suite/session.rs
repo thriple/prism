@@ -11084,3 +11084,40 @@ fn a_shell_of_many_faces_is_made_a_face_at_a_time() {
     undo(&mut d);
     assert_eq!(d.faces(), faces);
 }
+
+// ---------- Wheel Designer part 4 (brief 57): the window ----------
+
+#[test]
+fn the_wheel_designer_makes_a_wheel_and_changes_it() {
+    use prism_tools::session::{WheelField, WheelOp};
+    let mut d = Driver::empty();
+    rect_on_ground(&mut d, 0.0, 0.0, 1.2, 0.4);
+    d.tool(PUSH);
+    d.click(DVec3::new(0.6, 0.2, 0.0));
+    d.typed("0.08");
+    d.tool(SELECT);
+    act(&mut d, "edit.selall");
+    act(&mut d, "edit.group");
+    assert!(d.s.wheel_panel().can_make);
+    d.send(Input::WheelDesigner { op: WheelOp::Make });
+    let p = d.s.wheel_panel();
+    assert!(!p.can_make, "the new wheel is selected");
+    assert_eq!(p.count, 5, "{p:?}");
+    let radius = |p: &prism_tools::session::WheelPanel| {
+        p.fields
+            .iter()
+            .find(|(f, _)| *f == WheelField::Radius)
+            .map(|(_, t)| t.clone())
+            .unwrap()
+    };
+    let before = radius(&p);
+    d.s.wheel_text(WheelField::Radius, "0.5");
+    let p = d.s.wheel_panel();
+    assert_ne!(radius(&p), before);
+    assert!(p.count > 5, "a bigger tire takes more pitches: {}", p.count);
+    // A rim as big as the tire is refused, with the reason.
+    d.s.wheel_text(WheelField::RimRadius, "0.6");
+    assert!(d.s.hint().contains("bigger than the rim"), "{}", d.s.hint());
+    undo(&mut d);
+    assert_eq!(radius(&d.s.wheel_panel()), before);
+}

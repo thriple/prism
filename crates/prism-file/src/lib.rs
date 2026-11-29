@@ -54,8 +54,9 @@ pub use migrate::{Raw, migrate};
 /// planes (`planes.json`). Schema 16: a live boolean's tool is saved beside the base (`<id>.tool<k>.bin`). Schema 15: live features (`features` in
 /// `groups.json`, the base in `geometry/defs/<id>.base.bin`). Schema 17: the
 /// live shell. Schema 18: a live shell's rim styles (`rims`). Schema 19:
-/// Hinge and Slide joints (`joints.json`).
-pub const SCHEMA: u32 = 19;
+/// Hinge and Slide joints (`joints.json`). Schema 20: wheels (`wheel` in
+/// `groups.json`).
+pub const SCHEMA: u32 = 20;
 /// The `format` field of every manifest.
 pub const FORMAT: &str = "prism";
 /// The file extension.
@@ -282,6 +283,9 @@ struct DefV1 {
     /// The primitive the group was made as and still is (part 4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     primitive: Option<prism_ops::primitives::Primitive>,
+    /// What a wheel is made from (schema 20).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wheel: Option<prism_doc::Wheel>,
     #[serde(default)]
     instances: Vec<InstanceV1>,
 }
@@ -524,6 +528,7 @@ pub fn write(c: &Contents, app: &str) -> Vec<u8> {
                     features: d.stack.as_ref().map_or(Vec::new(), |s| s.features.clone()),
                     name: d.name.clone(),
                     primitive: d.primitive,
+                    wheel: d.wheel.clone(),
                     instances: d
                         .instances
                         .iter()
@@ -893,6 +898,7 @@ fn read_groups(raw: &Raw, json: &[u8], root: Model) -> Result<Assembly, FileErro
                     name: d.name,
                     stack,
                     primitive: d.primitive,
+                    wheel: d.wheel,
                 },
             )
             .is_some()

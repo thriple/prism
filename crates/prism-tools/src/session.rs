@@ -68,6 +68,7 @@ mod texpos;
 mod texting;
 mod trimming;
 mod views;
+mod wheels;
 mod workplanes;
 use crate::units::NumberFormat;
 pub use arcs::{ARC, ARC_CENTRE, ARC2, ARC3, PIE};
@@ -108,6 +109,7 @@ pub use texpos::{NOT_TEXTURED, TEXTURE};
 pub use texting::{MAX_TEXT, TEXT_TOOL, TextKind, TextPanel, TextSet, TextSettings, frame_on};
 pub use trimming::{PROJECT_FIRST, PROJECT_TOOL, TRIM_TOOL};
 pub use views::{LOOK, WALK, WINDOW};
+pub use wheels::{WHEEL_PICK, WheelField, WheelOp, WheelPanel};
 pub use workplanes::CPLANE_TOOL;
 
 /// Tool ids (the action registry's).
@@ -300,6 +302,10 @@ pub enum Input {
     /// follows the cursor (brief 57 part 1).
     Place {
         def: prism_doc::DefId,
+    },
+    /// A change from the Wheel Designer window (brief 57 part 4).
+    WheelDesigner {
+        op: WheelOp,
     },
     Tool {
         id: String,
@@ -1605,6 +1611,7 @@ impl Session {
             Input::Shell { op } => self.shell_set(*op),
             Input::Loft { op } => self.loft_set(*op),
             Input::Place { def } => self.place_start(*def),
+            Input::WheelDesigner { op } => self.wheel_set(op),
             Input::AltTap => self.toggle_loop(),
             Input::ShiftUp => {
                 self.shift_held = false;

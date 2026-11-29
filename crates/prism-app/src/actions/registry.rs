@@ -115,7 +115,7 @@ pub struct Context {
 }
 
 /// Actions Rust runs in this chunk (opens a window, toggles a panel).
-const COMMANDS: [&str; 33] = [
+const COMMANDS: [&str; 34] = [
     // Effects (brief 47): kept in the preferences.
     "view.effects",
     // Solids & CAD part 1 (brief 37): opens the Solids window.
@@ -145,6 +145,7 @@ const COMMANDS: [&str; 33] = [
     "win.health",
     "win.materials",
     "win.components",
+    "win.wheel",
     "win.outliner",
     "win.info",
     "win.inspector",
