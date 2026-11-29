@@ -130,6 +130,24 @@ impl Session {
         asm.wheel(def).is_some().then_some((one, def))
     }
 
+    /// The axle of the one wheel selected, alone: a point on it and its
+    /// direction, in the world (Rotate turns it about this, brief 57 part
+    /// 5).
+    pub(super) fn wheel_axle(
+        &self,
+        selection: &prism_ops::Selection,
+    ) -> Option<(prism_math::DVec3, prism_math::DVec3)> {
+        if !selection.is_empty() {
+            return None;
+        }
+        let (i, _) = self.selected_wheel()?;
+        let mut path = self.ctx.clone();
+        path.push(i);
+        let w = self.doc.assembly().world_of(&path)?;
+        let dir = w.matrix3.x_axis.try_normalize()?;
+        Some((w.translation, dir))
+    }
+
     pub fn wheel_panel(&self) -> WheelPanel {
         let asm = self.doc.assembly();
         let mut p = WheelPanel {

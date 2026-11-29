@@ -11121,3 +11121,40 @@ fn the_wheel_designer_makes_a_wheel_and_changes_it() {
     undo(&mut d);
     assert_eq!(radius(&d.s.wheel_panel()), before);
 }
+
+#[test]
+fn a_wheel_turns_about_its_own_axle_with_rotate() {
+    use prism_tools::session::WheelOp;
+    let mut d = Driver::empty();
+    rect_on_ground(&mut d, 0.0, 0.0, 1.2, 0.4);
+    d.tool(PUSH);
+    d.click(DVec3::new(0.6, 0.2, 0.0));
+    d.typed("0.08");
+    d.tool(SELECT);
+    act(&mut d, "edit.selall");
+    act(&mut d, "edit.group");
+    d.send(Input::WheelDesigner { op: WheelOp::Make });
+    let wheel = *d.s.selected_groups().iter().next().expect("the wheel");
+    let start = d.s.document().assembly().world_of(&[wheel]).unwrap();
+    let c = start.translation;
+    let r = prism_ops::tire::Tire::default().radius;
+    let side = 0.4 * 0.205;
+    d.tool(ROTATE);
+    // The axle overrides the plane and centre: these only need to land on
+    // the wheel and set a start arm.
+    d.click(DVec3::new(c.x + side, c.y, c.z + 0.1));
+    d.click(DVec3::new(c.x + side, c.y, c.z + r * 0.5));
+    d.hover(DVec3::new(c.x + side, c.y + r * 0.5, c.z));
+    d.typed("90");
+    let end = d.s.document().assembly().world_of(&[wheel]).unwrap();
+    assert!((end.translation - c).length() < 1e-9, "turned in place");
+    assert!(
+        (end.matrix3.x_axis - start.matrix3.x_axis).length() < 1e-9,
+        "about its axle"
+    );
+    assert!(
+        end.matrix3.z_axis.dot(start.matrix3.z_axis).abs() < 1e-9,
+        "a quarter turn: {:?}",
+        end.matrix3.z_axis
+    );
+}

@@ -1089,9 +1089,15 @@ impl Session {
                 let joint = (!self.ctrl_copy)
                     .then(|| self.joint_for_edit(&selection))
                     .flatten();
-                let (centre, normal) = match &joint {
-                    Some((_, j)) => (j.axis_origin, j.axis_dir),
-                    None => (i.point, self.protractor_normal()),
+                // A wheel turns about its own axle, a hinge with no limit
+                // (brief 57 part 5).
+                let axle = (joint.is_none() && !self.ctrl_copy)
+                    .then(|| self.wheel_axle(&selection))
+                    .flatten();
+                let (centre, normal) = match (&joint, axle) {
+                    (Some((_, j)), _) => (j.axis_origin, j.axis_dir),
+                    (None, Some(a)) => a,
+                    (None, None) => (i.point, self.protractor_normal()),
                 };
                 let verts = selection.all_vertices(self.work_model());
                 self.smart_begin_turn(&verts, normal);
