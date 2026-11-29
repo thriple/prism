@@ -19,6 +19,7 @@ mod ply;
 mod scene;
 mod stl;
 mod threemf;
+pub mod wheel;
 
 pub use build::{build, build_painted, build_painted_with, weld_tolerance};
 pub use scene::{
@@ -38,6 +39,12 @@ pub struct Mesh {
     /// image, v down from the image's top as glTF and OBJ have it (empty:
     /// none).
     pub uvs: Vec<DVec2>,
+    /// Each position's smooth normal (empty: worked out from the faces by
+    /// whoever reads it). glTF only.
+    pub normals: Vec<DVec3>,
+    /// Each position's tangent along u, and the bitangent's sign (glTF's
+    /// TANGENT), for a normal map (empty: none).
+    pub tangents: Vec<[f64; 4]>,
 }
 
 /// A material as mesh formats carry it.
@@ -50,6 +57,8 @@ pub struct MeshMaterial {
     pub metalness: f32,
     /// The base colour image, as stored (PNG or JPEG bytes).
     pub texture: Option<MeshImage>,
+    /// A tangent-space normal map (glTF's `normalTexture`, green up), PNG.
+    pub normal_texture: Option<MeshImage>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -79,6 +88,7 @@ impl MeshMaterial {
             roughness: s.roughness,
             metalness: s.metalness,
             texture,
+            normal_texture: None,
         }
     }
 
@@ -198,6 +208,9 @@ pub struct ExportOptions {
     pub unit: LengthUnit,
     /// Turn Prism's Z up into Y up.
     pub y_up: bool,
+    /// Wheels as their game version: a low-poly tire with a normal map
+    /// (GLB with structure only, brief 57 part 6).
+    pub game_wheels: bool,
 }
 
 impl ExportOptions {
@@ -206,6 +219,7 @@ impl ExportOptions {
             format,
             unit: format.own_unit().unwrap_or(LengthUnit::Millimetres),
             y_up: format.y_up(),
+            game_wheels: false,
         }
     }
 }

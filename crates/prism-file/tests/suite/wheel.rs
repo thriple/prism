@@ -227,3 +227,135 @@ fn a_door_hinge_is_written_on_its_part_naming_the_other() {
     let other = j["other"].as_str().unwrap();
     assert!(s.nodes.iter().any(|n| n.name == other) && other != with[0].name);
 }
+
+// ---------- the game version (part 6) ----------
+
+use prism_file::mesh::wheel::{Detail, bake, game_wheel};
+
+#[test]
+fn a_flat_tread_bakes_to_a_flat_map_the_same_every_time() {
+    let block = BLOCK.build();
+    let a = bake(&block, 64, DVec3::ONE).expect("bakes");
+    assert_eq!(a.w, 64);
+    assert_eq!(a.h, (64.0_f64 * 0.04 / 0.12).round() as u32);
+    assert!(
+        a.rgb.chunks(3).all(|c| c == [128, 128, 255]),
+        "flat, straight out"
+    );
+    assert_eq!(a.overhangs, 0);
+    let b = bake(&block, 64, DVec3::ONE).unwrap();
+    assert_eq!(a.png(), b.png(), "the same bytes");
+    // It is a PNG of that size, as Prism reads images.
+    let img = prism_doc::Image::read(a.png()).expect("a PNG");
+    let (w, h, _) = img.rgba(4096).expect("decodes");
+    assert_eq!((w, h), (a.w, a.h));
+}
+
+#[test]
+fn a_ramp_leans_the_map_across_and_not_along() {
+    let mut ramp = BLOCK.build();
+    let up: Vec<_> = ramp
+        .vertices()
+        .filter(|(_, p)| p.z > 0.0 && p.x > 0.0)
+        .map(|(v, p)| (v, p + DVec3::Z * 0.004))
+        .collect();
+    for (v, p) in up {
+        ramp.set_vertex(v, p);
+    }
+    let m = bake(&ramp, 32, DVec3::ONE).expect("bakes");
+    let mid = &m.rgb[((m.h / 2 * m.w + m.w / 2) * 3) as usize..][..3];
+    assert!(mid[0] < 126, "leans towards less x: {mid:?}");
+    assert_eq!(mid[1], 128, "not along: {mid:?}");
+}
+
+#[test]
+fn the_game_tire_has_smooth_normals_tangents_and_pitches_round() {
+    let t = prism_ops::tire::Tire::default();
+    let fit = prism_ops::tire::Fit::default();
+    let block = BLOCK.build();
+    let g = game_wheel(&t, &fit, Some(&block), Detail::Low).expect("made");
+    let m = &g.mesh;
+    let n = m.positions.len();
+    assert!(n > 100);
+    assert_eq!(m.normals.len(), n);
+    assert_eq!(m.tangents.len(), n);
+    assert_eq!(m.uvs.len(), n);
+    for (nn, tt) in m.normals.iter().zip(&m.tangents) {
+        let tv = DVec3::new(tt[0], tt[1], tt[2]);
+        assert!((nn.length() - 1.0).abs() < 1e-9);
+        assert!(nn.dot(tv).abs() < 1e-9, "tangent square to the normal");
+    }
+    for p in &m.polygons {
+        assert!(p.iter().all(|i| (*i as usize) < n));
+    }
+    // Both materials: the band and the sides.
+    assert!(m.polygon_materials.contains(&Some(0)));
+    assert!(m.polygon_materials.contains(&Some(1)));
+    // Round the tire, v runs once per pitch.
+    let vmax = m.uvs.iter().map(|q| q.y).fold(0.0, f64::max);
+    let count = t
+        .layout(block.bbox().unwrap().0, block.bbox().unwrap().1, &fit, 1e-5)
+        .unwrap()
+        .count;
+    assert!((vmax - f64::from(count)).abs() < 1e-9, "{vmax} {count}");
+    // Faces look out: each band polygon's winding agrees with its normals.
+    for (k, p) in m.polygons.iter().enumerate() {
+        if p.len() < 3 {
+            continue;
+        }
+        let q = p
+            .iter()
+            .map(|i| m.positions[*i as usize])
+            .collect::<Vec<_>>();
+        let face = (q[1] - q[0]).cross(q[2] - q[0]);
+        if face.length() < 1e-12 {
+            continue;
+        }
+        let avg: DVec3 = p.iter().map(|i| m.normals[*i as usize]).sum();
+        assert!(face.dot(avg) > 0.0, "polygon {k} faces in");
+    }
+    assert!(g.map.is_some());
+}
+
+/// The JSON chunk of a GLB.
+fn glb_json(bytes: &[u8]) -> serde_json::Value {
+    let len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    serde_json::from_slice(&bytes[20..20 + len]).expect("JSON")
+}
+
+#[test]
+fn the_game_export_writes_the_low_poly_tire_with_its_normal_map() {
+    let (mut d, t) = tread();
+    d.run(Command::MakeWheel { tread: t });
+    let o = prism_file::mesh::ExportOptions {
+        game_wheels: true,
+        ..glb()
+    };
+    let s = prism_file::mesh::structured(d.assembly(), &o, "Car", true);
+    let wheel = s
+        .nodes
+        .iter()
+        .find(|n| n.name.starts_with("Wheel"))
+        .unwrap();
+    assert!(
+        wheel.children.is_empty(),
+        "the game tire stands in for them"
+    );
+    let m = &s.meshes[wheel.mesh.expect("a mesh")];
+    assert!(!m.tangents.is_empty() && m.tangents.len() == m.positions.len());
+    let j = glb_json(&prism_file::mesh::gltf::write_scene(&s));
+    let tread = j["materials"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["name"] == "Tread")
+        .expect("the tread band's material");
+    assert!(tread["normalTexture"]["index"].is_u64());
+    let prim = &j["meshes"][wheel.mesh.unwrap()]["primitives"][0]["attributes"];
+    assert!(prim["TANGENT"].is_u64() && prim["NORMAL"].is_u64() && prim["TEXCOORD_0"].is_u64());
+    // The hinge is still on the node.
+    assert_eq!(
+        wheel.extras.as_ref().unwrap()["prism"]["joint"]["kind"],
+        "hinge"
+    );
+}

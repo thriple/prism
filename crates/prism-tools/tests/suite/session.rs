@@ -11158,3 +11158,49 @@ fn a_wheel_turns_about_its_own_axle_with_rotate() {
         end.matrix3.z_axis
     );
 }
+
+#[test]
+fn dragging_a_wheels_radius_handle_sets_it_in_one_step() {
+    use prism_tools::session::{WheelField, WheelOp};
+    let mut d = Driver::empty();
+    rect_on_ground(&mut d, 0.0, 0.0, 1.2, 0.4);
+    d.tool(PUSH);
+    d.click(DVec3::new(0.6, 0.2, 0.0));
+    d.typed("0.08");
+    d.tool(SELECT);
+    act(&mut d, "edit.selall");
+    act(&mut d, "edit.group");
+    d.send(Input::WheelDesigner { op: WheelOp::Make });
+    let wheel = *d.s.selected_groups().iter().next().unwrap();
+    let c =
+        d.s.document()
+            .assembly()
+            .world_of(&[wheel])
+            .unwrap()
+            .translation;
+    let t = prism_ops::tire::Tire::default();
+    let def = d.s.document().assembly().root().instances[&wheel].def;
+    let lift = 0.08;
+    let top = c + DVec3::Z * (t.radius + lift);
+    assert!(!d.s.overlay().marks.is_empty(), "the handles show");
+    let steps = d.s.document().log().count();
+    let at = d.screen(top);
+    d.send(Input::Press {
+        button: Button::Left,
+        x: at.x,
+        y: at.y,
+        shift: false,
+        ctrl: false,
+        alt: false,
+    });
+    assert!(d.s.in_operation());
+    assert!(d.s.hint().contains("Drag to change the wheel"));
+    d.hover(top + DVec3::Z * 0.1);
+    d.send(Input::Release {
+        button: Button::Left,
+    });
+    let r = d.s.document().assembly().wheel(def).unwrap().tire.radius;
+    assert!((r - (t.radius + 0.1)).abs() < 0.01, "{r}");
+    assert_eq!(d.s.document().log().count(), steps + 1, "one undo step");
+    let _ = WheelField::Radius;
+}

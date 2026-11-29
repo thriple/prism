@@ -118,9 +118,13 @@ Sources: [Polycount](https://polycount.com/discussion/comment/974423), [Blender 
 - The baked map of a flat box tread is flat (0.5, 0.5, 1.0) except at block edges. The same input gives the same bytes.
 - GLB round trip keeps the hinge, the normal texture and the tangents. A wheel placed from the Components window turns about its axle with Rotate.
 
+## Where it is (2026-11-29)
+
+Built: parts 1, 2, 3, 4 (the window with typed fields, and drag handles on the selected wheel with the Select tool: a ghost of the new cross-section while dragging, set on release in one undo step), 5, 6 (the game mesh, the bake, the export) and 7 (joints and wheels in GLB, brief 50b). Left: drawing normal maps in Prism's own viewport (Show Game Version), Bake Normal Map saved as a document image, and the wheel itself following a drag live (it follows on release). See NOTES.md.
+
 ## Acceptance
 
-- [ ] A flat tread designed as a rectangle shows on a tire, and an edit to it shows on the tire.
-- [ ] Width, radius, roundness, pressure, tread height, placement and detail are set from the window or by dragging handles; the side walls bulge.
-- [ ] A normal map is baked and the game version looks right in Prism.
-- [ ] The wheel is in the Components window, places from there, turns on its own hinge, is saved in the file, and opens in Beverly with its hinge and normal map.
+- [x] A flat tread designed as a rectangle shows on a tire, and an edit to it shows on the tire.
+- [ ] Width, radius, roundness, pressure, tread height, placement and detail are set from the window or by dragging handles; the side walls bulge. (Done; the wheel follows on release, a ghost cross-section while dragging.)
+- [ ] A normal map is baked and the game version looks right in Prism. (Baked into the GLB; not drawn in Prism's viewport yet.)
+- [ ] The wheel is in the Components window, places from there, turns on its own hinge, is saved in the file, and opens in Beverly with its hinge and normal map. (All but the check in Beverly, the owner's.)

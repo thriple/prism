@@ -254,6 +254,7 @@ pub fn read(b: &[u8]) -> Result<Mesh, FileError> {
                                 roughness: 0.5,
                                 metalness: 0.0,
                                 texture: None,
+                                normal_texture: None,
                             });
                             m.materials.len() - 1
                         });

@@ -101,6 +101,36 @@ fn mesh_json(
             "count": m.uvs.len(), "type": "VEC2"}));
         attributes["TEXCOORD_0"] = json!(accessors.len() - 1);
     }
+    // Smooth normals and tangents, when the mesh has its own (a game
+    // wheel, brief 57 part 6).
+    if !m.normals.is_empty() && m.normals.len() == m.positions.len() {
+        let at = bin.len();
+        for n in &m.normals {
+            for c in n.normalize_or_zero().to_array() {
+                bin.extend_from_slice(&(c as f32).to_le_bytes());
+            }
+        }
+        views.push(
+            json!({"buffer": 0, "byteOffset": at, "byteLength": bin.len() - at, "target": 34962}),
+        );
+        accessors.push(json!({"bufferView": views.len() - 1, "componentType": 5126,
+            "count": m.normals.len(), "type": "VEC3"}));
+        attributes["NORMAL"] = json!(accessors.len() - 1);
+    }
+    if !m.tangents.is_empty() && m.tangents.len() == m.positions.len() {
+        let at = bin.len();
+        for t in &m.tangents {
+            for c in t {
+                bin.extend_from_slice(&(*c as f32).to_le_bytes());
+            }
+        }
+        views.push(
+            json!({"buffer": 0, "byteOffset": at, "byteLength": bin.len() - at, "target": 34962}),
+        );
+        accessors.push(json!({"bufferView": views.len() - 1, "componentType": 5126,
+            "count": m.tangents.len(), "type": "VEC4"}));
+        attributes["TANGENT"] = json!(accessors.len() - 1);
+    }
     // One primitive per material (polygons without one together).
     let mut groups: std::collections::BTreeMap<Option<u32>, Vec<u32>> = Default::default();
     for (k, p) in m.polygons.iter().enumerate() {
@@ -171,6 +201,17 @@ pub fn write_scene(sc: &Scene) -> Vec<u8> {
             pbr["baseColorFactor"] = json!([1.0, 1.0, 1.0, mm.base[3]]);
         }
         let mut x = json!({"name": mm.name, "pbrMetallicRoughness": pbr, "doubleSided": true});
+        if let Some(t) = &mm.normal_texture {
+            pad(&mut bin, 0);
+            let at = bin.len();
+            bin.extend_from_slice(&t.bytes);
+            views.push(json!({"buffer": 0, "byteOffset": at, "byteLength": t.bytes.len()}));
+            images.push(json!({"bufferView": views.len() - 1, "mimeType": "image/png"}));
+            textures.push(json!({"source": images.len() - 1, "sampler": 0}));
+            x["normalTexture"] = json!({"index": textures.len() - 1});
+            // A normal map is lit from both sides only with its own sides.
+            x["doubleSided"] = json!(false);
+        }
         if mm.base[3] < 1.0 {
             x["alphaMode"] = json!("BLEND");
         }
@@ -687,6 +728,7 @@ impl Doc<'_> {
                     roughness: num("roughnessFactor", 1.0).clamp(0.0, 1.0),
                     metalness: num("metallicFactor", 1.0).clamp(0.0, 1.0),
                     texture,
+                    normal_texture: None,
                 }
             })
             .collect()

@@ -129,7 +129,13 @@ impl Builder<'_> {
         };
         // A group's material shows on Default faces inside it.
         let paint = self.asm.painted_with(id).or(paint);
-        let mesh = self.mesh(inst.def, paint);
+        // A wheel's game version stands in for what is inside it.
+        let game = self.o.game_wheels && self.asm.wheel(inst.def).is_some();
+        let mesh = if game {
+            self.game_wheel(inst.def)
+        } else {
+            self.mesh(inst.def, paint)
+        };
         let mut extras = match &component {
             Some(n) => json!({"prism": {"kind": "component", "definition": n}}),
             None => json!({"prism": {"kind": "group"}}),
@@ -167,10 +173,58 @@ impl Builder<'_> {
             extras: Some(extras),
         });
         self.node_of.entry(id).or_insert(at);
-        let mut inner = Names::default();
-        let children = self.children(inst.def, paint, &mut inner);
-        self.scene.nodes[at].children = children;
+        if !game {
+            let mut inner = Names::default();
+            let children = self.children(inst.def, paint, &mut inner);
+            self.scene.nodes[at].children = children;
+        }
         at
+    }
+
+    /// A wheel's game version as a mesh, once per wheel: the low-poly tire
+    /// in the file's frame, its tread band with the baked normal map.
+    fn game_wheel(&mut self, def: DefId) -> Option<usize> {
+        if let Some(k) = self.meshes.get(&(def, None)) {
+            return *k;
+        }
+        let w = self.asm.wheel(def)?;
+        let tread = w.tread.and_then(|t| self.asm.def_flattened(t));
+        let k = super::wheel::game_wheel(&w.tire, &w.fit, tread.as_ref(), w.detail)
+            .ok()
+            .map(|g| {
+                let r = frame(self.o);
+                let mut mesh = g.mesh;
+                for p in &mut mesh.positions {
+                    *p = super::out(*p, self.o);
+                }
+                for n in &mut mesh.normals {
+                    *n = r * *n;
+                }
+                for t in &mut mesh.tangents {
+                    let v = r * DVec3::new(t[0], t[1], t[2]);
+                    *t = [v.x, v.y, v.z, t[3]];
+                }
+                let rubber = |name: &str| MeshMaterial {
+                    name: name.to_owned(),
+                    base: [0.03, 0.03, 0.03, 1.0],
+                    roughness: 0.9,
+                    metalness: 0.0,
+                    texture: None,
+                    normal_texture: None,
+                };
+                let mut band = rubber("Tread");
+                band.normal_texture = g.map.map(|m| super::MeshImage {
+                    kind: prism_doc::image::ImageKind::Png,
+                    bytes: std::sync::Arc::new(m.png()),
+                    size: None,
+                });
+                mesh.materials = vec![band, rubber("Tire")];
+                let mesh = self.shared(mesh);
+                self.scene.meshes.push(mesh);
+                self.scene.meshes.len() - 1
+            });
+        self.meshes.insert((def, None), k);
+        k
     }
 
     /// Hinge and Slide joints (Fit & Mechanisms part 1), each on its first

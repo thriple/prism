@@ -5514,3 +5514,24 @@ Release build, one drag frame:
 - prism-render keeps one program per file: its GPU tests must not share a process (Mesa crashed with several devices at once). prism-ui has one file.
 - The session-29 sweep tries fillets only (chamfers take the same paths and have their own tests): 46 of its 96 edges round, and must not go down.
 - Locally: run the tests of the crates touched and clippy; CI runs everything on every push.
+
+## Wheel Designer (brief 57, owner detour, 2026-11-29)
+
+- **Built:**
+  - Part 1, the Components window: Place on a row (the instance follows the cursor like Paste, each click drops one, Esc stops; refused inside itself; `Command::AddInstance`) and a picture per row (drawn off screen by a second renderer, again only when that component's geometry changes).
+  - Part 2, the exact tire body: tangent arcs turned about the axle (`prism_ops::tire`).
+  - Part 3, the wrap: across onto the cross-section, round by the place along, lifted along the tire's own normal. It uses the deform kernel, now generalised to any map with crease lines (`deform::Warp`).
+  - Part 4, the live wheel component: rebuilt when its tread changes, one undo step, schema 20. Window > Wheel Designer has Make Wheel and typed fields. With the Select tool, a selected wheel shows square handles for radius, width, rim, roundness, softness, tread height, shift and stretch. Dragging one shows a ghost of the new cross-section; letting go sets it in one undo step.
+  - Part 5, the hinge: Rotate turns a selected wheel about its own axle.
+  - Part 6, the game version: a low-poly tire with smooth normals and tangents, and a normal map baked from the flat tread (green up), at three Detail levels. The export dialog's "Wheels as game versions" writes it.
+  - Part 7, Beverly: GLB joints (wheels' own and Hinge/Slide's) and wheel sizes, in brief 50b.
+- **Left over:**
+  - The wheel itself follows a handle only on release; only the ghost cross-section moves while dragging. The handles' placement and feel have not been checked on screen.
+  - Drawing normal maps in Prism's viewport ("Show Game Version"). The renderer has no tangents or normal-map sampling yet.
+  - "Bake Normal Map" as a document image. The map is baked at export only.
+  - Reading a wheel's or joint's extras back from GLB as a live wheel or joint.
+  - A tread with cylinder, cone, sphere or torus faces is refused, because the deform kernel only refits planes and NURBS. Converting those faces first would lift this.
+  - The Components window's pictures have not been checked on screen.
+  - The Components window rename path still does not check for taken names (noted before).
+  - Beverly must be told to read `extras.prism.joint` and `extras.prism.wheel` (brief 50b).
+  - Not checked on screen yet (owner): placing, the window, the export in Beverly.

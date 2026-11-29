@@ -228,6 +228,43 @@ pub const TOO_WIDE: &str =
 pub const TREAD_CURVED: &str =
     "Cylinders, cones, spheres and tori in a tread cannot be wrapped yet: make them freeform first";
 
+/// How much detail a wheel's game version has (brief 57 part 6): only
+/// that; the wheel itself is always exact to the document's tolerance.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Detail {
+    Low,
+    #[default]
+    Medium,
+    High,
+}
+
+impl Detail {
+    /// Steps round the tire.
+    pub fn around(self) -> usize {
+        match self {
+            Detail::Low => 48,
+            Detail::Medium => 96,
+            Detail::High => 192,
+        }
+    }
+    /// Steps per arc of the cross-section.
+    pub fn across(self) -> usize {
+        match self {
+            Detail::Low => 3,
+            Detail::Medium => 6,
+            Detail::High => 12,
+        }
+    }
+    /// The normal map's width, across the tread (pixels).
+    pub fn map(self) -> u32 {
+        match self {
+            Detail::Low => 512,
+            Detail::Medium => 1024,
+            Detail::High => 2048,
+        }
+    }
+}
+
 /// How the flat tread lies on the tire (brief 57 part 3).
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Fit {
@@ -270,23 +307,23 @@ pub struct Wrapped {
 
 /// A point on the cross-section and the way out of the tire there.
 #[derive(Clone, Copy, Debug)]
-struct OnProfile {
-    at: [f64; 2],
-    out: [f64; 2],
+pub struct OnProfile {
+    pub at: [f64; 2],
+    pub out: [f64; 2],
 }
 
 /// The outer cross-section (no bead seat), walked by length.
-struct Walk {
+pub struct Walk {
     /// Each arc: centre, radius, start angle, sweep (counter-clockwise),
     /// and the length from the right rim to its start.
     arcs: Vec<([f64; 2], f64, f64, f64, f64)>,
-    total: f64,
+    pub total: f64,
     /// The crown's length.
-    crown: f64,
+    pub crown: f64,
 }
 
 impl Walk {
-    fn new(pieces: &[Piece]) -> Walk {
+    pub fn new(pieces: &[Piece]) -> Walk {
         let mut arcs = Vec::new();
         let mut run = 0.0;
         let mut crown = 0.0;
@@ -316,7 +353,7 @@ impl Walk {
     }
 
     /// `sigma` from the crown's middle, positive towards the right rim.
-    fn at(&self, sigma: f64) -> Option<OnProfile> {
+    pub fn at(&self, sigma: f64) -> Option<OnProfile> {
         let t = self.total / 2.0 - sigma;
         if !(-1e-12..=self.total + 1e-12).contains(&t) {
             return None;
@@ -332,7 +369,7 @@ impl Walk {
     }
 
     /// Where one arc meets the next, as `sigma`.
-    fn joints(&self) -> Vec<f64> {
+    pub fn joints(&self) -> Vec<f64> {
         self.arcs
             .iter()
             .skip(1)
@@ -350,15 +387,47 @@ impl Tire {
     /// tread rolls over the shoulders), round the axle by its place along,
     /// and out along the tire's own normal under it by its height, so
     /// nothing on a side wall leans. Nothing for a tread it cannot fit.
-    pub fn wrap(&self, tread: &Model, fit: &Fit) -> Result<Wrapped, &'static str> {
-        let pieces = self.profile()?;
-        let walk = Walk::new(&pieces);
-        let (lo, hi) = tread.bbox().ok_or(NO_TREAD)?;
-        let tol = tread.tol();
+    /// Where a tread with box `lo`..`hi` goes on the tire with `fit`.
+    pub fn layout(
+        &self,
+        lo: DVec3,
+        hi: DVec3,
+        fit: &Fit,
+        tol: f64,
+    ) -> Result<Layout, &'static str> {
+        let walk = Walk::new(&self.profile()?);
         let (width, length) = (hi.x - lo.x, hi.y - lo.y);
-        if width <= tol.dist || length <= tol.dist {
+        if width <= tol || length <= tol {
             return Err(NO_TREAD);
         }
+        let mut l = Layout {
+            lo,
+            hi,
+            middle: (lo.x + hi.x) / 2.0,
+            scale: walk.crown / width * fit.stretch.max(1e-6),
+            shift: fit.shift,
+            count: 1,
+            turn: 0.0,
+            top: walk.at(0.0).map_or(self.radius, |p| p.at[1]),
+            height: fit.height.max(0.0),
+            walk,
+        };
+        let half = l.walk.total / 2.0;
+        if [lo.x, hi.x].iter().any(|x| l.sigma(*x).abs() > half + tol) {
+            return Err(TOO_WIDE);
+        }
+        let round = std::f64::consts::TAU * l.top;
+        l.count = fit
+            .pitches
+            .unwrap_or_else(|| (round / length).round().max(1.0) as u32)
+            .max(1);
+        l.turn = std::f64::consts::TAU / f64::from(l.count) / length;
+        Ok(l)
+    }
+
+    pub fn wrap(&self, tread: &Model, fit: &Fit) -> Result<Wrapped, &'static str> {
+        let (lo, hi) = tread.bbox().ok_or(NO_TREAD)?;
+        let tol = tread.tol();
         if tread.faces().any(|(_, f)| {
             !matches!(
                 f.surface,
@@ -367,24 +436,15 @@ impl Tire {
         }) {
             return Err(TREAD_CURVED);
         }
-        let middle = (lo.x + hi.x) / 2.0;
-        let scale = walk.crown / width * fit.stretch.max(1e-6);
-        let sigma = |x: f64| fit.shift + (x - middle) * scale;
+        let lay = self.layout(lo, hi, fit, tol.dist)?;
+        let walk = &lay.walk;
+        let (middle, scale, top, count, turn, height) = (
+            lay.middle, lay.scale, lay.top, lay.count, lay.turn, lay.height,
+        );
         let half = walk.total / 2.0;
-        if [lo.x, hi.x]
-            .iter()
-            .any(|x| sigma(*x).abs() > half + tol.dist)
-        {
-            return Err(TOO_WIDE);
-        }
-        let top = walk.at(0.0).map_or(self.radius, |p| p.at[1]);
+        let length = hi.y - lo.y;
         let round = std::f64::consts::TAU * top;
-        let count = fit
-            .pitches
-            .unwrap_or_else(|| (round / length).round().max(1.0) as u32)
-            .max(1);
-        let turn = std::f64::consts::TAU / f64::from(count) / length;
-        let height = fit.height.max(0.0);
+        let sigma = |x: f64| lay.sigma(x);
         let map = |p: DVec3| {
             let s = sigma(p.x).clamp(-half, half);
             let on = walk.at(s).unwrap_or(OnProfile {
@@ -417,6 +477,38 @@ impl Tire {
             along: round / f64::from(count) / length,
             open_seam: !ends_match(tread, lo.y, hi.y),
         })
+    }
+}
+
+/// Where a tread goes on a tire: across onto the cross-section, round by
+/// its place along, out by its height.
+pub struct Layout {
+    pub walk: Walk,
+    /// The tread's box.
+    pub lo: DVec3,
+    pub hi: DVec3,
+    pub middle: f64,
+    /// Across: cross-section length per unit of the tread's width.
+    pub scale: f64,
+    pub shift: f64,
+    pub count: u32,
+    /// Round: radians per unit of the tread's length.
+    pub turn: f64,
+    /// The crown's top, from the axle.
+    pub top: f64,
+    /// The relief's share of its own height.
+    pub height: f64,
+}
+
+impl Layout {
+    /// The tread's `x` as a place along the cross-section.
+    pub fn sigma(&self, x: f64) -> f64 {
+        self.shift + (x - self.middle) * self.scale
+    }
+
+    /// How much the pitch is stretched along, measured on the crown.
+    pub fn along(&self) -> f64 {
+        self.turn * self.top
     }
 }
 

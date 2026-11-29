@@ -25,6 +25,9 @@ pub const TREAD_GONE: &str = "The tread was deleted: pick another with Use Selec
 pub struct Wheel {
     pub tire: Tire,
     pub fit: Fit,
+    /// The game version's detail (its mesh and normal map only).
+    #[serde(default)]
+    pub detail: prism_ops::tire::Detail,
     /// The tread's definition (a component), if it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tread: Option<DefId>,
@@ -50,6 +53,7 @@ impl Wheel {
         Wheel {
             tire: Tire::default(),
             fit: Fit::default(),
+            detail: Default::default(),
             tread,
             built: Built::default(),
         }

@@ -41,6 +41,8 @@ struct Exporting {
     /// GLB: everything as one mesh (off: groups and components stay
     /// separate named objects, brief 35).
     merge: bool,
+    /// GLB with structure: wheels as their game version (brief 57).
+    game_wheels: bool,
 }
 
 /// The STEP export window (Solids & CAD part 5b, brief 44).
@@ -156,6 +158,11 @@ impl Transfer {
             unit: o.unit,
             y_up: o.y_up,
             merge: false,
+            game_wheels: s
+                .document()
+                .assembly()
+                .defs()
+                .any(|(_, d)| d.wheel.is_some()),
         });
     }
 
@@ -660,6 +667,10 @@ impl Transfer {
                         ui.label(
                             "Each group and component is its own named object, with its own axes; a component's mesh is stored once.",
                         );
+                        ui.add(SoftToggle::new(
+                            &mut e.game_wheels,
+                            "Wheels as game versions (low-poly with a normal map)",
+                        ));
                     }
                 }
                 ui.label(
@@ -686,6 +697,7 @@ impl Transfer {
                 format: f,
                 unit: e.unit,
                 y_up: e.y_up,
+                game_wheels: e.game_wheels && !e.merge,
             };
             let faces = (e.selection_only && has_selection).then(|| s.selection().faces.clone());
             // With groups, what is shown is exported, groups placed

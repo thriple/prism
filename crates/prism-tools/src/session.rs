@@ -748,6 +748,8 @@ pub struct Session {
     /// the cursor, and why the last edit was refused (a locked group).
     clipboard: Option<std::sync::Arc<prism_doc::Assembly>>,
     pasting: Option<clip::Pasting>,
+    /// A handle on the selected wheel being dragged (brief 57 part 4b).
+    wheel_drag: Option<wheels::WheelDrag>,
     /// Smart Guides: on or off (View > Smart Guides), the time budget in
     /// milliseconds, and the guides of the move in progress.
     smart_on: bool,
@@ -873,6 +875,7 @@ impl Session {
             to_world: prism_math::DAffine3::IDENTITY,
             clipboard: None,
             pasting: None,
+            wheel_drag: None,
             smart_on: true,
             smart_budget: smart::BUDGET_MS,
             smart: None,
@@ -1084,6 +1087,7 @@ impl Session {
             || self.shell_op.is_some()
             || self.texpos_active()
             || self.pasting()
+            || self.wheel_drag.is_some()
     }
     pub fn take_dirty(&mut self) -> bool {
         std::mem::take(&mut self.dirty)
@@ -1206,7 +1210,7 @@ impl Session {
         if self.over_closed_group && self.edit.is_none() {
             return CLOSED_GROUP;
         }
-        if let Some(h) = self.paste_hint() {
+        if let Some(h) = self.paste_hint().or_else(|| self.wheel_hint()) {
             return h;
         }
         if let Some(h) = self.camera_hint() {
@@ -1725,6 +1729,9 @@ impl Session {
     fn cancel(&mut self) {
         self.cancel_edit();
         self.paste_cancel();
+        if self.wheel_drag.take().is_some() {
+            self.overlay_dirty = true;
+        }
         self.line_start = None;
         self.prim_down = None;
         self.rect = None;
@@ -2481,6 +2488,10 @@ impl Session {
     }
 
     fn moved(&mut self, s: DVec2) {
+        if self.wheel_handle_drag(s) {
+            self.cursor = Some(s);
+            return;
+        }
         let last = self.cursor.replace(s);
         // The New Loop label follows the cursor.
         let armed = (self.tool == PUSH && self.alt_loop)
@@ -2523,6 +2534,9 @@ impl Session {
         self.cursor = Some(s);
         if self.notice.take().is_some() {
             self.overlay_dirty = true;
+        }
+        if button == Button::Left && self.wheel_handle_press(s) {
+            return;
         }
         match button {
             Button::Left if self.pasting() => {
@@ -2631,7 +2645,7 @@ impl Session {
     }
 
     fn release(&mut self, button: Button) {
-        if button == Button::Left && self.freehand_release() {
+        if button == Button::Left && (self.wheel_handle_release() || self.freehand_release()) {
             return;
         }
         match button {
@@ -3119,6 +3133,7 @@ impl Session {
             self.edit_overlay(&mut o);
         }
         self.paste_overlay(&mut o);
+        self.wheel_overlay(&mut o);
         self.smart_overlay(&mut o);
         self.round_overlay(&mut o);
         self.cutter_overlay(&mut o);

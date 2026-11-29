@@ -100,6 +100,7 @@ fn glb_applies_node_transforms() {
         format: Format::Glb,
         unit: LengthUnit::Metres,
         y_up: false,
+        game_wheels: false,
     };
     let bytes = mesh::export(&m, None, &o);
     // Put a transform on the node.
@@ -281,6 +282,7 @@ fn cylinder_sides_export_as_triangles_on_the_surface() {
         format: Format::Stl,
         unit: prism_math::LengthUnit::Metres,
         y_up: false,
+        game_wheels: false,
     };
     let mesh = mesh::to_mesh(&m, Some(&sides), &o, false);
     let mut area = 0.0;
@@ -312,6 +314,7 @@ fn spheres_export_as_triangles_on_the_surface() {
         format: Format::Stl,
         unit: prism_math::LengthUnit::Metres,
         y_up: false,
+        game_wheels: false,
     };
     let mesh = mesh::to_mesh(&m, None, &o, false);
     let mut area = 0.0;
