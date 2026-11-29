@@ -220,3 +220,222 @@ impl Tire {
         m
     }
 }
+
+pub const NO_TREAD: &str =
+    "The tread is empty: draw it flat first (across red, along green, up blue)";
+pub const TOO_WIDE: &str =
+    "The tread reaches past the rim: stretch it less or move it back to the middle";
+pub const TREAD_CURVED: &str =
+    "Cylinders, cones, spheres and tori in a tread cannot be wrapped yet: make them freeform first";
+
+/// How the flat tread lies on the tire (brief 57 part 3).
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Fit {
+    /// How many pitches round the tire; `None` as many as fit at the
+    /// tread's own length.
+    pub pitches: Option<u32>,
+    /// Sideways, along the cross-section from the crown's middle (model
+    /// units, towards red).
+    pub shift: f64,
+    /// Across, on top of the stretch that fits the tread to the crown (1
+    /// is the crown exactly).
+    pub stretch: f64,
+    /// The relief's height, as a share of the tread's own (1 as drawn).
+    pub height: f64,
+}
+
+impl Default for Fit {
+    fn default() -> Self {
+        Fit {
+            pitches: None,
+            shift: 0.0,
+            stretch: 1.0,
+            height: 1.0,
+        }
+    }
+}
+
+/// One pitch of tread wrapped onto the tire, to be placed `count` times
+/// round the axle, each turned by a full turn over `count`.
+#[derive(Clone, Debug)]
+pub struct Wrapped {
+    pub pitch: Model,
+    pub count: u32,
+    /// How much the pitch was stretched along to fit round exactly (1 as
+    /// drawn), measured on the crown.
+    pub along: f64,
+    /// The pitch's two ends do not match, so a seam shows between pitches.
+    pub open_seam: bool,
+}
+
+/// A point on the cross-section and the way out of the tire there.
+#[derive(Clone, Copy, Debug)]
+struct OnProfile {
+    at: [f64; 2],
+    out: [f64; 2],
+}
+
+/// The outer cross-section (no bead seat), walked by length.
+struct Walk {
+    /// Each arc: centre, radius, start angle, sweep (counter-clockwise),
+    /// and the length from the right rim to its start.
+    arcs: Vec<([f64; 2], f64, f64, f64, f64)>,
+    total: f64,
+    /// The crown's length.
+    crown: f64,
+}
+
+impl Walk {
+    fn new(pieces: &[Piece]) -> Walk {
+        let mut arcs = Vec::new();
+        let mut run = 0.0;
+        let mut crown = 0.0;
+        for (i, p) in pieces.iter().enumerate() {
+            if let Piece::Arc {
+                centre,
+                radius,
+                from,
+                to,
+            } = *p
+            {
+                let ang = |q: [f64; 2]| (q[1] - centre[1]).atan2(q[0] - centre[0]);
+                let a0 = ang(from);
+                let sweep = (ang(to) - a0).rem_euclid(std::f64::consts::TAU);
+                arcs.push((centre, radius, a0, sweep, run));
+                run += radius * sweep;
+                if i == 2 {
+                    crown = radius * sweep;
+                }
+            }
+        }
+        Walk {
+            arcs,
+            total: run,
+            crown,
+        }
+    }
+
+    /// `sigma` from the crown's middle, positive towards the right rim.
+    fn at(&self, sigma: f64) -> Option<OnProfile> {
+        let t = self.total / 2.0 - sigma;
+        if !(-1e-12..=self.total + 1e-12).contains(&t) {
+            return None;
+        }
+        let k = self.arcs.iter().rposition(|a| a.4 <= t).unwrap_or(0);
+        let (c, r, a0, sweep, start) = self.arcs[k];
+        let a = a0 + ((t - start) / r).min(sweep);
+        let out = [a.cos(), a.sin()];
+        Some(OnProfile {
+            at: [c[0] + r * out[0], c[1] + r * out[1]],
+            out,
+        })
+    }
+
+    /// Where one arc meets the next, as `sigma`.
+    fn joints(&self) -> Vec<f64> {
+        self.arcs
+            .iter()
+            .skip(1)
+            .map(|a| self.total / 2.0 - a.4)
+            .collect()
+    }
+}
+
+impl Tire {
+    /// One pitch of `tread` (drawn flat: red across, green along, blue up;
+    /// placed by its box, its middle across on the crown's middle, its
+    /// lowest point on the tire) wrapped onto the tire, accurate to
+    /// tolerance (DECISIONS #40). Each point goes onto the cross-section
+    /// at its place across (measured along the cross-section, so a wide
+    /// tread rolls over the shoulders), round the axle by its place along,
+    /// and out along the tire's own normal under it by its height, so
+    /// nothing on a side wall leans. Nothing for a tread it cannot fit.
+    pub fn wrap(&self, tread: &Model, fit: &Fit) -> Result<Wrapped, &'static str> {
+        let pieces = self.profile()?;
+        let walk = Walk::new(&pieces);
+        let (lo, hi) = tread.bbox().ok_or(NO_TREAD)?;
+        let tol = tread.tol();
+        let (width, length) = (hi.x - lo.x, hi.y - lo.y);
+        if width <= tol.dist || length <= tol.dist {
+            return Err(NO_TREAD);
+        }
+        if tread.faces().any(|(_, f)| {
+            !matches!(
+                f.surface,
+                prism_geom::Surface::Plane(_) | prism_geom::Surface::Nurbs(_)
+            )
+        }) {
+            return Err(TREAD_CURVED);
+        }
+        let middle = (lo.x + hi.x) / 2.0;
+        let scale = walk.crown / width * fit.stretch.max(1e-6);
+        let sigma = |x: f64| fit.shift + (x - middle) * scale;
+        let half = walk.total / 2.0;
+        if [lo.x, hi.x]
+            .iter()
+            .any(|x| sigma(*x).abs() > half + tol.dist)
+        {
+            return Err(TOO_WIDE);
+        }
+        let top = walk.at(0.0).map_or(self.radius, |p| p.at[1]);
+        let round = std::f64::consts::TAU * top;
+        let count = fit
+            .pitches
+            .unwrap_or_else(|| (round / length).round().max(1.0) as u32)
+            .max(1);
+        let turn = std::f64::consts::TAU / f64::from(count) / length;
+        let height = fit.height.max(0.0);
+        let map = |p: DVec3| {
+            let s = sigma(p.x).clamp(-half, half);
+            let on = walk.at(s).unwrap_or(OnProfile {
+                at: [0.0, top],
+                out: [0.0, 1.0],
+            });
+            let h = (p.z - lo.z) * height;
+            let (a, r) = (on.at[0] + on.out[0] * h, on.at[1] + on.out[1] * h);
+            let phi = (p.y - lo.y) * turn;
+            DVec3::new(a, r * phi.sin(), r * phi.cos())
+        };
+        let folds = |_: DVec3, _: f64| false;
+        let creases = walk
+            .joints()
+            .iter()
+            .map(|s| middle + (s - fit.shift) / scale)
+            .collect();
+        let w = crate::deform::Warp {
+            map: &map,
+            folds: &folds,
+            origin: DVec3::ZERO,
+            axis: DVec3::X,
+            creases,
+        };
+        let mut pitch = tread.clone();
+        crate::deform::warp(&mut pitch, &w)?;
+        Ok(Wrapped {
+            pitch,
+            count,
+            along: round / f64::from(count) / length,
+            open_seam: !ends_match(tread, lo.y, hi.y),
+        })
+    }
+}
+
+/// Whether the points on the tread's two ends (its first and last place
+/// along) match across and up, so pitches join without a seam.
+fn ends_match(tread: &Model, y0: f64, y1: f64) -> bool {
+    let tol = tread.tol();
+    let end = |y: f64| -> Vec<(f64, f64)> {
+        let mut v: Vec<(f64, f64)> = tread
+            .vertices()
+            .filter(|(_, p)| (p.y - y).abs() <= tol.dist)
+            .map(|(_, p)| (p.x, p.z))
+            .collect();
+        v.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        v
+    };
+    let (a, b) = (end(y0), end(y1));
+    a.len() == b.len()
+        && a.iter()
+            .zip(&b)
+            .all(|(p, q)| (p.0 - q.0).abs() <= tol.dist && (p.1 - q.1).abs() <= tol.dist)
+}

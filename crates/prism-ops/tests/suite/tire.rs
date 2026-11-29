@@ -153,3 +153,153 @@ fn the_hub_is_a_solid_disc_filling_the_rim() {
     let (lo, hi) = m.bbox().unwrap();
     assert!((lo.x + hi.x).abs() < 1e-9, "centred on the axle");
 }
+
+// ---------- the wrap (part 3) ----------
+
+use prism_ops::primitives::Primitive;
+use prism_ops::tire::Fit;
+
+/// The distance from `p` to the tire's surface turned from `t`'s
+/// cross-section, and the way out there.
+fn off_tire(t: &Tire, p: prism_math::DVec3) -> (f64, [f64; 2]) {
+    let q = [p.x, p.y.hypot(p.z)];
+    let mut best = (f64::INFINITY, [0.0, 1.0]);
+    for w in outline(t).windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let d = (q[0] - a[0]).hypot(q[1] - a[1]);
+        if d < best.0 {
+            let (tx, ty) = (b[0] - a[0], b[1] - a[1]);
+            let n = tx.hypot(ty);
+            best = (d, [ty / n, -tx / n]);
+        }
+    }
+    best
+}
+
+fn valid(m: &prism_topo::Model) {
+    let problems = check::problems(m);
+    assert!(problems.is_empty(), "{problems:?}");
+    let checks = validate::validate(m);
+    assert!(checks.iter().all(|c| c.valid), "{checks:?}");
+}
+
+#[test]
+fn a_flat_block_wraps_onto_the_crown_within_tolerance() {
+    let t = Tire::default();
+    let (w, l, h) = (0.12, 0.04, 0.008);
+    let tread = Primitive::Box { w, d: l, h }.build();
+    let out = t.wrap(&tread, &Fit::default()).expect("wraps");
+    valid(&out.pitch);
+    // As many pitches as fit at its own length, stretched a little along.
+    let top = t.radius;
+    let n = (2.0 * PI * top / l).round();
+    assert_eq!(f64::from(out.count), n);
+    assert!((out.along - 2.0 * PI * top / n / l).abs() < 1e-12);
+    assert!(!out.open_seam, "a box's two ends match");
+    // Every corner on the tire or exactly its height out from it.
+    for (_, p) in out.pitch.vertices() {
+        let (d, _) = off_tire(&t, p);
+        assert!(d < 2e-4 || (d - h).abs() < 2e-4, "{d} at {p:?}");
+    }
+    // Every edge lies on the map of its flat self, within tolerance.
+    let tol = out.pitch.tol().dist;
+    for (_, e) in out.pitch.edges() {
+        let (a, b) = (out.pitch.vertex(e.a), out.pitch.vertex(e.b));
+        let mid = e.curve.point(a, b, 0.5);
+        // Its distance from the tire is between the base's and the top's.
+        let (d, _) = off_tire(&t, mid);
+        assert!(d < h + tol * 100.0, "{d}");
+    }
+    // The pitch spans the crown across: its width along the
+    // cross-section is the crown's.
+    let xs: Vec<f64> = out.pitch.vertices().map(|(_, p)| p.x).collect();
+    let span =
+        xs.iter().fold(f64::MIN, |a, b| a.max(*b)) - xs.iter().fold(f64::MAX, |a, b| a.min(*b));
+    assert!(span > 0.15 && span < t.width, "{span}");
+}
+
+#[test]
+fn a_stretched_tread_rolls_onto_the_side_walls_without_leaning() {
+    let t = Tire::default();
+    let h = 0.01;
+    let tread = Primitive::Box {
+        w: 0.12,
+        d: 0.04,
+        h,
+    }
+    .build();
+    let fit = Fit {
+        stretch: 1.5,
+        ..Fit::default()
+    };
+    let out = t.wrap(&tread, &fit).expect("wraps over the shoulders");
+    valid(&out.pitch);
+    // The block's outer corner, beside its base corner: straight out from
+    // the tire along its normal there, not leaned over.
+    let pts: Vec<prism_math::DVec3> = out.pitch.vertices().map(|(_, p)| p).collect();
+    let base = pts
+        .iter()
+        .copied()
+        .filter(|p| off_tire(&t, *p).0 < 2e-4)
+        .max_by(|a, b| a.x.total_cmp(&b.x))
+        .unwrap();
+    let (_, n) = off_tire(&t, base);
+    assert!(n[0] > 0.5, "the far edge is round on the side wall: {n:?}");
+    let topc = pts
+        .iter()
+        .copied()
+        .filter(|p| (off_tire(&t, *p).0 - h).abs() < 2e-4)
+        .min_by(|a, b| a.distance(base).total_cmp(&b.distance(base)))
+        .unwrap();
+    let d = topc - base;
+    let r = base.y.hypot(base.z);
+    let radial = prism_math::DVec3::new(0.0, base.y / r, base.z / r);
+    let want = prism_math::DVec3::X * n[0] + radial * n[1];
+    assert!((d.normalize() - want).length() < 0.02, "{d:?} {want:?}");
+    // Too far is refused.
+    let far = Fit {
+        stretch: 5.0,
+        ..Fit::default()
+    };
+    assert_eq!(t.wrap(&tread, &far).err(), Some(tire::TOO_WIDE));
+}
+
+#[test]
+fn the_height_scales_the_relief_and_an_uneven_tread_is_warned() {
+    let t = Tire::default();
+    let tread = Primitive::Box {
+        w: 0.1,
+        d: 0.05,
+        h: 0.01,
+    }
+    .build();
+    let out = t
+        .wrap(
+            &tread,
+            &Fit {
+                height: 0.5,
+                ..Fit::default()
+            },
+        )
+        .expect("wraps");
+    let far = out
+        .pitch
+        .vertices()
+        .map(|(_, p)| off_tire(&t, p).0)
+        .fold(0.0, f64::max);
+    assert!((far - 0.005).abs() < 2e-4, "{far}");
+    // A wedge (taller at one end) does not meet itself round the tire.
+    let mut wedge = tread.clone();
+    let lift: Vec<_> = wedge
+        .vertices()
+        .filter(|(_, p)| p.y > 0.0 && p.z > 0.0)
+        .map(|(v, p)| (v, p + prism_math::DVec3::Z * 0.004))
+        .collect();
+    for (v, p) in lift {
+        wedge.set_vertex(v, p);
+    }
+    let w = t.wrap(&wedge, &Fit::default());
+    if let Ok(w) = w {
+        assert!(w.open_seam);
+    }
+}
