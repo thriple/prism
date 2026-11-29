@@ -27,12 +27,14 @@ Missing: placing a component from the Components window; joints in GLB; a normal
 - **Wrapping is a deform: one pitch wrapped, then repeated.** A flat point (x, y, z) maps onto the tire's profile at (x across, y around), lifted z along the surface normal. x is measured along the profile curve itself, not straight across, so a tread wider than the crown carries on over the shoulders and down the side walls. The wrap is fit within tolerance.
   - **One copy, many instances:** only one pitch is wrapped. It is placed as N instances turned round the axle, so an edit re-wraps one pitch, not the whole tire.
   - **Pitch count:** N is round(circumference / pitch length) by default and can be changed. The pitch is stretched along to fit exactly, and the window shows the stretch as a percentage.
-  - **Width and height stay real:** the tread keeps its own width and relief height, centred on the crown (owner, 2026-11-29).
-  - **Placement:** shift sideways, and stretch across. Stretching past the crown rolls the tread around the shoulders onto the side walls, as off-road tires have. Both are fields in the window and handles on the wheel.
+  - **Width:** at first the tread is stretched across to fit the crown exactly (owner, 2026-11-29).
+  - **Height:** a tread height handle (and field) scales the relief, starting at the tread's own height. The flat tread's own height is never changed by it.
+  - **Placement:** shift sideways, and stretch across from the fitted width. Stretching past the crown rolls the tread around the shoulders onto the side walls, as off-road tires have. Both are fields in the window and handles on the wheel.
+  - **No skew on the side walls:** every point is lifted along the normal of the tire's surface at the point under it, wherever that is (crown, shoulder or side wall). A block on the side wall stands out from the side wall, it is not leaned over towards the tread's own up direction.
   - **Seam:** a pitch whose two ends don't meet is warned about, not refused (brief 54).
 - **The tread sits on the tire as separate pieces,** not merged into the tire body (owner, 2026-11-29). This keeps it live and quick. Edit > Bake Features turns the wheel into one plain solid.
 - **Live link.** The wheel's definition stores the tread component's definition id. Any committed edit inside the tread re-wraps every wheel using it, in the same transaction, so undo is one step. While dragging, the wheel follows only if the re-wrap fits the frame budget; otherwise it updates on release.
-- **Where you edit it** (owner, 2026-11-29). A new wheel appears about 1 m above the flat tread, so both are in view: open the tread and edit it, and the wheel above updates. The wheel has handles in the viewport (radius, width, roundness, pressure, and the tread's sideways shift and stretch), in the style of the Fillet handle. The Wheel Designer window (Window menu, a side card) has the same values as fields and sliders, plus:
+- **Where you edit it** (owner, 2026-11-29). A new wheel appears about 1 m above the flat tread, so both are in view: open the tread and edit it, and the wheel above updates. The wheel has handles in the viewport (radius, width, roundness, pressure, tread height, and the tread's sideways shift and stretch), in the style of the Fillet handle. The Wheel Designer window (Window menu, a side card) has the same values as fields and sliders, plus:
   - Use Selection (the tread);
   - the pitch count and its stretch percentage;
   - Detail;
@@ -72,7 +74,7 @@ Missing: placing a component from the Components window; joints in GLB; a normal
    - re-wrap on tread edits;
    - a new wheel appears about 1 m above the tread;
    - the Wheel Designer card;
-   - the handles (radius, width, roundness, pressure, placement);
+   - the handles (radius, width, roundness, pressure, tread height, placement);
    - commands, undo, the file (schema 20).
 5. **Built-in hinge:** the definition axle, and Rotate picking it up.
 6. **Game version and normal map:**
@@ -101,7 +103,8 @@ Missing: placing a component from the Components window; joints in GLB; a normal
 - Changing the tread re-wraps every wheel using it, and undo restores both in one step.
 - Pitch count and stretch: a pitch of length L on radius R gives N = round(2πR / L), and each instance is turned by exactly 360° / N.
 - Pressure 0 gives the plain profile. Raising it bulges both side walls equally and lowers the radius, and the tire stays a surface of revolution.
-- Placement: a tread wider than the crown, or stretched, rolls over the shoulders onto the side walls, still within tolerance of the analytic wrap.
+- Fit and height: a new wheel's tread spans the crown exactly; the height handle scales the relief only.
+- Placement: a stretched tread rolls over the shoulders onto the side walls, still within tolerance of the analytic wrap, and a block's side on the side wall stays along the side wall's normal (no skew).
 - Detail changes only the game version (segment counts and map size), never the exact wheel.
 - The baked map of a flat box tread is flat (0.5, 0.5, 1.0) except at block edges. The same input gives the same bytes.
 - GLB round trip keeps the hinge, the normal texture and the tangents. A wheel placed from the Components window turns about its axle with Rotate.
@@ -109,6 +112,6 @@ Missing: placing a component from the Components window; joints in GLB; a normal
 ## Acceptance
 
 - [ ] A flat tread designed as a rectangle shows on a tire, and an edit to it shows on the tire.
-- [ ] Width, radius, roundness, pressure, placement and detail are set from the window or by dragging handles; the side walls bulge.
+- [ ] Width, radius, roundness, pressure, tread height, placement and detail are set from the window or by dragging handles; the side walls bulge.
 - [ ] A normal map is baked and the game version looks right in Prism.
 - [ ] The wheel is in the Components window, places from there, turns on its own hinge, is saved in the file, and opens in Beverly with its hinge and normal map.
