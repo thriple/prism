@@ -34,6 +34,10 @@ pub struct Wheel {
     /// What the last making gave.
     #[serde(default)]
     pub built: Built,
+    /// The normal map baked for the game version (Bake Normal Map), until
+    /// the wheel changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map: Option<crate::image::ImageId>,
 }
 
 /// What making a wheel gave: the pitches round it, how much each was
@@ -56,6 +60,7 @@ impl Wheel {
             detail: Default::default(),
             tread,
             built: Built::default(),
+            map: None,
         }
     }
 }
@@ -118,6 +123,20 @@ impl Assembly {
         };
         d.wheel = Some(wheel);
         self.rebuild_wheel(def);
+        true
+    }
+
+    /// Keep `image` as the wheel's baked normal map. False when `def` is
+    /// no wheel.
+    pub fn set_wheel_map(&mut self, def: DefId, image: crate::image::Image) -> bool {
+        if self.wheel(def).is_none() {
+            return false;
+        }
+        let id = image.id();
+        self.add_image(image);
+        if let Some(Some(w)) = self.def_mut_live(def).map(|d| d.wheel.as_mut()) {
+            w.map = Some(id);
+        }
         true
     }
 
@@ -207,6 +226,8 @@ impl Assembly {
         }
         if let Some(Some(wheel)) = self.def_mut_live(def).map(|d| d.wheel.as_mut()) {
             wheel.built = built;
+            // A map baked before this change no longer fits it.
+            wheel.map = None;
         }
         self.prune();
     }

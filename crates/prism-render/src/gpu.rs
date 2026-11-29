@@ -17,7 +17,7 @@
 //! scales with distance). So edges never flicker against the faces they
 //! bound, and lines behind a thin wall stay hidden however far away it is.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bytemuck::{Pod, Zeroable};
 use prism_math::DVec3;
@@ -535,8 +535,33 @@ pub struct Renderer {
     highlight_lines: Lines,
     dots: Lines,
     tris: wgpu::RenderPipeline,
+    /// Wheels drawn as their game version, and their normal maps by key.
+    game_pipe: wgpu::RenderPipeline,
+    game_ids: wgpu::RenderPipeline,
+    game: Vec<GameGpu>,
+    game_images: BTreeMap<String, wgpu::TextureView>,
     overlay_tris: Option<(wgpu::Buffer, u32)>,
     overlay: Lines,
+}
+
+/// A vertex of a wheel's game version (Show Game Version, brief 57).
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct GameVertex {
+    hi: [f32; 3],
+    lo: [f32; 3],
+    normal: [f32; 3],
+    tangent: [f32; 4],
+    uv: [f32; 2],
+    band: u32,
+}
+
+/// A wheel's game version on the GPU.
+struct GameGpu {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    count: u32,
+    group: wgpu::BindGroup,
 }
 
 #[repr(C)]
@@ -792,6 +817,11 @@ impl Renderer {
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Unorm8x4],
         };
+        let game_layout = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<GameVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x4, 4 => Float32x2, 5 => Uint32],
+        };
         let alpha = Some(wgpu::BlendState::ALPHA_BLENDING);
         let min_blend = Some(wgpu::BlendState {
             color: wgpu::BlendComponent {
@@ -824,7 +854,7 @@ impl Renderer {
                     write_mask: wgpu::ColorWrites::ALL,
                 })
             };
-            let targets: Vec<_> = if fs == "id_fs" {
+            let targets: Vec<_> = if fs == "id_fs" || fs == "game_id_fs" {
                 vec![target(ID_FORMAT), target(PLANE_FORMAT)]
             } else {
                 vec![target(COLOR_FORMAT)]
@@ -1040,6 +1070,28 @@ impl Renderer {
             line: pipeline(
                 "lines", "line_vs", "line_fs", line_l, alpha, None, false, none,
             ),
+            game_pipe: pipeline(
+                "game wheels (front)",
+                "game_vs",
+                "game_fs",
+                std::slice::from_ref(&game_layout),
+                None,
+                Some(C::GreaterEqual),
+                true,
+                face_bias,
+            ),
+            game_ids: pipeline(
+                "game wheel ids (front)",
+                "game_vs",
+                "game_id_fs",
+                std::slice::from_ref(&game_layout),
+                None,
+                Some(C::Equal),
+                false,
+                face_bias,
+            ),
+            game: Vec::new(),
+            game_images: BTreeMap::new(),
             tris: pipeline(
                 "overlay triangles",
                 "tri_vs",
@@ -1173,6 +1225,105 @@ impl Renderer {
                 verts.len() as u32,
             )
         });
+    }
+
+    /// Upload the wheels drawn as their game version (when they changed):
+    /// each mesh, and its normal map once.
+    pub fn set_game(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        draws: &[prism_view::wheel::GameDraw],
+    ) {
+        let used: BTreeSet<&str> = draws.iter().map(|d| d.key.as_str()).collect();
+        self.game_images.retain(|k, _| used.contains(k.as_str()));
+        self.game.clear();
+        for d in draws {
+            if let (Some((w, h, px)), false) = (&d.map, self.game_images.contains_key(&d.key)) {
+                let t = prism_view::SceneTexture {
+                    key: d.key.clone(),
+                    size: [1.0, 1.0],
+                    width: *w,
+                    height: *h,
+                    rgba: px.clone(),
+                    average: prism_view::style::Rgba([128, 128, 255, 255]),
+                    clear: false,
+                };
+                self.game_images
+                    .insert(d.key.clone(), upload(device, queue, &t));
+            }
+            let m = &d.mesh;
+            let band: Vec<bool> = {
+                let mut b = vec![false; m.positions.len()];
+                for (p, mat) in m.polygons.iter().zip(&m.polygon_materials) {
+                    if *mat == Some(0) {
+                        for i in p {
+                            b[*i as usize] = true;
+                        }
+                    }
+                }
+                b
+            };
+            let verts: Vec<GameVertex> = (0..m.positions.len())
+                .map(|i| {
+                    let (hi, lo) = split(m.positions[i]);
+                    let n = m.normals.get(i).copied().unwrap_or(DVec3::Z).as_vec3();
+                    let t = m.tangents.get(i).copied().unwrap_or([1.0, 0.0, 0.0, 1.0]);
+                    let uv = m.uvs.get(i).copied().unwrap_or_default();
+                    GameVertex {
+                        hi,
+                        lo,
+                        normal: n.to_array(),
+                        tangent: t.map(|x| x as f32),
+                        uv: [uv.x as f32, uv.y as f32],
+                        band: u32::from(band[i] && d.map.is_some()),
+                    }
+                })
+                .collect();
+            let idx: Vec<u32> = m
+                .polygons
+                .iter()
+                .flat_map(|p| {
+                    (1..p.len().saturating_sub(1)).flat_map(move |k| [p[0], p[k], p[k + 1]])
+                })
+                .collect();
+            if verts.is_empty() || idx.is_empty() {
+                continue;
+            }
+            let view = self.game_images.get(&d.key).unwrap_or(&self.white);
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("game wheel normal map"),
+                layout: &self.tex_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(&self.white),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::Sampler(&self.tex_sampler),
+                    },
+                ],
+            });
+            self.game.push(GameGpu {
+                vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("game wheel vertices"),
+                    contents: bytemuck::cast_slice(&verts),
+                    usage: wgpu::BufferUsages::VERTEX,
+                }),
+                indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("game wheel indices"),
+                    contents: bytemuck::cast_slice(&idx),
+                    usage: wgpu::BufferUsages::INDEX,
+                }),
+                count: idx.len() as u32,
+                group,
+            });
+        }
     }
 
     /// Make sure the target is `w` by `h` pixels. Returns true if it was
@@ -1942,6 +2093,16 @@ impl Renderer {
         pass.set_bind_group(3, &self.shadow_group, &[]);
         pass.set_pipeline(&self.bg);
         pass.draw(0..3, 0..1);
+        if !self.game.is_empty() {
+            pass.set_pipeline(&self.game_pipe);
+            for g in &self.game {
+                pass.set_bind_group(2, &g.group, &[]);
+                pass.set_vertex_buffer(0, g.vertices.slice(..));
+                pass.set_index_buffer(g.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..g.count, 0, 0..1);
+            }
+            pass.set_bind_group(2, &self.tex_groups[0], &[]);
+        }
 
         let faces = (s.faces != FaceDraw::None).then_some(()).and(
             self.face_vertices
@@ -2054,6 +2215,19 @@ impl Renderer {
             for p in &self.ids {
                 pass.set_pipeline(p);
                 pass.draw_indexed(0..self.opaque_count, 0, 0..1);
+            }
+        }
+        // Game tires hide lines behind them too.
+        if s.faces == FaceDraw::Solid && !self.game.is_empty() {
+            pass.set_bind_group(0, &self.globals_group, &[]);
+            pass.set_bind_group(1, &self.draws[PLAIN].group, &[]);
+            pass.set_bind_group(3, &self.shadow_group, &[]);
+            pass.set_pipeline(&self.game_ids);
+            for g in &self.game {
+                pass.set_bind_group(2, &g.group, &[]);
+                pass.set_vertex_buffer(0, g.vertices.slice(..));
+                pass.set_index_buffer(g.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..g.count, 0, 0..1);
             }
         }
         drop(pass);

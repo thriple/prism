@@ -120,11 +120,11 @@ Sources: [Polycount](https://polycount.com/discussion/comment/974423), [Blender 
 
 ## Where it is (2026-11-29)
 
-Built: parts 1, 2, 3, 4 (the window with typed fields, and drag handles on the selected wheel with the Select tool: a ghost of the new cross-section while dragging, set on release in one undo step), 5, 6 (the game mesh, the bake, the export) and 7 (joints and wheels in GLB, brief 50b). Left: drawing normal maps in Prism's own viewport (Show Game Version), Bake Normal Map saved as a document image, and the wheel itself following a drag live (it follows on release). See NOTES.md.
+Built: parts 1, 2, 3, 4 (the window with typed fields, and drag handles on the selected wheel with the Select tool: a ghost of the new cross-section while dragging, set on release in one undo step), 5, 6 (the game mesh, the bake, the export) and 7 (joints and wheels in GLB, brief 50b). Part 8 (2026-11-30, owner's timer): Show Game Version draws each wheel as its game tire with its normal map in Prism's viewport (its own pipeline, hiding lines behind it); while a handle is dragged the wheel follows as a quick low-detail tire, made exactly on release; Bake Normal Map keeps the map with the wheel as a document image until the wheel changes, and the export uses it. See NOTES.md.
 
 ## Acceptance
 
 - [x] A flat tread designed as a rectangle shows on a tire, and an edit to it shows on the tire.
-- [ ] Width, radius, roundness, pressure, tread height, placement and detail are set from the window or by dragging handles; the side walls bulge. (Done; the wheel follows on release, a ghost cross-section while dragging.)
-- [ ] A normal map is baked and the game version looks right in Prism. (Baked into the GLB; not drawn in Prism's viewport yet.)
+- [ ] Width, radius, roundness, pressure, tread height, placement and detail are set from the window or by dragging handles; the side walls bulge. (Done; while dragging, the wheel follows as a quick low-detail tire.)
+- [x] A normal map is baked and the game version looks right in Prism. (Done: Bake Normal Map, and Show Game Version in the viewport.)
 - [ ] The wheel is in the Components window, places from there, turns on its own hinge, is saved in the file, and opens in Beverly with its hinge and normal map. (All but the check in Beverly, the owner's.)

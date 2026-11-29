@@ -5525,10 +5525,14 @@ Release build, one drag frame:
   - Part 5, the hinge: Rotate turns a selected wheel about its own axle.
   - Part 6, the game version: a low-poly tire with smooth normals and tangents, and a normal map baked from the flat tread (green up), at three Detail levels. The export dialog's "Wheels as game versions" writes it.
   - Part 7, Beverly: GLB joints (wheels' own and Hinge/Slide's) and wheel sizes, in brief 50b.
+  - Part 8 (owner's timer, 2026-11-30):
+    - **Show Game Version** (a switch in the window): each wheel is drawn as its game tire with its normal map. It uses its own pipeline (normals, tangents, the map in linear colour) and writes the id pass, so lines behind it are hidden.
+    - **Dragging a handle:** the wheel follows as a low-detail game tire without a map, then is made exactly on release.
+    - **Bake Normal Map:** keeps the map with the wheel as a document image (`Command::BakeWheel`). It counts as in use, the export uses it, and any change to the wheel clears it.
+    - The bake and game mesh moved to `prism_view::wheel`, so the session and renderer use them too.
 - **Left over:**
-  - The wheel itself follows a handle only on release; only the ghost cross-section moves while dragging. The handles' placement and feel have not been checked on screen.
-  - Drawing normal maps in Prism's viewport ("Show Game Version"). The renderer has no tangents or normal-map sampling yet.
-  - "Bake Normal Map" as a document image. The map is baked at export only.
+  - The handles' placement and feel have not been checked on screen.
+  - Show Game Version: a game tire cannot be clicked (the wheel's exact contents are left out of the scene while it is on, so select the wheel with it off or from the Outliner), and it casts no sun shadow.
   - Reading a wheel's or joint's extras back from GLB as a live wheel or joint.
   - A tread with cylinder, cone, sphere or torus faces is refused, because the deform kernel only refits planes and NURBS. Converting those faces first would lift this.
   - The Components window's pictures have not been checked on screen.

@@ -691,3 +691,67 @@ fn tri_vs(v: TriIn) -> TriOut {
 fn tri_fs(in: TriOut) -> @location(0) vec4<f32> {
     return in.color;
 }
+
+// ---------- a wheel's game version (Show Game Version, brief 57) ----------
+
+struct GameIn {
+    @location(0) hi: vec3<f32>,
+    @location(1) lo: vec3<f32>,
+    @location(2) normal: vec3<f32>,
+    @location(3) tangent: vec4<f32>,
+    @location(4) uv: vec2<f32>,
+    // 1 on the tread band, which wears the normal map.
+    @location(5) band: u32,
+};
+
+struct GameOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) normal: vec3<f32>,
+    @location(1) tangent: vec4<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) r: vec3<f32>,
+    @location(4) @interpolate(flat) band: u32,
+};
+
+@vertex
+fn game_vs(v: GameIn) -> GameOut {
+    var o: GameOut;
+    o.r = rel(v.hi, v.lo);
+    o.pos = g.view_proj * vec4<f32>(o.r, 1.0);
+    o.normal = v.normal;
+    o.tangent = v.tangent;
+    o.uv = v.uv;
+    o.band = v.band;
+    return o;
+}
+
+// The game tire in the id pass, so lines behind it are hidden: one id
+// for every game tire (no face's), its depth and its plane at the pixel.
+@fragment
+fn game_id_fs(in: GameOut) -> IdOut {
+    var o: IdOut;
+    o.id = vec2<u32>(0xfffffff0u, bitcast<u32>(in.pos.z));
+    let n = normalize(in.normal);
+    o.plane = vec4<u32>(bitcast<vec3<u32>>(n), bitcast<u32>(dot(n, in.r)));
+    return o;
+}
+
+@fragment
+fn game_fs(in: GameOut) -> @location(0) vec4<f32> {
+    // The normal map is in the front texture slot (linear, green up).
+    let t = textureSample(tex_front, tex_samp, in.uv);
+    var n = normalize(in.normal);
+    if (in.band == 1u) {
+        let m = t.xyz * 2.0 - vec3<f32>(1.0);
+        let tg = normalize(in.tangent.xyz - n * dot(in.tangent.xyz, n));
+        let bt = cross(n, tg) * in.tangent.w;
+        n = normalize(tg * m.x + bt * m.y + n * m.z);
+    }
+    let sh = g.light.w + g.params.x * max(0.0, dot(n, g.light.xyz)) * sun_lit(in.r);
+    // Rubber: dark, with a little sheen toward the viewer.
+    let v = normalize(toward_viewer(in.r));
+    let h = normalize(v + g.light.xyz);
+    let spec = pow(max(dot(n, h), 0.0), 24.0) * 0.08;
+    let c = vec3<f32>(0.11, 0.11, 0.115) * sh + vec3<f32>(spec);
+    return vec4<f32>(c, 1.0);
+}

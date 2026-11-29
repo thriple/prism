@@ -7,6 +7,7 @@ use prism_doc::{Command, DefId, InstanceId, Wheel};
 use super::Session;
 
 pub const WHEEL_PICK: &str = "Select one group or component drawn flat as a tread, then Make Wheel";
+pub const BAKE_NOTHING: &str = "This wheel has no tread to bake a normal map from";
 
 /// One value of a wheel the window shows and changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -119,6 +120,11 @@ pub enum WheelOp {
     Make,
     /// The selected wheel's value.
     Set(WheelField, f64),
+    /// Bake the selected wheel's normal map and keep it on the wheel.
+    Bake,
+    /// Show the selected wheel as its game version in the viewport, or as
+    /// it is.
+    ShowGame(bool),
 }
 
 /// What the window shows.
@@ -132,9 +138,111 @@ pub struct WheelPanel {
     pub note: Option<String>,
     /// One group or component (not a wheel) is selected.
     pub can_make: bool,
+    /// The baked normal map's size, if the wheel has one.
+    pub baked: Option<(u32, u32)>,
+    /// The wheel has a tread to bake.
+    pub can_bake: bool,
+    /// Wheels are shown as their game version.
+    pub show_game: bool,
 }
 
 impl Session {
+    /// The wheel `def` as its game version, placed by `world`: its mesh
+    /// and map made once per wheel as it is (kept until it changes), the
+    /// baked map when it has one.
+    pub(super) fn game_draw(
+        &self,
+        asm: &prism_doc::Assembly,
+        def: DefId,
+        world: &prism_math::DAffine3,
+    ) -> Option<prism_view::wheel::GameDraw> {
+        let w = asm.wheel(def)?;
+        let tread = w.tread.and_then(|t| asm.def_flattened(t));
+        let mut cache = self.game_cache.borrow_mut();
+        let fresh = cache
+            .get(&def)
+            .is_some_and(|(spec, m, _)| spec == w && m.as_ref() == tread.as_ref());
+        if !fresh {
+            let g =
+                prism_view::wheel::game_wheel(&w.tire, &w.fit, tread.as_ref(), w.detail).ok()?;
+            let map = match w.map.as_ref().and_then(|id| asm.images().get(id)) {
+                Some(img) => img
+                    .rgba(prism_doc::image::VIEWPORT_MAX)
+                    .map(|(x, y, px)| (x, y, std::sync::Arc::new(px))),
+                None => g
+                    .map
+                    .as_ref()
+                    .map(|m| (m.w, m.h, std::sync::Arc::new(m.rgba()))),
+            };
+            let key = format!("wheel {} {}", def.0, self.doc.revision());
+            let draw = prism_view::wheel::GameDraw {
+                mesh: g.mesh,
+                map,
+                key,
+            };
+            cache.insert(def, (w.clone(), tread.clone(), draw));
+        }
+        let (_, _, d) = cache.get(&def)?;
+        Some(prism_view::wheel::GameDraw {
+            mesh: d.mesh.transformed(world),
+            map: d.map.clone(),
+            key: d.key.clone(),
+        })
+    }
+
+    /// A wheel at a shape being dragged to: the low-detail game tire, no
+    /// map (fast enough to follow the pointer).
+    pub(super) fn quick_game_draw(
+        &self,
+        asm: &prism_doc::Assembly,
+        spec: &Wheel,
+        world: &prism_math::DAffine3,
+    ) -> Option<prism_view::wheel::GameDraw> {
+        let tread = spec.tread.and_then(|t| asm.def_flattened(t));
+        let g = prism_view::wheel::game_wheel_with(
+            &spec.tire,
+            &spec.fit,
+            tread.as_ref(),
+            prism_ops::tire::Detail::Low,
+            false,
+        )
+        .ok()?;
+        Some(prism_view::wheel::GameDraw {
+            mesh: g.mesh.transformed(world),
+            map: None,
+            key: String::new(),
+        })
+    }
+
+    /// The scene and game draws again, with the dragged wheel at its new
+    /// shape (or as it is, when none is dragged).
+    fn wheel_preview_update(&mut self) {
+        if self.wheel_preview.is_none() {
+            self.set_preview_scene(None);
+            self.build_scene();
+            return;
+        }
+        self.preview_built();
+    }
+
+    /// The wheels drawn as their game version, while Show Game Version is
+    /// on.
+    pub fn game_draws(&self) -> &[prism_view::wheel::GameDraw] {
+        &self.game_draws
+    }
+
+    /// Bake `def`'s normal map from its tread, as a PNG image.
+    fn bake_wheel(&self, def: DefId) -> Option<prism_doc::Image> {
+        let asm = self.doc.assembly();
+        let w = asm.wheel(def)?;
+        let tread = asm.def_flattened(w.tread?)?;
+        let (lo, hi) = tread.bbox()?;
+        let lay = w.tire.layout(lo, hi, &w.fit, tread.tol().dist).ok()?;
+        let stretch = prism_math::DVec3::new(lay.scale, lay.along(), lay.height.max(1e-6));
+        let map = prism_view::wheel::bake(&tread, w.detail.map(), stretch)?;
+        prism_doc::Image::from_rgb(map.w, map.h, &map.rgb)
+    }
+
     /// The one selected wheel: its instance and definition.
     fn selected_wheel(&self) -> Option<(InstanceId, DefId)> {
         let asm = self.doc.assembly();
@@ -168,6 +276,7 @@ impl Session {
         let asm = self.doc.assembly();
         let mut p = WheelPanel {
             can_make: self.groups.len() == 1 && self.selected_wheel().is_none(),
+            show_game: self.show_game,
             ..Default::default()
         };
         if let Some(w) = self.selected_wheel().and_then(|(_, d)| asm.wheel(d)) {
@@ -188,6 +297,12 @@ impl Session {
             p.count = w.built.count;
             p.along = w.built.along * 100.0;
             p.note = w.built.note.clone();
+            p.can_bake = w.tread.is_some();
+            p.baked = w
+                .map
+                .as_ref()
+                .and_then(|id| asm.images().get(id))
+                .map(|i| (i.width, i.height));
         }
         p
     }
@@ -238,6 +353,23 @@ impl Session {
                 if self.run(Command::MakeWheel { tread }) {
                     let after = self.groups_in_open();
                     self.set_groups(after.difference(&before).copied().collect());
+                }
+            }
+            WheelOp::Bake => {
+                let Some((_, def)) = self.selected_wheel() else {
+                    return;
+                };
+                match self.bake_wheel(def) {
+                    Some(image) => {
+                        self.run(Command::BakeWheel { def, image });
+                    }
+                    None => self.notice = Some(BAKE_NOTHING),
+                }
+            }
+            WheelOp::ShowGame(on) => {
+                if self.show_game != *on {
+                    self.show_game = *on;
+                    self.model_changed();
                 }
             }
             WheelOp::Set(field, v) => {
@@ -437,10 +569,16 @@ impl Session {
         let asm = self.doc.assembly();
         if let Some(w) = asm.wheel(d.def) {
             let next = d.field.set(w, v);
+            let moved = next != *w;
             if asm.wheel_refusal(&next).is_none()
                 && let Some(x) = &mut self.wheel_drag
             {
+                let changed = x.value != d.field.get(&next);
                 x.value = d.field.get(&next);
+                if changed && moved {
+                    self.wheel_preview = Some((d.def, next));
+                    self.wheel_preview_update();
+                }
             }
         }
         self.overlay_dirty = true;
@@ -453,8 +591,14 @@ impl Session {
         let Some(d) = self.wheel_drag.take() else {
             return false;
         };
+        let had = self.wheel_preview.take().is_some();
+        if had {
+            self.set_preview_scene(None);
+        }
         if d.value != d.start {
             self.wheel_set(&WheelOp::Set(d.field, d.value));
+        } else if had {
+            self.wheel_preview_update();
         }
         self.overlay_dirty = true;
         self.dirty = true;

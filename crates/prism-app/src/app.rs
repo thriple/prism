@@ -696,6 +696,7 @@ impl App {
             upload: upload.then_some(scene),
             highlight: (highlight_changed || upload).then_some((scene, highlight)),
             overlay: overlay.as_ref(),
+            game: s.game_draws(),
             redraw,
             frame: prism_render::gpu::Frame {
                 camera: s.camera(),

@@ -193,7 +193,7 @@ impl Builder<'_> {
             .ok()
             .map(|g| {
                 let r = frame(self.o);
-                let mut mesh = g.mesh;
+                let mut mesh = super::wheel::file_mesh(&g.mesh);
                 for p in &mut mesh.positions {
                     *p = super::out(*p, self.o);
                 }
@@ -213,11 +213,19 @@ impl Builder<'_> {
                     normal_texture: None,
                 };
                 let mut band = rubber("Tread");
-                band.normal_texture = g.map.map(|m| super::MeshImage {
-                    kind: prism_doc::image::ImageKind::Png,
-                    bytes: std::sync::Arc::new(m.png()),
-                    size: None,
-                });
+                // The map baked with Bake Normal Map, else one baked now.
+                let baked = w
+                    .map
+                    .as_ref()
+                    .and_then(|id| self.asm.images().get(id))
+                    .map(|i| i.bytes.clone());
+                band.normal_texture = baked
+                    .or_else(|| g.map.map(|m| std::sync::Arc::new(super::wheel::png(&m))))
+                    .map(|bytes| super::MeshImage {
+                        kind: prism_doc::image::ImageKind::Png,
+                        bytes,
+                        size: None,
+                    });
                 mesh.materials = vec![band, rubber("Tire")];
                 let mesh = self.shared(mesh);
                 self.scene.meshes.push(mesh);

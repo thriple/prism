@@ -52,6 +52,8 @@ pub struct ViewportDraw<'a> {
     pub highlight: Option<(&'a prism_render::Scene, prism_render::gpu::Highlight)>,
     /// The tools' feedback, when it changed.
     pub overlay: Option<&'a prism_view::overlay::Overlay>,
+    /// Wheels drawn as their game version, with the scene.
+    pub game: &'a [prism_view::wheel::GameDraw],
     /// Draw the picture again (camera, scene, highlight or style changed).
     pub redraw: bool,
     pub frame: prism_render::gpu::Frame<'a>,
@@ -328,6 +330,7 @@ impl Gpu {
         if let Some(scene) = v.upload {
             self.viewport
                 .set_scene(&self.device, &self.queue, scene, v.frame.style);
+            self.viewport.set_game(&self.device, &self.queue, v.game);
             redraw = true;
         }
         if let Some((scene, h)) = &v.highlight {

@@ -1492,3 +1492,80 @@ fn a_loose_line_on_a_groups_surface_is_drawn_as_a_profile() {
         "drawn as a profile: {thick} dark pixels, {thin} without profiles"
     );
 }
+
+/// Show Game Version (brief 57): a wheel's low-poly tire draws dark, in
+/// the middle of the view, with its normal map on the tread band.
+#[test]
+fn a_game_wheel_draws() {
+    let Some((_turn, mut g)) = gpu() else { return };
+    let style = Style::default();
+    let tire = prism_ops::tire::Tire::default();
+    let tread = prism_ops::primitives::Primitive::Box {
+        w: 0.12,
+        d: 0.04,
+        h: 0.008,
+    }
+    .build();
+    let w = prism_view::wheel::game_wheel(
+        &tire,
+        &prism_ops::tire::Fit::default(),
+        Some(&tread),
+        prism_ops::tire::Detail::Low,
+    )
+    .expect("a game wheel");
+    let map = w
+        .map
+        .as_ref()
+        .map(|m| (m.w, m.h, std::sync::Arc::new(m.rgba())));
+    let draw = prism_view::wheel::GameDraw {
+        mesh: w.mesh,
+        map,
+        key: "test wheel".into(),
+    };
+    let (w, h) = (320, 240);
+    let empty = prism_topo::Model::new();
+    let scene = prism_render::Scene::build(&empty);
+    g.renderer.resize(&g.device, w, h);
+    g.renderer.set_scene(&g.device, &g.queue, &scene, &style);
+    g.renderer
+        .set_highlight(&g.device, &scene, &Highlight::default(), &style);
+    g.renderer.set_game(&g.device, &g.queue, &[draw]);
+    let cam = Camera {
+        eye: DVec3::new(1.6, -0.2, 0.3),
+        target: DVec3::ZERO,
+    };
+    let r = tire.radius;
+    let img = g.draw(
+        cam,
+        w,
+        h,
+        1.0,
+        &style,
+        Some((DVec3::splat(-r), DVec3::splat(r))),
+    );
+    img.save("game-wheel");
+    // Dark rubber where the tire is, the grid and axes hidden behind it.
+    let dark = img
+        .px
+        .iter()
+        .filter(|p| p[0] < 70 && p[1] < 70 && p[2] < 70)
+        .count();
+    assert!(dark > (w * h / 5) as usize, "{dark}");
+    let p = img.at(w / 2 - 25, h / 2 + 25);
+    assert!(p[0] < 70 && p[1] < 70 && p[2] < 70, "{p:?}");
+    // From above and to the side: the tread band's blocks catch the light
+    // differently from the plain tire (the normal map).
+    let cam = Camera {
+        eye: DVec3::new(0.5, -0.6, 0.9),
+        target: DVec3::new(0.0, 0.0, 0.1),
+    };
+    let img = g.draw(
+        cam,
+        w,
+        h,
+        1.0,
+        &style,
+        Some((DVec3::splat(-r), DVec3::splat(r))),
+    );
+    img.save("game-wheel-tread");
+}

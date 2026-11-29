@@ -409,6 +409,11 @@ pub enum Command {
         def: DefId,
         wheel: Box<Wheel>,
     },
+    /// Keep a baked normal map on a wheel.
+    BakeWheel {
+        def: DefId,
+        image: crate::image::Image,
+    },
     /// A new group made as a primitive (Shapes & Placement part 4), its
     /// base middle at `at`, standing along `z` of the world.
     AddPrimitive {
@@ -910,6 +915,7 @@ impl Command {
             Command::AddInstance { .. } => "Place Component",
             Command::MakeWheel { .. } => "Make Wheel",
             Command::SetWheel { .. } => "Change Wheel",
+            Command::BakeWheel { .. } => "Bake Normal Map",
             Command::SetPrimitive { .. } => "Resize Primitive",
             Command::AddDimension { .. } => "Dimension",
             Command::MoveDimension { .. } => "Move Dimension",
@@ -1301,6 +1307,9 @@ impl Command {
             }
             Command::SetWheel { def, wheel } => {
                 asm.set_wheel(*def, (**wheel).clone());
+            }
+            Command::BakeWheel { def, image } => {
+                asm.set_wheel_map(*def, image.clone());
             }
             Command::AddHole { spec, frame, body } => {
                 let _ = asm.add_hole(ctx, *spec, *frame, *body);
@@ -1970,6 +1979,7 @@ impl Command {
             | Command::AddInstance { .. }
             | Command::MakeWheel { .. }
             | Command::SetWheel { .. }
+            | Command::BakeWheel { .. }
             | Command::AddHole { .. }
             | Command::SetPrimitive { .. }
             | Command::Taper { .. }

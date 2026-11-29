@@ -11196,11 +11196,77 @@ fn dragging_a_wheels_radius_handle_sets_it_in_one_step() {
     assert!(d.s.in_operation());
     assert!(d.s.hint().contains("Drag to change the wheel"));
     d.hover(top + DVec3::Z * 0.1);
+    assert!(
+        !d.s.game_draws().is_empty(),
+        "the wheel follows the drag, the quick way"
+    );
     d.send(Input::Release {
         button: Button::Left,
     });
+    assert!(d.s.game_draws().is_empty(), "and is itself again after");
     let r = d.s.document().assembly().wheel(def).unwrap().tire.radius;
     assert!((r - (t.radius + 0.1)).abs() < 0.01, "{r}");
     assert_eq!(d.s.document().log().count(), steps + 1, "one undo step");
     let _ = WheelField::Radius;
+}
+
+/// A box tread made into a wheel, the wheel selected.
+fn wheel_made(d: &mut Driver) {
+    use prism_tools::session::WheelOp;
+    rect_on_ground(d, 0.0, 0.0, 1.2, 0.4);
+    d.tool(PUSH);
+    d.click(DVec3::new(0.6, 0.2, 0.0));
+    d.typed("0.08");
+    d.tool(SELECT);
+    act(d, "edit.selall");
+    act(d, "edit.group");
+    d.send(Input::WheelDesigner { op: WheelOp::Make });
+}
+
+#[test]
+fn bake_normal_map_keeps_the_map_on_the_wheel_until_it_changes() {
+    use prism_tools::session::{WheelField, WheelOp};
+    let mut d = Driver::empty();
+    wheel_made(&mut d);
+    assert_eq!(d.s.wheel_panel().baked, None);
+    assert!(d.s.wheel_panel().can_bake);
+    d.send(Input::WheelDesigner { op: WheelOp::Bake });
+    let (w, h) = d.s.wheel_panel().baked.expect("baked");
+    assert_eq!(w, 1024, "the medium detail's size");
+    assert!(h > 0);
+    assert_eq!(d.s.document().assembly().images().len(), 1);
+    assert!(
+        d.s.document().assembly().unused_images().is_empty(),
+        "in use"
+    );
+    // Any change to the wheel and the map no longer fits it.
+    d.s.wheel_text(WheelField::Radius, "0.4");
+    assert_eq!(d.s.wheel_panel().baked, None);
+    undo(&mut d);
+    assert!(d.s.wheel_panel().baked.is_some(), "undo brings it back");
+}
+
+#[test]
+fn show_game_version_draws_the_game_tire_instead() {
+    use prism_tools::session::WheelOp;
+    let mut d = Driver::empty();
+    wheel_made(&mut d);
+    let faces = d.s.display_scene().faces.len();
+    assert!(d.s.game_draws().is_empty());
+    d.send(Input::WheelDesigner {
+        op: WheelOp::ShowGame(true),
+    });
+    assert!(d.s.wheel_panel().show_game);
+    let g = d.s.game_draws();
+    assert_eq!(g.len(), 1);
+    assert!(g[0].map.is_some(), "with its normal map");
+    assert!(
+        d.s.display_scene().faces.len() < faces,
+        "the exact tire is left out"
+    );
+    d.send(Input::WheelDesigner {
+        op: WheelOp::ShowGame(false),
+    });
+    assert!(d.s.game_draws().is_empty());
+    assert_eq!(d.s.display_scene().faces.len(), faces);
 }

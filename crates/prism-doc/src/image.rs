@@ -95,6 +95,20 @@ impl Image {
         })
     }
 
+    /// An 8-bit RGB picture, rows from the top, as a PNG image (a baked
+    /// normal map, brief 57). None if the sizes do not match.
+    pub fn from_rgb(width: u32, height: u32, rgb: &[u8]) -> Option<Image> {
+        use image::ImageEncoder;
+        if rgb.len() != (width as usize) * (height as usize) * 3 || width == 0 || height == 0 {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut bytes)
+            .write_image(rgb, width, height, image::ExtendedColorType::Rgb8)
+            .ok()?;
+        Image::read(bytes).ok()
+    }
+
     /// Its name: the same bytes always give the same id.
     pub fn id(&self) -> ImageId {
         id_of(&self.bytes)

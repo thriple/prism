@@ -109,7 +109,7 @@ pub use texpos::{NOT_TEXTURED, TEXTURE};
 pub use texting::{MAX_TEXT, TEXT_TOOL, TextKind, TextPanel, TextSet, TextSettings, frame_on};
 pub use trimming::{PROJECT_FIRST, PROJECT_TOOL, TRIM_TOOL};
 pub use views::{LOOK, WALK, WINDOW};
-pub use wheels::{WHEEL_PICK, WheelField, WheelOp, WheelPanel};
+pub use wheels::{BAKE_NOTHING, WHEEL_PICK, WheelField, WheelOp, WheelPanel};
 pub use workplanes::CPLANE_TOOL;
 
 /// Tool ids (the action registry's).
@@ -750,6 +750,19 @@ pub struct Session {
     pasting: Option<clip::Pasting>,
     /// A handle on the selected wheel being dragged (brief 57 part 4b).
     wheel_drag: Option<wheels::WheelDrag>,
+    /// Wheels drawn as their game version (brief 57 part 8), what they
+    /// draw, and each wheel's game version as last made.
+    show_game: bool,
+    game_draws: Vec<prism_view::wheel::GameDraw>,
+    /// The wheel whose handle is being dragged, at the shape dragged to.
+    wheel_preview: Option<(prism_doc::DefId, prism_doc::Wheel)>,
+    #[allow(clippy::type_complexity)]
+    game_cache: std::cell::RefCell<
+        std::collections::BTreeMap<
+            prism_doc::DefId,
+            (prism_doc::Wheel, Option<Model>, prism_view::wheel::GameDraw),
+        >,
+    >,
     /// Smart Guides: on or off (View > Smart Guides), the time budget in
     /// milliseconds, and the guides of the move in progress.
     smart_on: bool,
@@ -876,6 +889,10 @@ impl Session {
             clipboard: None,
             pasting: None,
             wheel_drag: None,
+            show_game: false,
+            game_draws: Vec::new(),
+            wheel_preview: None,
+            game_cache: Default::default(),
             smart_on: true,
             smart_budget: smart::BUDGET_MS,
             smart: None,
@@ -1731,6 +1748,10 @@ impl Session {
         self.paste_cancel();
         if self.wheel_drag.take().is_some() {
             self.overlay_dirty = true;
+        }
+        if self.wheel_preview.take().is_some() {
+            self.set_preview_scene(None);
+            self.build_scene();
         }
         self.line_start = None;
         self.prim_down = None;

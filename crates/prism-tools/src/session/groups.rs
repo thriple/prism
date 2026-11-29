@@ -35,6 +35,8 @@ struct Built {
     pieces: Vec<Piece>,
     work: Option<Model>,
     to_world: DAffine3,
+    /// Wheels drawn as their game version (Show Game Version).
+    game: Vec<prism_view::wheel::GameDraw>,
 }
 
 /// A merged piece of the scene, kept for previews.
@@ -158,7 +160,17 @@ impl Session {
         self.owners = b.owners;
         self.pieces = b.pieces;
         self.scene = b.scene;
+        self.game_draws = b.game;
         self.set_pick_flags();
+    }
+
+    /// The document's scene again as a preview (the game draws with it),
+    /// for a wheel being dragged to a new shape.
+    pub(super) fn preview_built(&mut self) {
+        let asm = self.doc.assembly().clone();
+        let b = self.built(&asm);
+        self.game_draws = b.game;
+        self.set_preview_scene(Some(b.scene));
     }
 
     /// The scene of an assembly, seen from the open group.
@@ -194,8 +206,30 @@ impl Session {
         } else {
             asm.placed_visible()
         };
+        let mut game = Vec::new();
         for placed in placed_all {
             if placed.path == self.ctx {
+                continue;
+            }
+            // Show Game Version: a wheel is drawn as its game tire, and
+            // what is inside it is left out (brief 57 part 8).
+            // A wheel whose handle is being dragged is drawn the quick way
+            // too, at its new shape (brief 57 part 8).
+            let dragged =
+                |d: prism_doc::DefId| self.wheel_preview.as_ref().is_some_and(|(p, _)| *p == d);
+            let as_game =
+                |d: prism_doc::DefId| (self.show_game && asm.wheel(d).is_some()) || dragged(d);
+            if as_game(placed.def) {
+                game.extend(match &self.wheel_preview {
+                    Some((p, spec)) if *p == placed.def => {
+                        self.quick_game_draw(asm, spec, &placed.world)
+                    }
+                    _ => self.game_draw(asm, placed.def, &placed.world),
+                });
+            }
+            let in_wheel = (1..placed.path.len())
+                .any(|k| asm.context_def(&placed.path[..k]).is_some_and(as_game));
+            if in_wheel {
                 continue;
             }
             let hidden = placed.path.iter().any(|i| !asm.is_shown(*i));
@@ -251,6 +285,7 @@ impl Session {
             pieces,
             work,
             to_world,
+            game,
         }
     }
 

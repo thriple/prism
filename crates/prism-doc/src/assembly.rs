@@ -2945,6 +2945,12 @@ impl Assembly {
             .materials
             .values()
             .filter_map(|m| m.texture.as_ref().map(|t| &t.image))
+            // A wheel's baked normal map (brief 57).
+            .chain(
+                self.defs
+                    .values()
+                    .filter_map(|d| d.wheel.as_ref().and_then(|w| w.map.as_ref())),
+            )
             .collect();
         self.images
             .keys()

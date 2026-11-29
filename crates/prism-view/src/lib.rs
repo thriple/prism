@@ -16,6 +16,7 @@ pub mod section;
 pub mod style;
 pub mod tess;
 pub mod view_style;
+pub mod wheel;
 
 pub use camera::{Camera, Lens, Motion, View};
 pub use pick::{Hit, Picked};

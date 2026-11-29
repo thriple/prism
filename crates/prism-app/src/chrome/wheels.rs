@@ -5,7 +5,7 @@
 use egui::{RichText, Ui};
 use prism_tools::session::WheelOp;
 use prism_ui::theme::{color, size};
-use prism_ui::widgets::{SideCard, SoftButton, field};
+use prism_ui::widgets::{SideCard, SoftButton, SoftToggle, field};
 
 use super::panels::{PanelData, PanelOp, Panels, after_card};
 
@@ -61,6 +61,35 @@ pub(super) fn card(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<
                         w.count, w.along
                     ),
                 );
+            }
+            ui.add_space(size::MENU_PAD);
+            let mut show = w.show_game;
+            if ui
+                .add(SoftToggle::new(&mut show, "Show game version"))
+                .on_hover_text("Draw wheels as the low-poly tire with its normal map, as a game shows them")
+                .changed()
+            {
+                ops.push(PanelOp::Wheel(WheelOp::ShowGame(show)));
+            }
+            if !w.fields.is_empty() {
+                ui.horizontal(|ui| {
+                    let tip = "Bake the tread's normal map at the game detail, and keep it with the wheel";
+                    if ui
+                        .add_enabled(w.can_bake, SoftButton::new("Bake Normal Map").small())
+                        .on_hover_text(tip)
+                        .on_disabled_hover_text("This wheel has no tread to bake from")
+                        .clicked()
+                    {
+                        ops.push(PanelOp::Wheel(WheelOp::Bake));
+                    }
+                    muted(
+                        ui,
+                        &match w.baked {
+                            Some((x, y)) => format!("Baked, {x} × {y}"),
+                            None => "Not baked".to_owned(),
+                        },
+                    );
+                });
             }
             if let Some(note) = &w.note {
                 ui.label(RichText::new(note).color(color::WARN));

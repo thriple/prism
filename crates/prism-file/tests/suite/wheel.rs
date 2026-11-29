@@ -244,9 +244,13 @@ fn a_flat_tread_bakes_to_a_flat_map_the_same_every_time() {
     );
     assert_eq!(a.overhangs, 0);
     let b = bake(&block, 64, DVec3::ONE).unwrap();
-    assert_eq!(a.png(), b.png(), "the same bytes");
+    assert_eq!(
+        prism_file::mesh::wheel::png(&a),
+        prism_file::mesh::wheel::png(&b),
+        "the same bytes"
+    );
     // It is a PNG of that size, as Prism reads images.
-    let img = prism_doc::Image::read(a.png()).expect("a PNG");
+    let img = prism_doc::Image::read(prism_file::mesh::wheel::png(&a)).expect("a PNG");
     let (w, h, _) = img.rgba(4096).expect("decodes");
     assert_eq!((w, h), (a.w, a.h));
 }
