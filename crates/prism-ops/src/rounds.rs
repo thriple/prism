@@ -118,7 +118,8 @@ fn round_as_is_noted(
     let plain = |r: Result<Vec<FaceId>, &'static str>| r.map(|f| (f, None));
     match round_once(model, edges, size, fillet) {
         Err(why) if why == prism_kernel::solid::NOT_ROUNDED || why == OPEN => {
-            noted(round_rolled(model, edges, size, fillet), None)
+            noted(round_cornered(model, edges, size, fillet), None)
+                .or_else(|| noted(round_rolled(model, edges, size, fillet), None))
                 .or_else(|| noted(round_in_turn(model, edges, size, fillet), Some(NOTE_TURN)))
                 .or_else(|| noted(round_with_caps(model, edges, size, fillet), Some(NOTE_APEX)))
                 .or_else(|| {
@@ -136,13 +137,15 @@ fn round_as_is_noted(
         // round for (a freeform face an earlier round made): a swept one
         // may still be made.
         Err(why) if why == TOO_LARGE || why == prism_kernel::solid::NO_BLEND => {
-            noted(round_rolled(model, edges, size, fillet), None)
+            noted(round_cornered(model, edges, size, fillet), None)
+                .or_else(|| noted(round_rolled(model, edges, size, fillet), None))
                 .or_else(|| noted(round_swept(model, edges, size, fillet), None))
                 .ok_or(why)
         }
         // An approximate edge somewhere: round where the edges are.
         Err(why) if why == crate::bridge::APPROXIMATE => {
-            noted(round_rolled(model, edges, size, fillet), None)
+            noted(round_cornered(model, edges, size, fillet), None)
+                .or_else(|| noted(round_rolled(model, edges, size, fillet), None))
                 .or_else(|| noted(round_local(model, edges, size, fillet), None))
                 .ok_or(why)
         }
@@ -613,6 +616,26 @@ fn round_mitred(
     let made = put_in(&mut work, &faces, &out)?;
     *model = work;
     Some(made)
+}
+
+/// Three runs of rounds meeting at one corner, by Prism's own rolling
+/// ball: each stops at the ball touching all three faces there, and a
+/// piece of that ball closes the corner (brief 56 step 5).
+fn round_cornered(
+    model: &mut Model,
+    edges: &BTreeSet<EdgeId>,
+    size: f64,
+    fillet: bool,
+) -> Option<Vec<FaceId>> {
+    if !fillet {
+        return None;
+    }
+    let (work, made) = crate::rolling::fillet_corner(model, edges, size)?;
+    if worse_health(model, &work) {
+        return None;
+    }
+    *model = work;
+    Some(piece_of(model, *made.first()?).into_iter().collect())
 }
 
 /// Prism's own rolling-ball round ([`crate::rolling`]): a fillet of a

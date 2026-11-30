@@ -259,7 +259,9 @@ fn session_29_rounds_past_its_slit_and_notch() {
 /// now made exact on the copy the round works on: each blue edge rounds
 /// alone (the curve, and either floor edge), and the two floor edges
 /// together as a chamfer. All three together, where three inside rounds
-/// meet, is the corner step (brief 56 step 5).
+/// meet, fillet with Prism's own rolling ball: each round stops at the ball
+/// touching all three faces, and a piece of that ball closes the corner
+/// (brief 56 step 5).
 #[test]
 fn the_corner_test_edges_round() {
     use prism_topo::EdgeId;
@@ -290,6 +292,22 @@ fn the_corner_test_edges_round() {
             );
             assert_eq!(w.faces().count(), m.faces().count() + added, "{name}");
         }
+    }
+    let mut all: std::collections::BTreeSet<EdgeId> = (171..=186).map(EdgeId).collect();
+    all.extend([EdgeId(53), EdgeId(54)]);
+    for size in [0.15, 0.05] {
+        let mut w = m.clone();
+        prism_ops::rounds::round_edges(&mut w, &all, size, true)
+            .unwrap_or_else(|why| panic!("all three {size}: {why}"));
+        assert_eq!(prism_ops::check::problems(&w), Vec::<String>::new());
+        let h = prism_ops::health::check(&w);
+        assert!(h.reversed.is_empty() && h.leaky == 0, "{h:?}");
+        assert!(w.edges().all(|(_, e)| !e.approx), "exact");
+        assert!(
+            w.faces()
+                .any(|(_, f)| matches!(f.surface, prism_geom::Surface::Sphere(_))),
+            "the corner's ball"
+        );
     }
 }
 
