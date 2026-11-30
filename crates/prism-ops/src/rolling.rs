@@ -618,11 +618,21 @@ fn rolled(
 /// end unless it ends at `corner`.
 fn face_ended<'r, 'a>(roller: &'r Roller<'a>, corner: Option<&Corner>) -> Option<Round<'r, 'a>> {
     let model = roller.model;
-    let (lo, hi) = roller.range()?;
-    let surface = roller.fit(lo, hi)?;
     let points = &roller.run.points;
     let (first, last) = (roller.sides.first()?, roller.sides.last()?);
+    // The ends first (cheap), then the round (not).
     let start_face = end_face(model, points[0], first[0], first[1], roller.run.pieces[0])?;
+    if corner.is_none() {
+        end_face(
+            model,
+            *points.last()?,
+            last[0],
+            last[1],
+            *roller.run.pieces.last()?,
+        )?;
+    }
+    let (lo, hi) = roller.range()?;
+    let surface = roller.fit(lo, hi)?;
     let start = roller.face_cut(&surface, &model.face(start_face)?.surface, 0, lo, hi)?;
     let (end, end_at) = match corner {
         Some(c) => (Cut::Ball(roller.ball_cut(c.centre, lo, hi)?), None),
@@ -1143,6 +1153,487 @@ fn cut_corner(
         return Some(());
     }
     None
+}
+
+/// Brief 56 step 5: the small flat face that cuts off a point where four
+/// or more rounds meet (a pyramid's apex) made a smooth dome instead, that
+/// leaves each face and round round it at that one's own slope (so it
+/// meets them tangentially). Over the flat face's plane, its height is a
+/// blend of one slope per side: each side's slope times the distance from
+/// that side, weighted to count alone near its own side (a transfinite
+/// blend), so along each side it is flat on the plane and rises at that
+/// side's slope. Fitted as a NURBS patch, within a tenth of the precision
+/// along its sides; the face keeps its edges. False, changing nothing, if
+/// it cannot be made.
+pub(crate) fn dome(model: &mut Model, face: FaceId) -> bool {
+    let Some(made) = domed(model, face) else {
+        return false;
+    };
+    *model = made;
+    true
+}
+
+/// A curve as a height above its chord: points along the chord (distance
+/// along, height, rise per unit along).
+struct Graph {
+    along: DVec3,
+    up: DVec3,
+    len: f64,
+    rows: Vec<(f64, f64, f64)>,
+}
+
+impl Graph {
+    /// The height and rise at `x` along the chord.
+    fn at(&self, x: f64) -> (f64, f64) {
+        let first = self.rows[0];
+        let last = *self.rows.last().unwrap_or(&first);
+        if x <= first.0 {
+            return (first.1 + first.2 * (x - first.0), first.2);
+        }
+        if x >= last.0 {
+            return (last.1 + last.2 * (x - last.0), last.2);
+        }
+        let i = self
+            .rows
+            .partition_point(|r| r.0 <= x)
+            .clamp(1, self.rows.len() - 1)
+            - 1;
+        let (a, b) = (self.rows[i], self.rows[i + 1]);
+        let w = b.0 - a.0;
+        let t = (x - a.0) / w;
+        let (t2, t3) = (t * t, t * t * t);
+        let y = (2.0 * t3 - 3.0 * t2 + 1.0) * a.1
+            + (t3 - 2.0 * t2 + t) * w * a.2
+            + (-2.0 * t3 + 3.0 * t2) * b.1
+            + (t3 - t2) * w * b.2;
+        let dy = ((6.0 * t2 - 6.0 * t) * a.1
+            + (3.0 * t2 - 4.0 * t + 1.0) * w * a.2
+            + (-6.0 * t2 + 6.0 * t) * b.1
+            + (3.0 * t2 - 2.0 * t) * w * b.2)
+            / w;
+        (y, dy)
+    }
+}
+
+fn domed(model: &Model, face: FaceId) -> Option<Model> {
+    let tol = model.tol();
+    let f = model.face(face)?;
+    if !f.holes.is_empty() {
+        return None;
+    }
+    let plane = *f.plane()?;
+    let n = plane.normal;
+    let ef = model.edge_faces();
+    // Each side: its ends, curve, and the face beside it.
+    struct Side {
+        edge: EdgeId,
+        a: DVec3,
+        b: DVec3,
+        curve: prism_geom::Curve,
+        other: Surface,
+    }
+    let mut sides = Vec::new();
+    for e in f.edge_ids() {
+        let x = model.edge(e)?;
+        let other = *ef.get(&e)?.iter().find(|g| **g != face)?;
+        sides.push(Side {
+            edge: e,
+            a: model.vertex(x.a),
+            b: model.vertex(x.b),
+            curve: x.curve.clone(),
+            other: model.face(other)?.surface.clone(),
+        });
+    }
+    if sides.len() < 3 {
+        return None;
+    }
+    // Each side's slope (the face beside it carried on across it, rising
+    // per unit in), read at points along it once, between them read off a
+    // smooth curve through those.
+    const STEPS: usize = 32;
+    let mut slopes: Vec<Vec<(DVec3, f64)>> = Vec::new();
+    for s in &sides {
+        let mut row = Vec::new();
+        for i in 0..=STEPS {
+            let b = s.curve.point(s.a, s.b, i as f64 / STEPS as f64);
+            let inward = into_face(model, face, s.edge, b)?;
+            let tau = s.curve.tangent_at(s.a, s.b, b).normalize_or_zero();
+            let ng = s.other.normal_at(b).normalize_or_zero();
+            let mut w = tau.cross(ng).normalize_or_zero();
+            if w.dot(inward) < 0.0 {
+                w = -w;
+            }
+            let ahead = w.dot(inward);
+            if ahead < 0.05 {
+                return None;
+            }
+            row.push((b, w.dot(n) / ahead));
+        }
+        slopes.push(row);
+    }
+    // Each curved side as a height above its chord, read at points along
+    // the chord once (with its rise), between them by cubic Hermite steps;
+    // past the chord's ends carried on straight.
+    let mut graphs: Vec<Option<Graph>> = Vec::new();
+    for s in &sides {
+        if matches!(
+            s.curve,
+            prism_geom::Curve::Line | prism_geom::Curve::Arc { .. }
+        ) {
+            graphs.push(None);
+            continue;
+        }
+        let len = s.a.distance(s.b);
+        let along = (s.b - s.a) / len;
+        let mid = s.curve.point(s.a, s.b, 0.5);
+        let mut up = n.cross(along);
+        if up.dot(into_face(model, face, s.edge, mid)?) < 0.0 {
+            up = -up;
+        }
+        const K: usize = 256;
+        let h = 1e-6;
+        let mut rows: Vec<(f64, f64, f64)> = Vec::new();
+        for i in 0..=K {
+            let t = i as f64 / K as f64;
+            let p = s.curve.point(s.a, s.b, t);
+            let (p0, p1) = (
+                s.curve.point(s.a, s.b, (t - h).max(0.0)),
+                s.curve.point(s.a, s.b, (t + h).min(1.0)),
+            );
+            let dc = p1 - p0;
+            let ds = dc.dot(along);
+            if ds <= 0.0 {
+                return None;
+            }
+            rows.push(((p - s.a).dot(along), (p - s.a).dot(up), dc.dot(up) / ds));
+        }
+        if rows.windows(2).any(|w| w[1].0 <= w[0].0) {
+            return None;
+        }
+        graphs.push(Some(Graph {
+            along,
+            up,
+            len,
+            rows,
+        }));
+    }
+    let slope_at = |k: usize, b: DVec3| -> f64 {
+        let row = &slopes[k];
+        // Where along the side `b` is: on the nearest stretch between two
+        // read points.
+        let i = (0..STEPS)
+            .min_by(|x, y| {
+                let d = |j: usize| {
+                    let (p, q) = (row[j].0, row[j + 1].0);
+                    let t = ((b - p).dot(q - p) / (q - p).length_squared()).clamp(0.0, 1.0);
+                    (p + (q - p) * t).distance(b)
+                };
+                d(*x).total_cmp(&d(*y))
+            })
+            .unwrap_or(0);
+        let (p, q) = (row[i].0, row[i + 1].0);
+        let t = ((b - p).dot(q - p) / (q - p).length_squared()).clamp(0.0, 1.0);
+        // Catmull-Rom through the read slopes.
+        let y = |j: isize| row[j.clamp(0, STEPS as isize) as usize].1;
+        let j = i as isize;
+        let (y0, y1, y2, y3) = (y(j - 1), y(j), y(j + 1), y(j + 2));
+        let t2 = t * t;
+        0.5 * (2.0 * y1
+            + (y2 - y0) * t
+            + (2.0 * y0 - 5.0 * y1 + 4.0 * y2 - y3) * t2
+            + (3.0 * y1 - y0 - 3.0 * y2 + y3) * t2 * t)
+    };
+    // At `x` in the plane, for side `s`: its nearest point, the signed
+    // distance in from it, and its slope there (the face beside it carried
+    // on across the side, rising per unit in).
+    let near = |s: &Side, x: DVec3| -> Option<(f64, f64)> {
+        let (b, d, foot) = match &s.curve {
+            // The nearest point on the whole line or circle the side lies
+            // on (not stopping at its ends, so the distance is smooth).
+            prism_geom::Curve::Line => {
+                let t = (s.b - s.a).normalize_or_zero();
+                let b = s.a + t * (x - s.a).dot(t);
+                let inward = into_face(model, face, s.edge, b)?;
+                (b, (x - b).dot(inward), None)
+            }
+            prism_geom::Curve::Arc {
+                centre,
+                axis,
+                radius,
+            } => {
+                let w = x - *centre;
+                let w = (w - *axis * w.dot(*axis)).normalize_or_zero();
+                if w == DVec3::ZERO {
+                    return None;
+                }
+                let b = *centre + w * *radius;
+                let inward = into_face(model, face, s.edge, b)?;
+                (b, (x - b).dot(inward), None)
+            }
+            // A curve: as the height above its chord, over the chord (a
+            // smooth function, nought along the curve), scaled to the
+            // distance square to it there; read off the table made for it.
+            _ => {
+                let k = sides.iter().position(|x| x.edge == s.edge)?;
+                let g = graphs[k].as_ref()?;
+                let along = (x - s.a).dot(g.along);
+                let (y, rise) = g.at(along);
+                let b = s.a + g.along * along + g.up * y;
+                let d = ((x - s.a).dot(g.up) - y) / (1.0 + rise * rise).sqrt();
+                (
+                    b,
+                    d,
+                    Some(
+                        s.a + g.along * along.clamp(0.0, g.len)
+                            + g.up * g.at(along.clamp(0.0, g.len)).0,
+                    ),
+                )
+            }
+        };
+        // The slope where the side is: at the nearest point of the side
+        // itself (past its ends, the slope at the end).
+        let b = foot.unwrap_or_else(|| s.curve.closest_point(s.a, s.b, b));
+        let k = sides.iter().position(|x| x.edge == s.edge)?;
+        let slope = slope_at(k, b);
+        // Trimmed to the side itself (Rvachev): nought only along the side,
+        // not along the line or curve it lies on carried on past its ends;
+        // the distance still, near the side.
+        let half = s.a.distance(s.b) / 2.0;
+        let trim = (half * half - (x - (s.a + s.b) / 2.0).length_squared()) / (2.0 * half);
+        let cut = ((trim * trim + d.powi(4)).sqrt() - trim) / 2.0;
+        Some(((d * d + cut * cut).sqrt(), slope))
+    };
+    let height = |x: DVec3| -> f64 {
+        let got: Vec<(f64, f64)> = sides.iter().filter_map(|s| near(s, x)).collect();
+        if got.len() != sides.len() {
+            return f64::NAN;
+        }
+        // On a side (and at a corner, where two meet): nought.
+        if got.iter().any(|(d, _)| d.abs() <= tol.dist * 1e-6) {
+            return 0.0;
+        }
+        let eps = 1e-300;
+        let (mut top, mut bottom) = (0.0, 0.0);
+        for (k, (d, slope)) in got.iter().enumerate() {
+            let w: f64 = got
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| *j != k)
+                .map(|(_, (dj, _))| dj * dj)
+                .product::<f64>()
+                + eps;
+            top += w * slope * d;
+            bottom += w;
+        }
+        top / bottom
+    };
+    // The dome in five four-sided patches over the face's own shape: four
+    // round its edge (each from a stretch of the edge in to a square in the
+    // middle) and that square. Each patch is a map of its piece of the
+    // plane (a Coons patch of its four sides), lifted by the height; so a
+    // patch's sides are its rows of points, fitted from those points alone,
+    // and the face's own edges come out within the precision however the
+    // height bends inside.
+    let loop_v: Vec<VertexId> = f.outer.clone();
+    let loop_e: Vec<EdgeId> = f.loop_edge_ids(0).to_vec();
+    let m = loop_v.len();
+    if m < 4 || loop_e.len() != m {
+        return None;
+    }
+    // The edge as one path: piece `i` from loop point `i` to `i + 1`, each
+    // as long as it is.
+    let piece = |i: usize, t: f64| -> Option<DVec3> {
+        let x = model.edge(loop_e[i])?;
+        let (a, b) = (model.vertex(x.a), model.vertex(x.b));
+        // From loop point `i`, whichever way the curve itself runs.
+        let start = model.vertex(loop_v[i]);
+        let g = if x.curve.point(a, b, 0.0).distance(start)
+            <= x.curve.point(a, b, 1.0).distance(start)
+        {
+            t
+        } else {
+            1.0 - t
+        };
+        Some(x.curve.point(a, b, g))
+    };
+    let lens: Vec<f64> = (0..m)
+        .map(|i| {
+            let x = model.edge(loop_e[i])?;
+            Some(x.curve.length(model.vertex(x.a), model.vertex(x.b)))
+        })
+        .collect::<Option<_>>()?;
+    let total: f64 = lens.iter().sum();
+    let size = total / 4.0;
+    // Four of the loop's points about a quarter of the way round apart.
+    let mut quarters: Vec<usize> = Vec::new();
+    let mut run = 0.0;
+    for (i, l) in lens.iter().enumerate() {
+        if quarters.len() < 4 && run >= total * quarters.len() as f64 / 4.0 - 1e-12 {
+            quarters.push(i);
+        }
+        run += l;
+    }
+    if quarters.len() != 4 {
+        return None;
+    }
+    let plane_pts: Vec<DVec3> = loop_v.iter().map(|v| model.vertex(*v)).collect();
+    let centre = plane_pts.iter().fold(DVec3::ZERO, |a, p| a + *p) / m as f64;
+    let inner: Vec<DVec3> = quarters
+        .iter()
+        .map(|i| centre + (plane_pts[*i] - centre) * 0.45)
+        .collect();
+    let lift = |x: DVec3| -> DVec3 { x + n * height(x) };
+    let fit = tol.dist * 0.1;
+    // A patch from a map of the unit square into the plane, with `joins`
+    // (values of u where its first side passes from one piece of the edge
+    // to the next).
+    let make = |map: &dyn Fn(f64, f64) -> DVec3, joins: &[f64]| -> Option<NurbsSurface> {
+        let f = |u: f64, v: f64| lift(map(u, v));
+        let mut spans = 16;
+        loop {
+            let mut stops = vec![0.0];
+            stops.extend(joins.iter().copied());
+            stops.push(1.0);
+            let mut nodes = vec![0.0];
+            for w in stops.windows(2) {
+                for i in 1..=spans {
+                    nodes.push(w[0] + (w[1] - w[0]) * i as f64 / spans as f64);
+                }
+            }
+            let mut uniform = vec![0.0];
+            for i in 1..=spans {
+                uniform.push(i as f64 / spans as f64);
+            }
+            let ku = prism_geom::knots_over_corners(3, &nodes, &[], joins)?;
+            let kv = prism_geom::knots_over(3, &uniform, &[])?;
+            let s = NurbsSurface::fitted(&f, [3, 3], [ku, kv])?;
+            // Its four sides within a tenth of the precision; inside (a
+            // shape of its own, not one it must match), within a
+            // thousandth of the face's size of the blend.
+            let k = 64;
+            let side = (0..=k)
+                .flat_map(|i| {
+                    let a = i as f64 / k as f64;
+                    [(a, 0.0), (a, 1.0), (0.0, a), (1.0, a)]
+                })
+                .map(|(u, v)| s.eval(u, v).distance(f(u, v)))
+                .fold(0.0, f64::max);
+            let inside = (0..16)
+                .flat_map(|i| {
+                    (0..16).map(move |j| ((i as f64 + 0.5) / 16.0, (j as f64 + 0.5) / 16.0))
+                })
+                .map(|(u, v)| s.eval(u, v).distance(f(u, v)))
+                .fold(0.0, f64::max);
+            if side.is_finite() && side <= fit && inside <= (tol.dist * 10.0).max(size * 1e-3) {
+                return Some(s);
+            }
+            if spans >= 64 {
+                return None;
+            }
+            spans *= 2;
+        }
+    };
+    let mut patches: Vec<(NurbsSurface, Vec<VertexId>, Vec<EdgeId>)> = Vec::new();
+    for k in 0..4 {
+        let (i0, i1) = (quarters[k], quarters[(k + 1) % 4]);
+        // The pieces of the edge from point i0 round to i1.
+        let ids: Vec<usize> = std::iter::successors(Some(i0), |i| Some((i + 1) % m))
+            .take_while(|i| *i != i1)
+            .collect();
+        let len: f64 = ids.iter().map(|i| lens[*i]).sum();
+        let mut joins = Vec::new();
+        let mut acc = 0.0;
+        for i in &ids[..ids.len() - 1] {
+            acc += lens[*i];
+            joins.push(acc / len);
+        }
+        let bnd = |s: f64| -> DVec3 {
+            let goal = s.clamp(0.0, 1.0) * len;
+            let mut acc = 0.0;
+            for (j, i) in ids.iter().enumerate() {
+                if goal <= acc + lens[*i] || j + 1 == ids.len() {
+                    return piece(*i, ((goal - acc) / lens[*i]).clamp(0.0, 1.0))
+                        .unwrap_or(DVec3::NAN);
+                }
+                acc += lens[*i];
+            }
+            DVec3::NAN
+        };
+        let (b0, b1) = (plane_pts[i0], plane_pts[i1]);
+        let (c0, c1) = (inner[k], inner[(k + 1) % 4]);
+        let map = |s: f64, t: f64| -> DVec3 {
+            let along = bnd(s);
+            let across = c0.lerp(c1, s);
+            let left = b0.lerp(c0, t);
+            let right = b1.lerp(c1, t);
+            along * (1.0 - t) + across * t + left * (1.0 - s) + right * s
+                - (b0 * (1.0 - s) * (1.0 - t)
+                    + b1 * s * (1.0 - t)
+                    + c0 * (1.0 - s) * t
+                    + c1 * s * t)
+        };
+        let s = make(&map, &joins)?;
+        let mut outer: Vec<VertexId> = ids.iter().map(|i| loop_v[*i]).collect();
+        outer.push(loop_v[i1]);
+        let edges: Vec<EdgeId> = ids.iter().map(|i| loop_e[*i]).collect();
+        patches.push((s, outer, edges));
+    }
+    let middle = |a: f64, b: f64| -> DVec3 {
+        let (p0, p1, p2, p3) = (inner[0], inner[1], inner[2], inner[3]);
+        p0 * (1.0 - a) * (1.0 - b) + p1 * a * (1.0 - b) + p2 * a * b + p3 * (1.0 - a) * b
+    };
+    let mid = make(&middle, &[])?;
+    // Into the model: the middle square's corners, the lines in to them and
+    // round it, and the five faces.
+    let mut work = model.clone();
+    let corner_ids: Vec<VertexId> = (0..4).map(|k| work.add_vertex(lift(inner[k]))).collect();
+    let spline = |c: prism_geom::Nurbs| prism_geom::Curve::Spline(prism_geom::Spline::whole(c));
+    let mut spokes = Vec::new();
+    for k in 0..4 {
+        let iso = patches[k].0.iso(1, 0.0)?;
+        spokes.push(work.add_curve_edge(loop_v[quarters[k]], corner_ids[k], spline(iso), None)?);
+    }
+    let mut rim = Vec::new();
+    for k in 0..4 {
+        let iso = patches[k].0.iso(0, 1.0)?;
+        rim.push(work.add_curve_edge(corner_ids[k], corner_ids[(k + 1) % 4], spline(iso), None)?);
+    }
+    let paint = f.paint;
+    work.remove_face(face);
+    let mut new_faces = Vec::new();
+    for (k, (s, mut outer, mut edges)) in patches.into_iter().enumerate() {
+        outer.push(corner_ids[(k + 1) % 4]);
+        outer.push(corner_ids[k]);
+        edges.push(spokes[(k + 1) % 4]);
+        edges.push(rim[k]);
+        edges.push(spokes[k]);
+        new_faces.push((s, outer, edges));
+    }
+    new_faces.push((mid, corner_ids.clone(), rim.clone()));
+    for (s, outer, edges) in new_faces {
+        let mut patch = Patch::whole(s);
+        // Facing the way the flat face did.
+        let [(u0, u1), (v0, v1)] = patch.range();
+        if patch
+            .surface
+            .normal((u0 + u1) / 2.0, (v0 + v1) / 2.0)
+            .dot(n)
+            < 0.0
+        {
+            patch.flipped = true;
+        }
+        let id = work.add_face(Face::with_edges(
+            outer,
+            vec![],
+            Surface::Nurbs(patch),
+            vec![edges],
+        ));
+        work.edit_face(id, |g| g.paint = paint);
+    }
+    for e in loop_e.iter().chain(&spokes).chain(&rim) {
+        work.set_soft(*e, true, true);
+    }
+    crate::check::problems(&work).is_empty().then_some(work)
 }
 
 #[cfg(test)]

@@ -250,17 +250,21 @@ impl NurbsSurface {
         degree: [usize; 2],
         knots: [Vec<f64>; 2],
     ) -> Option<NurbsSurface> {
-        use crate::nurbs::{collocation, solve};
+        use crate::nurbs::{collocation, solve_many};
         let (au, ru) = collocation(degree[0], &knots[0])?;
         let (av, rv) = collocation(degree[1], &knots[1])?;
         let (nu, nv) = (au.len(), av.len());
-        let rows: Vec<Vec<DVec3>> = av
-            .iter()
-            .map(|&v| solve(ru.clone(), au.iter().map(|&u| f(u, v)).collect()))
-            .collect::<Option<_>>()?;
+        // Each matrix reduced once for all its rows.
+        let rows: Vec<Vec<DVec3>> = solve_many(
+            ru,
+            av.iter()
+                .map(|&v| au.iter().map(|&u| f(u, v)).collect())
+                .collect(),
+        )?;
+        let cols = solve_many(rv, (0..nu).map(|i| rows.iter().map(|r| r[i]).collect()).collect())?;
         let mut points = Vec::with_capacity(nu * nv);
-        for i in 0..nu {
-            points.extend(solve(rv.clone(), rows.iter().map(|r| r[i]).collect())?);
+        for c in cols {
+            points.extend(c);
         }
         NurbsSurface::new(
             degree,

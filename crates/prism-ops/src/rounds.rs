@@ -35,7 +35,7 @@ pub const NOTE_TURN: &str = "Rounded one part after another, meeting where the e
 /// Said when rounds were mitred where a chain of edges bends.
 pub const NOTE_MITRE: &str = "Mitred where the edges bend.";
 /// Said when a point where rounds meet was cut off by a small flat face.
-pub const NOTE_APEX: &str = "Where the rounds meet at a point, it is cut off by a small flat face.";
+pub const NOTE_APEX: &str = "Where the rounds meet at a point, a smooth dome closes it.";
 /// Said when a round's end was closed by a flat cap.
 pub const NOTE_END_CAP: &str = "The end is closed by a flat cap.";
 /// Said when a line drawn into a face was taken off and drawn back.
@@ -120,8 +120,10 @@ fn round_as_is_noted(
         Err(why) if why == prism_kernel::solid::NOT_ROUNDED || why == OPEN => {
             noted(round_cornered(model, edges, size, fillet), None)
                 .or_else(|| noted(round_rolled(model, edges, size, fillet), None))
-                .or_else(|| noted(round_in_turn(model, edges, size, fillet), Some(NOTE_TURN)))
+                // A point where four or more rounds meet is capped (and
+                // domed) before rounding in turn tries every order.
                 .or_else(|| noted(round_with_caps(model, edges, size, fillet), Some(NOTE_APEX)))
+                .or_else(|| noted(round_in_turn(model, edges, size, fillet), Some(NOTE_TURN)))
                 .or_else(|| {
                     noted(
                         round_split_ends(model, edges, size, fillet),
@@ -1370,6 +1372,7 @@ fn round_with_caps(
     let tol = model.tol();
     let back = reach(model, edges, size, fillet) * 1.2;
     let mut work = model.clone();
+    let mut caps: Vec<prism_math::Plane> = Vec::new();
     for v in corners {
         let p = work.vertex(v);
         let spokes: Vec<(EdgeId, DVec3, f64)> = work
@@ -1459,6 +1462,7 @@ fn round_with_caps(
             ang(a).total_cmp(&ang(b))
         });
         crate::sticky::add_polygon(&mut work, &ring);
+        caps.push(prism_math::Plane::new(ring[0], n));
     }
     crate::health::orient(&mut work, None);
     if !crate::check::problems(&work).is_empty() {
@@ -1475,6 +1479,24 @@ fn round_with_caps(
     };
     if worse_health(model, &work) {
         return None;
+    }
+    // Each flat cap made a smooth dome that meets the rounds round it
+    // tangentially (brief 56 step 5), where it can be.
+    let flat: Vec<FaceId> = work
+        .faces()
+        .filter(|(_, f)| {
+            f.plane().is_some_and(|p| {
+                caps.iter().any(|c| {
+                    c.normal.dot(p.normal) > 1.0 - 1e-9 && c.distance(p.origin).abs() <= tol.dist
+                })
+            })
+        })
+        .map(|(id, _)| id)
+        .collect();
+    // (A dome only parts the cap into faces on its own edges, and passes
+    // the model check itself.)
+    for f in flat {
+        crate::rolling::dome(&mut work, f);
     }
     *model = work;
     Some(out)

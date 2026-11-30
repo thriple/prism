@@ -435,6 +435,32 @@ fn four_rounds_meet_at_an_apex() {
         round_edges(&mut w, &slants, r, true).unwrap_or_else(|why| panic!("{r}: {why}"));
         clean(&w);
         assert!(vertex_at(&w, apex).is_none(), "the apex is cut off");
+        // The point is a smooth dome (brief 56 step 5), meeting the rounds
+        // round it tangentially: no flat face up there.
+        let top = w
+            .faces()
+            .find(|(_, f)| f.surface.patch().is_some() && f.edge_ids().count() >= 4)
+            .map(|(id, _)| id);
+        assert!(top.is_some(), "{r}: a dome");
+        assert!(
+            !w.faces()
+                .any(|(_, f)| f.plane().is_some_and(|p| p.normal.z > 0.999)),
+            "{r}: no flat cap"
+        );
+        let ef = w.edge_faces();
+        for e in w.face(top.unwrap()).unwrap().edge_ids() {
+            let x = w.edge(e).unwrap();
+            let p = x.curve.point(w.vertex(x.a), w.vertex(x.b), 0.5);
+            let [f, g] = ef[&e][..] else { panic!() };
+            let (nf, ng) = (
+                w.face(f).unwrap().surface.normal_at(p),
+                w.face(g).unwrap().surface.normal_at(p),
+            );
+            assert!(
+                nf.angle_between(ng) < 0.5f64.to_radians(),
+                "{r}: smooth at {e:?}"
+            );
+        }
     }
 }
 

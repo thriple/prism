@@ -194,34 +194,54 @@ pub(crate) fn collocation(p: usize, knots: &[f64]) -> Option<(Vec<f64>, Vec<Vec<
 
 /// Solve `a x = b` (rows of `a` are `n` long) by elimination with
 /// pivoting. None if the system has no single answer.
-pub(crate) fn solve(mut a: Vec<Vec<f64>>, mut b: Vec<DVec3>) -> Option<Vec<DVec3>> {
-    let n = b.len();
+pub(crate) fn solve(a: Vec<Vec<f64>>, b: Vec<DVec3>) -> Option<Vec<DVec3>> {
+    solve_many(a, vec![b])?.pop()
+}
+
+/// [`solve`] for several right-hand sides at once: the matrix is reduced
+/// once. Collocation matrices are banded, so each step works only as far
+/// along a row as the pivot row has numbers in it.
+pub(crate) fn solve_many(mut a: Vec<Vec<f64>>, mut bs: Vec<Vec<DVec3>>) -> Option<Vec<Vec<DVec3>>> {
+    let n = a.len();
+    if bs.iter().any(|b| b.len() != n) {
+        return None;
+    }
     for c in 0..n {
         let piv = (c..n).max_by(|x, y| a[*x][c].abs().total_cmp(&a[*y][c].abs()))?;
         if a[piv][c].abs() < 1e-12 {
             return None;
         }
         a.swap(c, piv);
-        b.swap(c, piv);
+        for b in &mut bs {
+            b.swap(c, piv);
+        }
+        // How far along the pivot row it has numbers.
+        let end = c + a[c][c..].iter().rposition(|x| *x != 0.0).map_or(1, |k| k + 1);
         for r in c + 1..n {
             let f = a[r][c] / a[c][c];
             if f != 0.0 {
                 let (top, rest) = a.split_at_mut(r);
-                for (x, y) in rest[0][c..].iter_mut().zip(&top[c][c..]) {
+                for (x, y) in rest[0][c..end].iter_mut().zip(&top[c][c..end]) {
                     *x -= f * y;
                 }
-                b[r] = b[r] - b[c] * f;
+                for b in &mut bs {
+                    b[r] = b[r] - b[c] * f;
+                }
             }
         }
     }
-    for c in (0..n).rev() {
-        let mut s = b[c];
-        for k in c + 1..n {
-            s -= b[k] * a[c][k];
+    for b in &mut bs {
+        for c in (0..n).rev() {
+            let mut s = b[c];
+            for k in c + 1..n {
+                if a[c][k] != 0.0 {
+                    s -= b[k] * a[c][k];
+                }
+            }
+            b[c] = s / a[c][c];
         }
-        b[c] = s / a[c][c];
     }
-    Some(b)
+    Some(bs)
 }
 
 /// A NURBS curve.
