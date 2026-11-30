@@ -120,7 +120,7 @@ fn the_seven_edges_of_session_24_fillet_together() {
     r.events.truncate(1100);
     let s = Session::replay(&r);
     let edges = s.selection().edges.clone();
-    assert_eq!(edges.len(), 7);
+    assert_eq!(edges.len(), 7, "{edges:?}");
     let mut m = s.work_model().clone();
     prism_ops::rounds::round_edges(&mut m, &edges, 0.05, true).expect("filleted");
     assert_eq!(prism_ops::check::problems(&m), Vec::<String>::new());
@@ -321,6 +321,12 @@ fn the_second_corner_test_rounds_its_smooth_run() {
             .map(|(id, _)| prism_ops::health::face_volume(m, id))
             .sum()
     };
+    // A click on the line collects the arc it runs smoothly into, and
+    // stops at the crease.
+    assert_eq!(
+        prism_ops::rounds::tangent_run(m, EdgeId(57)),
+        [EdgeId(57), EdgeId(58)].into()
+    );
     let r = 0.2;
     for set in [vec![58], vec![57], vec![58, 57]] {
         let mut w = m.clone();
@@ -423,4 +429,52 @@ fn session_30_arc_in_a_scaled_component_is_exact() {
     );
     let approx = |m: &prism_topo::Model| m.edges().filter(|(_, e)| e.approx).count();
     assert!(approx(mb) <= approx(ma), "no new approximate edges");
+}
+
+/// Brief 56 step 4: a click on an edge of session 29's body collects its
+/// smooth run (lines and arcs running on without a corner), and the run
+/// rounds as one. Counted by run, as the tool collects them.
+#[test]
+fn session_29_smooth_runs_round() {
+    // Runs that round at 0.093 m (2026-11-30); it must not go down.
+    const DONE: usize = 37;
+    let mut r: Recording =
+        serde_json::from_str(include_str!("../data/owner-session-29-open-fillet.json"))
+            .expect("recording");
+    r.events.truncate(118);
+    let s = Session::replay(&r);
+    let m = s.work_model().clone();
+    let ef = m.edge_faces();
+    let mut seen = std::collections::BTreeSet::new();
+    let (mut done, mut runs, mut long) = (0, 0, 0);
+    for (id, x) in m.edges() {
+        if x.soft
+            || seen.contains(&id)
+            || !ef.get(&id).is_some_and(|f| f.len() == 2 && f[0] != f[1])
+        {
+            continue;
+        }
+        let run = prism_ops::rounds::tangent_run(&m, id);
+        seen.extend(run.iter().copied());
+        let mut w = m.clone();
+        let got = prism_ops::rounds::round_edges(&mut w, &run, 0.093, true);
+        if got == Err(prism_ops::rounds::FLAT_LINE) {
+            continue;
+        }
+        runs += 1;
+        if got.is_ok() {
+            assert_eq!(
+                prism_ops::check::problems(&w),
+                Vec::<String>::new(),
+                "{run:?}"
+            );
+            assert!(prism_ops::health::check(&w).reversed.is_empty(), "{run:?}");
+            done += 1;
+            if run.len() > 1 {
+                long += 1;
+            }
+        }
+    }
+    eprintln!("{done} of {runs} runs rounded, {long} of them more than one edge");
+    assert!(done >= DONE, "{done} of {runs}");
 }

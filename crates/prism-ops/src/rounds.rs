@@ -2256,6 +2256,97 @@ pub fn straight_run(model: &Model, edge: EdgeId) -> BTreeSet<EdgeId> {
     out
 }
 
+/// The smooth run `edge` is part of (brief 56 step 4): the edges that run
+/// on from it without a corner, each sharing a face with the one before
+/// (a line running into an arc, a profile drawn in pieces), rounded as a
+/// whole with one click. It stops where the way on is not one edge, or
+/// where another edge with a corner meets the join.
+pub fn tangent_run(model: &Model, edge: EdgeId) -> BTreeSet<EdgeId> {
+    // Straight runs (pieces of one line between the same planes) join past
+    // lines drawn up to them; smooth joins are walked from every piece.
+    let mut out = straight_run(model, edge);
+    loop {
+        let n = out.len();
+        for e in out.clone() {
+            for x in tangent_walk(model, e) {
+                if !out.contains(&x) {
+                    out.extend(straight_run(model, x));
+                }
+            }
+        }
+        if out.len() == n {
+            return out;
+        }
+    }
+}
+
+/// The smooth joins walked from `edge` both ways, for [`tangent_run`].
+fn tangent_walk(model: &Model, edge: EdgeId) -> BTreeSet<EdgeId> {
+    let mut out = BTreeSet::from([edge]);
+    let ef = model.edge_faces();
+    let tol = model.tol();
+    let sharp = |e: EdgeId| {
+        model.edge(e).is_some_and(|x| !x.soft)
+            && ef
+                .get(&e)
+                .is_some_and(|f| matches!(f[..], [a, b] if a != b))
+    };
+    if !sharp(edge) {
+        return out;
+    }
+    // The direction along `e` leaving `v`.
+    let leaving = |e: EdgeId, v: VertexId| -> Option<DVec3> {
+        let x = model.edge(e)?;
+        let (a, b) = (model.vertex(x.a), model.vertex(x.b));
+        let t = x
+            .curve
+            .tangent_at(a, b, model.vertex(v))
+            .normalize_or_zero();
+        (t != DVec3::ZERO).then_some(if x.a == v { t } else { -t })
+    };
+    let e0 = model.edge(edge).expect("an edge");
+    for start in [e0.a, e0.b] {
+        let (mut v, mut from) = (start, edge);
+        while let Some(arriving) = leaving(from, v).map(|t| -t) {
+            let shared = |id: EdgeId| {
+                let (Some(a), Some(b)) = (ef.get(&from), ef.get(&id)) else {
+                    return false;
+                };
+                a.iter().any(|f| b.contains(f))
+            };
+            let next: Vec<EdgeId> = model
+                .edges()
+                .map(|(id, _)| id)
+                .filter(|id| {
+                    *id != from
+                        && model.edge(*id).is_some_and(|x| x.has(v))
+                        && sharp(*id)
+                        && shared(*id)
+                        && leaving(*id, v)
+                            .is_some_and(|t| tol.parallel(t, arriving) && t.dot(arriving) > 0.0)
+                })
+                .collect();
+            let [n] = next.as_slice() else { break };
+            // A clean join: no other edge with a corner meets there (a
+            // crossing or a busier corner ends the run; more runs can be
+            // clicked on to add them).
+            let others = model
+                .edges()
+                .filter(|(id, x)| {
+                    x.has(v) && *id != from && id != n && sharp(*id) && !drawn_on_flat(model, *id)
+                })
+                .count();
+            if others > 0 || !out.insert(*n) {
+                break;
+            }
+            let x = model.edge(*n).expect("an edge");
+            v = if x.a == v { x.b } else { x.a };
+            from = *n;
+        }
+    }
+    out
+}
+
 /// A size that fits every edge of `edges`: the smallest of the straight
 /// edges' own fits (curved edges have none of their own and take it too).
 pub fn fit(model: &Model, edges: &BTreeSet<EdgeId>) -> Option<f64> {

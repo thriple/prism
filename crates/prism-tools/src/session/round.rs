@@ -6,7 +6,8 @@
 //! corner (brief 24's fillet).
 //!
 //! Many edges at once (Fillet Joins step C, brief 32; owner, 2026-11-18):
-//! a click collects the whole straight run of segments the edge is in (a
+//! a click collects the whole smooth run the edge is in (segments and arcs
+//! running on without a corner, brief 56 step 4; a
 //! click on one already collected takes it out); a double-click on a face
 //! collects all its edges. The collected edges are the selection (edges or
 //! faces selected before the tool start it) and show rounded as a preview.
@@ -115,7 +116,7 @@ impl Session {
     }
 
     /// What a click at `s` rounds: the selection when there is one, else
-    /// the corner or edge (with its straight run) under the cursor.
+    /// the corner or edge (with its smooth run) under the cursor.
     fn round_target(&self, s: DVec2) -> Option<Target> {
         let set = self.round_selected();
         if !set.is_empty() {
@@ -124,7 +125,7 @@ impl Session {
         self.round_hovered(s)
     }
 
-    /// The corner, or the edge and its straight run, under the cursor.
+    /// The corner, or the edge and its smooth run, under the cursor.
     fn round_hovered(&self, s: DVec2) -> Option<Target> {
         let p = self.hover?;
         let Hit::Edge(e) = p.hit else { return None };
@@ -142,7 +143,7 @@ impl Session {
         Some(match corner {
             Some(v) => Target::Corner(m.vertex(v)),
             None => {
-                let run = prism_ops::rounds::straight_run(m, e);
+                let run = prism_ops::rounds::tangent_run(m, e);
                 if run.len() > 1 {
                     Target::Edges(run)
                 } else {
