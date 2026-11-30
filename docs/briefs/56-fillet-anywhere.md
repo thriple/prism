@@ -211,7 +211,7 @@ Parasolid names more cases: a smooth extension; a "cliff", where the round touch
 
 ## Order of work
 
-**Where it stands (2026-11-30): steps 1 to 3 done; step 4 mostly done; step 6 done for what is built; step 5 to go.**
+**Where it stands (2026-11-30): steps 1 to 3 done; step 4 mostly done; step 5 started (the rolling-ball corner); step 6 done for what is built.**
 
 | Step | State | Tests waiting on it |
 |---|---|---|
@@ -219,7 +219,7 @@ Parasolid names more cases: a smooth extension; a "cliff", where the round touch
 | 2. End caps; fallback round like the kernel's | Done (2026-11-27): end caps; a line carried across Prism's own round as a seam; slanted ends already lie in the face they meet | — |
 | 3. Local round | Done (2026-11-27): rounded in a box around the edges, joined back | — (session 29's other refusals are steps 4 and 5) |
 | 4. Chains through bends and smooth joins, 3D chains | Mostly done (2026-11-30): smooth runs collected with one click; chains rounded run by run; bends of straight chains mitred; edges beside freeform faces | corner test 2's 0.85 degree crease; the SketchUp example (4a: needs crossing cylinders, see below) |
-| 5. Corner patch | To do | corner test 1 (three inside rounds), apex with base edges, a bent tube's mitre rings (four rounds at a corner) |
+| 5. Corner patch | Started (2026-11-30): three rounds meeting at a corner of three faces close in a piece of their ball (corner test 1 fillets) | apex with base edges and a bent tube's mitre rings (four rounds at a point: an n-sided patch); three chamfers at a corner |
 | 6. Tool messages | Done for steps 1 to 4 (2026-11-30) | — |
 
 
@@ -243,7 +243,8 @@ Parasolid names more cases: a smooth extension; a "cliff", where the round touch
      - The SketchUp example (4a). Prism cannot build that body yet: intersecting two pulled profiles whose cylinders cross leaves the result open (a boolean fault), and the crossing of two cylinders is kept as approximate pieces (DECISIONS #32), which no round can follow. Owner's question: keep crossings of curved faces as a fitted curve within the precision (as crossings with freeform faces already are) instead of pieces?
      - A bent tube's mitre rings (the edges where it bends): four rounds at one corner, step 5.
      - The setback lines drawn on the faces in the preview (4a): the preview shows the round itself.
-5. Step 5 (corner patch).
+   **Prism's own rolling-ball round (2026-11-30, owner: "do the smart thing").** The bottleneck was that only the kernel could make a round's surface (between flat, cylindrical and cone-shaped faces, on a clean solid), so each other case needed a workaround through booleans, which break where faces meet tangentially. `prism-ops/src/rolling.rs` makes the round itself: a ball rolled along the run touching both faces (Newton steps on their distances), the round fitted as a NURBS patch within a tenth of the precision (DECISIONS #40), carried past each end and cut where it meets the face there, and put in by cutting the faces' loops along the lines the ball touches, with no boolean. It takes runs whose faces change along them, slanted and curved end faces (an earlier round), inside and outside edges, fillets and chamfers. Tests by volume worked by hand (within 0.1%). The kernel still goes first where it works.
+5. Step 5 (corner patch). **Started 2026-11-30:** three rounded runs meeting at a corner of three faces stop at the ball touching all three, and a piece of that ball (a sphere, exact) closes the corner (`fillet_corner`; a cube corner by volume; the owner's corner test 1, three inside rounds, now fillets). Left: four or more rounds at a point (a pyramid's apex, a bent tube's mitre rings: no ball touches four faces, so an n-sided smooth patch), and three chamfers at a corner.
 6. Step 6 (tool messages). **Done 2026-11-30** for steps 1 to 4: the Fillet tool's cursor label and the Fillet window say what was done where it matters (`round_edges_noted`): a chain rounded part after part, mitred, a point cut off by a small flat face, an end closed by a flat cap, a line taken off and drawn back, a notch closed.
 
 Each step:
