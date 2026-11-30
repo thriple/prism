@@ -399,6 +399,13 @@ pub enum Command {
         def: DefId,
         at: DAffine3,
     },
+    /// A new group holding `model`, placed by `at` (Unfold's sheet,
+    /// Shapes & Placement part 8).
+    AddGroup {
+        model: Model,
+        name: String,
+        at: DAffine3,
+    },
     /// A wheel from the group or component `tread`, above it (brief 57
     /// part 4).
     MakeWheel {
@@ -914,6 +921,7 @@ impl Command {
             Command::AddPrimitive { primitive, .. } => primitive.name(),
             Command::AddInstance { .. } => "Place Component",
             Command::MakeWheel { .. } => "Make Wheel",
+            Command::AddGroup { .. } => "Unfold",
             Command::SetWheel { .. } => "Change Wheel",
             Command::BakeWheel { .. } => "Bake Normal Map",
             Command::SetPrimitive { .. } => "Resize Primitive",
@@ -1244,6 +1252,11 @@ impl Command {
                 def: *def,
                 at: *to_local * *at,
             },
+            Command::AddGroup { model, name, at } => Command::AddGroup {
+                model: model.clone(),
+                name: name.clone(),
+                at: *to_local * *at,
+            },
             Command::IntersectWith { others } => {
                 let mut others = others.clone();
                 transform::affine(&mut others, to_local);
@@ -1304,6 +1317,9 @@ impl Command {
             }
             Command::MakeWheel { tread } => {
                 asm.make_wheel(ctx, *tread);
+            }
+            Command::AddGroup { model, name, at } => {
+                asm.add_group_model(ctx, model.clone(), name, *at);
             }
             Command::SetWheel { def, wheel } => {
                 asm.set_wheel(*def, (**wheel).clone());
@@ -1978,6 +1994,7 @@ impl Command {
             | Command::AddPrimitive { .. }
             | Command::AddInstance { .. }
             | Command::MakeWheel { .. }
+            | Command::AddGroup { .. }
             | Command::SetWheel { .. }
             | Command::BakeWheel { .. }
             | Command::AddHole { .. }

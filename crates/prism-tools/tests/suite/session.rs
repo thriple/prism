@@ -11364,3 +11364,69 @@ fn dragging_the_deform_handle_bends_the_group_in_one_step() {
     assert!((a[0] - std::f64::consts::FRAC_PI_2).abs() < 1e-6, "{a:?}");
     assert_eq!(d.s.document().log().count(), steps + 1);
 }
+
+// ---------- Lay Flat and Unfold (Shapes & Placement part 8) ----------
+
+/// A 2 by 1 by 3 box in a group, and the group.
+fn tall_box(d: &mut Driver) -> prism_doc::InstanceId {
+    rect_on_ground(d, 0.0, 0.0, 2.0, 1.0);
+    d.tool(PUSH);
+    d.click(DVec3::new(1.0, 0.5, 0.0));
+    d.typed("3");
+    d.tool(SELECT);
+    act(d, "edit.selall");
+    act(d, "edit.group");
+    *d.s.selected_groups().iter().next().unwrap()
+}
+
+#[test]
+fn lay_flat_puts_the_clicked_face_on_the_ground() {
+    use prism_tools::session::LAYFLAT_TOOL;
+    let mut d = Driver::empty();
+    tall_box(&mut d);
+    d.tool(LAYFLAT_TOOL);
+    // The front face (y = 0) goes down: the box now lies 1 high, 3 deep.
+    d.click(DVec3::new(1.0, 0.0, 1.5));
+    let (lo, hi) = d.s.document().assembly().flattened().bbox().unwrap();
+    assert!(
+        lo.z.abs() < 1e-9 && (hi.z - 1.0).abs() < 1e-9,
+        "{lo:?} {hi:?}"
+    );
+    assert!((hi.y - lo.y - 3.0).abs() < 1e-9 && (hi.x - lo.x - 2.0).abs() < 1e-9);
+    undo(&mut d);
+    let (_, hi) = d.s.document().assembly().flattened().bbox().unwrap();
+    assert!((hi.z - 3.0).abs() < 1e-9, "one undo step");
+}
+
+#[test]
+fn unfold_lays_the_net_beside_the_part_and_leaves_the_part() {
+    use prism_tools::session::UNFOLD_TOOL;
+    let mut d = Driver::empty();
+    let part = tall_box(&mut d);
+    d.tool(UNFOLD_TOOL);
+    d.click(DVec3::new(1.0, 0.5, 3.0));
+    let asm = d.s.document().assembly();
+    assert_eq!(asm.root().instances.len(), 2, "a new group");
+    let sheet = *asm.root().instances.keys().find(|i| **i != part).unwrap();
+    assert_eq!(asm.name_of(sheet), Some("Unfolded"));
+    let def = asm.root().instances[&sheet].def;
+    let m = &asm.def(def).unwrap().model;
+    assert_eq!(m.face_count(), 6);
+    let at = asm.world_of(&[sheet]).unwrap();
+    let mut area = 0.0;
+    for (id, _) in m.faces() {
+        area += m.face_area(id);
+    }
+    assert!(
+        (area - (2.0 * 2.0 + 2.0 * 6.0 + 1.0 * 6.0)).abs() < 1e-9,
+        "{area}"
+    );
+    for (_, p) in m.vertices() {
+        let w = at.transform_point3(p);
+        assert!(w.z.abs() < 1e-9, "on the ground");
+        assert!(w.x > 2.0, "beside the part");
+    }
+    // The part is as it was.
+    let pm = &asm.def(asm.root().instances[&part].def).unwrap().model;
+    assert_eq!(pm.face_count(), 6);
+}

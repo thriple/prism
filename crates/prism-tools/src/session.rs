@@ -67,6 +67,7 @@ mod surfacing;
 mod texpos;
 mod texting;
 mod trimming;
+mod unfolding;
 mod views;
 mod wheels;
 mod workplanes;
@@ -109,6 +110,7 @@ pub use solids::{SolidOf, SolidRow};
 pub use texpos::{NOT_TEXTURED, TEXTURE};
 pub use texting::{MAX_TEXT, TEXT_TOOL, TextKind, TextPanel, TextSet, TextSettings, frame_on};
 pub use trimming::{PROJECT_FIRST, PROJECT_TOOL, TRIM_TOOL};
+pub use unfolding::{GROUP_ONLY, LAYFLAT_TOOL, UNFOLD_TOOL};
 pub use views::{LOOK, WALK, WINDOW};
 pub use wheels::{BAKE_NOTHING, WHEEL_PICK, WheelField, WheelOp, WheelPanel};
 pub use workplanes::CPLANE_TOOL;
@@ -127,7 +129,7 @@ pub const ZOOM: &str = "cam.zoom";
 pub const CLOSED_GROUP: &str =
     "That is inside a group: double-click it with Select (Space) to open it, then use this tool";
 
-pub const TOOLS: [&str; 53] = [
+pub const TOOLS: [&str; 55] = [
     SELECT,
     LINE,
     RECT,
@@ -182,6 +184,9 @@ pub const TOOLS: [&str; 53] = [
     holing::HOLE_TOOL,
     // Shapes & Placement part 7d.
     deforming::DEFORM_TOOL,
+    // Shapes & Placement part 8.
+    unfolding::LAYFLAT_TOOL,
+    unfolding::UNFOLD_TOOL,
     // Annotation & Sections part 1.
     sections::SECTION_TOOL,
     workplanes::CPLANE_TOOL,

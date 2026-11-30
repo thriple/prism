@@ -50,6 +50,7 @@ pub mod thicken;
 pub mod tire;
 pub mod transform;
 pub mod trim;
+pub mod unfold;
 pub mod validate;
 
 pub use pushpull::push_pull;

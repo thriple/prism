@@ -170,6 +170,21 @@ pub fn guide(tool: &str) -> Option<Guide> {
                 "Faces that stop being flat are refit within the model's tolerance; the Inspector changes the amount and span later.",
             ],
         ),
+        s::LAYFLAT_TOOL => g(
+            "Put a part down on one of its faces, for printing or cutting.",
+            &[
+                "Click a flat face of a group or component.",
+                "The part turns so that face lies on the ground, face down, staying where it is across the ground. One undo step.",
+            ],
+        ),
+        s::UNFOLD_TOOL => g(
+            "Open a part made of flat faces into a flat sheet with its folds, as a box opens into its net.",
+            &[
+                "Click the flat face of a group to unfold from: it stays put in the sheet, the others turn out about the edges they share with it.",
+                "The sheet appears as a new group beside the part, on the ground, outside up; the shared edges are the folds, the outline is the cut. The part itself is left as it is.",
+                "If pieces would lie over each other, it says so: unfold from another face, or cut the part apart first. Curved faces cannot be unfolded yet.",
+            ],
+        ),
         s::PRIM_TOOL => g(
             "Set down a box, cylinder, cone, sphere, torus or capsule as a group that remembers its sizes.",
             &[

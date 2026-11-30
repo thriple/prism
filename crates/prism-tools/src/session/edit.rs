@@ -164,6 +164,8 @@ pub(super) fn is_edit(t: &str) -> bool {
             | super::drafting::DRAFT_TOOL
             | super::holing::HOLE_TOOL
             | super::deforming::DEFORM_TOOL
+            | super::unfolding::LAYFLAT_TOOL
+            | super::unfolding::UNFOLD_TOOL
     ) || super::booleans::is_solid_tool(t)
 }
 
@@ -301,6 +303,9 @@ impl Session {
             super::trimming::PROJECT_TOOL => self.project_hover(s, view),
             super::drafting::DRAFT_TOOL => self.draft_hover(s, view),
             super::deforming::DEFORM_TOOL => self.deform_hover(s, view),
+            super::unfolding::LAYFLAT_TOOL | super::unfolding::UNFOLD_TOOL => {
+                self.unfold_hover(s, view)
+            }
             super::holing::HOLE_TOOL => self.hole_hover(s, view),
             SHELL => self.shell_hover(s, view),
             LOFT => self.loft_hover(s, view),
@@ -859,6 +864,7 @@ impl Session {
             super::trimming::PROJECT_TOOL => self.project_press(),
             super::drafting::DRAFT_TOOL => self.draft_press(),
             super::deforming::DEFORM_TOOL => self.deform_press(s),
+            super::unfolding::LAYFLAT_TOOL | super::unfolding::UNFOLD_TOOL => self.unfold_press(s),
             super::holing::HOLE_TOOL => self.hole_press(s),
             SHELL => self.shell_press(s, shift),
             LOFT => self.loft_press(shift),
@@ -1521,6 +1527,9 @@ impl Session {
             (super::trimming::PROJECT_TOOL, _) => self.project_hint(),
             (super::drafting::DRAFT_TOOL, _) => self.draft_hint(),
             (super::deforming::DEFORM_TOOL, _) => self.deform_hint(),
+            (super::unfolding::LAYFLAT_TOOL | super::unfolding::UNFOLD_TOOL, _) => {
+                self.unfold_hint()
+            }
             (super::holing::HOLE_TOOL, _) => self.hole_hint(),
             (SHELL, _) => self.shell_hint(),
             (LOFT, _) => self.loft_hint(),

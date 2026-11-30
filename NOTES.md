@@ -5555,3 +5555,22 @@ Release build, one drag frame:
   - Not checked on screen (owner).
 - **7e built the same day:** MCP `deform`. A deform's amount and span were already reachable through `get_inspector` and `set_inspector`.
 - **Next:** part 8 (Unfold / Lay Flat).
+
+## Lay Flat and Unfold (brief 51 part 8a, 2026-11-30)
+
+- **Built:**
+  - Lay Flat (`tool.layflat`): click a flat face of a group. The group turns so that face lies on the ground, face down. One undo step.
+  - Unfold (`tool.unfold`, `prism_ops::unfold`): click a flat face of a group. Its flat faces open into that face's plane as a sheet with shared fold edges, in a new group "Unfolded" beside it, on the ground, outside up. Overlaps are warned about; curved faces are refused.
+  - Both have guides; their menu entries and dock buttons were already there.
+- **Left over:**
+  - 8b: curved developable faces (cylinder and cone walls) unrolled.
+  - Choosing which edges are cut.
+  - Sheet-metal thickness and bend allowance.
+  - Dashed fold lines.
+  - Not checked on screen (owner).
+
+## MCP shelved (owner, 2026-11-30)
+
+- **Decision:** all plans for MCP support are shelved until further notice.
+- **What stays:** what is already built keeps working, including `deform` from part 7e.
+- **What stops:** no new MCP calls are added to briefs or chunks. Where a brief lists MCP as a step, skip it and note it here.
