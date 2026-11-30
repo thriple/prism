@@ -298,9 +298,11 @@ fn the_corner_test_edges_round() {
 /// a quarter arc and along another wall. The straight edges at the walls
 /// round alone (54, and 73 at the step). The arc (58) and the edge it runs
 /// smoothly into (57) round alone and together, swept along the floor
-/// (brief 56 step 4). The whole chain does not yet: the arc's centre is
-/// 1.6 cm off, so it meets the first wall at a crease of 0.85 degrees (a
-/// corner, for the corner step).
+/// (brief 56 step 4). The whole chain does not: the arc's centre is 1.6
+/// cm off, so it meets the first wall at a crease of 0.85 degrees, where
+/// the two runs' rounds meet too nearly tangent to be worked out, and the
+/// kernel carries the line's round on along the curved wall (0.65 m past
+/// the crease), so that order is refused.
 #[test]
 fn the_second_corner_test_rounds_its_smooth_run() {
     use prism_topo::EdgeId;

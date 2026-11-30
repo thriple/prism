@@ -609,10 +609,11 @@ fn a_round_ends_in_a_cap_under_an_overhang() {
 /// point"): a profile pulled along x, its top flat, dropping at a point
 /// into a cove, flat again, then a bullnose to the end. Every edge of the
 /// chain along the top rounds alone, and so do pairs that meet smoothly
-/// (bullnose and flat, flat and cove). The cove with the flat at the point
-/// does not yet: two rounds meeting at a sharp corner, brief 56 step 5.
+/// (bullnose and flat, flat and cove). The cove with the top at the point,
+/// two rounds meeting at a sharp corner, rounds as its two smooth runs in
+/// turn (brief 56 step 4).
 #[test]
-fn the_cove_and_bullnose_chain_rounds_where_it_meets_smoothly() {
+fn the_cove_and_bullnose_chain_rounds() {
     use std::f64::consts::FRAC_PI_2;
     let mut m = Model::new();
     let p = |y: f64, z: f64| v(0.0, y, z);
@@ -632,6 +633,7 @@ fn the_cove_and_bullnose_chain_rounds_where_it_meets_smoothly() {
     let flat = at(3.0, 1.5, 2.0, 1.5);
     let cove = at(2.0, 1.5, 1.5, 2.0);
     let top = at(1.5, 2.0, 0.0, 2.0);
+    let mut taken = std::collections::BTreeMap::new();
     for set in [
         vec![bullnose],
         vec![flat],
@@ -640,6 +642,8 @@ fn the_cove_and_bullnose_chain_rounds_where_it_meets_smoothly() {
         vec![bullnose, flat],
         vec![flat, cove],
         vec![bullnose, flat, cove],
+        vec![cove, top],
+        vec![bullnose, flat, cove, top],
     ] {
         for fillet in [true, false] {
             let mut w = m.clone();
@@ -647,7 +651,22 @@ fn the_cove_and_bullnose_chain_rounds_where_it_meets_smoothly() {
             round_edges(&mut w, &set, 0.1, fillet)
                 .unwrap_or_else(|why| panic!("{set:?} {fillet}: {why}"));
             clean(&w);
+            taken.insert((set.clone(), fillet), volume(&m) - volume(&w));
         }
+    }
+    // The cove and the top meet at a sharp corner: the two rounds are made
+    // in turn, and together take what each takes alone less where they
+    // overlap at the corner (worked by hand as if the cove were straight
+    // there: s^3 / 3 for a chamfer, (2 - pi/2 - 1/3) s^3 for a fillet).
+    let s = 0.1_f64;
+    for (fillet, overlap) in [
+        (true, (2.0 - PI / 2.0 - 1.0 / 3.0) * s.powi(3)),
+        (false, s.powi(3) / 3.0),
+    ] {
+        let one = |e: EdgeId| taken[&(BTreeSet::from([e]), fillet)];
+        let want = one(cove) + one(top) - overlap;
+        let got = taken[&(BTreeSet::from([cove, top]), fillet)];
+        assert!((got - want).abs() < 0.02 * want, "{fillet}: {got} {want}");
     }
 }
 

@@ -80,8 +80,12 @@ fn round_as_is(
                 .or_else(|| round_local(model, edges, size, fillet))
                 .ok_or(why)
         }
-        // Too large for the kernel's round: a swept one may still fit.
-        Err(why) if why == TOO_LARGE => round_swept(model, edges, size, fillet).ok_or(why),
+        // Too large for the kernel's round, or beside a face it has no
+        // round for (a freeform face an earlier round made): a swept one
+        // may still be made.
+        Err(why) if why == TOO_LARGE || why == prism_kernel::solid::NO_BLEND => {
+            round_swept(model, edges, size, fillet).ok_or(why)
+        }
         // An approximate edge somewhere: round where the edges are.
         Err(why) if why == crate::bridge::APPROXIMATE => {
             round_local(model, edges, size, fillet).ok_or(why)
@@ -876,6 +880,29 @@ fn round_in_turn(
     let (inside, outside): (BTreeSet<EdgeId>, BTreeSet<EdgeId>) =
         edges.iter().partition(|e| concave(model, **e));
     let mut orders: Vec<Vec<BTreeSet<EdgeId>>> = Vec::new();
+    // A chain that turns a corner or a slight crease (brief 56 step 4):
+    // its smooth runs one after another, each by every way a run can be
+    // rounded (swept along a floor too), in every order when there are
+    // few. A later run's round meets the earlier one's at the corner.
+    let mut runs: Vec<BTreeSet<EdgeId>> = Vec::new();
+    for e in edges {
+        if runs.iter().any(|r| r.contains(e)) {
+            continue;
+        }
+        let run: BTreeSet<EdgeId> = tangent_run(model, *e)
+            .intersection(edges)
+            .copied()
+            .collect();
+        runs.push(if run.is_empty() { [*e].into() } else { run });
+    }
+    if (2..=4).contains(&runs.len()) {
+        orders.extend(
+            orderings(&(0..runs.len()).collect::<Vec<_>>())
+                .into_iter()
+                .map(|p| p.into_iter().map(|i| runs[i].clone()).collect()),
+        );
+    }
+    let whole = orders.len();
     if !inside.is_empty() && !outside.is_empty() {
         orders.push(vec![inside.clone(), outside.clone()]);
         orders.push(vec![outside, inside]);
@@ -890,7 +917,7 @@ fn round_in_turn(
     } else {
         orders.push(one.iter().map(|e| BTreeSet::from([*e])).collect());
     }
-    for groups in orders {
+    for (k, groups) in orders.into_iter().enumerate() {
         let mut work = model.clone();
         let mut last = None;
         let mut ok = true;
@@ -900,7 +927,25 @@ fn round_in_turn(
                 ok = false;
                 break;
             }
-            match round_once(&mut work, &now, size, fillet) {
+            let got = if k < whole && now.len() < edges.len() {
+                round_as_is(&mut work, &now, size, fillet)
+            } else {
+                round_once(&mut work, &now, size, fillet)
+            };
+            // A run's round must not run on far along the runs still to
+            // come (past a slight crease the kernel carries a round on along
+            // the wall, where the next run's own round belongs).
+            let got = got.and_then(|f| {
+                let eaten = k < whole
+                    && groups.iter().any(|h| {
+                        let left = follow(model, &work, h);
+                        let was: f64 = h.iter().filter_map(|e| edge_length(model, *e)).sum();
+                        let is: f64 = left.iter().filter_map(|e| edge_length(&work, *e)).sum();
+                        !left.is_empty() && h != g && was - is > 2.0 * size
+                    });
+                if eaten { Err(NOT_ROUNDED) } else { Ok(f) }
+            });
+            match got {
                 Ok(f) => last = Some(f),
                 Err(_) => {
                     ok = false;
@@ -914,6 +959,27 @@ fn round_in_turn(
         }
     }
     None
+}
+
+/// The length of edge `e`.
+fn edge_length(model: &Model, e: EdgeId) -> Option<f64> {
+    let x = model.edge(e)?;
+    let (a, b) = (model.vertex(x.a), model.vertex(x.b));
+    Some(match &x.curve {
+        prism_geom::Curve::Arc {
+            centre,
+            axis,
+            radius,
+        } => {
+            let (xa, xb) = (a - *centre, b - *centre);
+            let mut sweep = axis.dot(xa.cross(xb)).atan2(xa.dot(xb));
+            if sweep <= 0.0 {
+                sweep += std::f64::consts::TAU;
+            }
+            sweep * radius
+        }
+        _ => a.distance(b),
+    })
 }
 
 /// Every order of `items`.
