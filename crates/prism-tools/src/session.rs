@@ -604,6 +604,9 @@ pub struct Session {
     /// The round message is a warning (built as far as it goes), not a
     /// refusal.
     round_warning: bool,
+    /// What the previewed round did that the user is told (brief 56 step
+    /// 6: mitred, an end cap, a notch closed).
+    round_note: Option<&'static str>,
     /// A size past what the edges take (DECISIONS #45, kind 2): the size
     /// asked and the largest that works, which the preview shows and Enter
     /// makes, and why the size asked could not be.
@@ -954,6 +957,7 @@ impl Session {
             round_shown: None,
             round_refused: None,
             round_warning: false,
+            round_note: None,
             round_clamped: None,
             round_limit: std::cell::RefCell::new(None),
             round_pending: Selection::default(),

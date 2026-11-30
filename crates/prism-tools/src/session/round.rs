@@ -64,6 +64,9 @@ pub struct RoundPanel {
     pub refused: Option<&'static str>,
     /// `refused` is a warning: the round was built as far as it goes.
     pub warning: bool,
+    /// What the round shown does that is worth saying (mitred, an end
+    /// cap, a notch closed: brief 56 step 6).
+    pub note: Option<&'static str>,
     pub how: &'static str,
 }
 
@@ -234,6 +237,7 @@ impl Session {
         // only small text in the window to say why).
         let dragging = self.round_down.as_ref().is_some_and(|d| d.dragging);
         self.round_clamped = None;
+        self.round_note = None;
         let built = target.clone().map(|t| self.round_command(&t, fillet));
         // Past what the edges take: the largest size that works is built
         // and shown, and says so (DECISIONS #45, kind 2).
@@ -248,7 +252,13 @@ impl Session {
                 self.round_clamped = Some((asked, made, why));
                 Some(Ok((CLAMPED, m)))
             }
-            None => built.map(|b| b.map(|c| ("", self.applied(&c)))),
+            None => built.map(|b| {
+                b.map(|c| {
+                    let (m, note) = self.applied_noted(&c);
+                    self.round_note = note;
+                    ("", m)
+                })
+            }),
         };
         let (why, preview) = match built {
             None => (None, None),
@@ -290,6 +300,24 @@ impl Session {
         self.set_preview(preview);
         self.overlay_dirty = true;
         self.dirty = true;
+    }
+
+    /// The work model with `c` applied, and what a round of many edges
+    /// did that the user is told.
+    fn applied_noted(&self, c: &Command) -> (prism_topo::Model, Option<&'static str>) {
+        if let Command::RoundEdges {
+            edges,
+            size,
+            fillet,
+        } = c
+        {
+            let mut m = self.work_model().clone();
+            let note = prism_ops::rounds::round_edges_noted(&mut m, edges, *size, *fillet)
+                .ok()
+                .and_then(|(_, note)| note);
+            return (m, note);
+        }
+        (self.applied(c), None)
     }
 
     /// The work model with `c` applied.
@@ -635,7 +663,10 @@ impl Session {
                     self.number.show(size),
                     why.strip_prefix("Refused: ").unwrap_or(why)
                 ),
-                _ => format!("{kind} {}", self.number.show(size)),
+                _ => match self.round_note {
+                    Some(note) if !held => format!("{kind} {}: {note}", self.number.show(size)),
+                    _ => format!("{kind} {}", self.number.show(size)),
+                },
             };
             o.labels.push(prism_view::overlay::Label {
                 at,
@@ -859,6 +890,7 @@ impl Session {
             changes_last: self.round_last.is_some(),
             refused: self.round_refused,
             warning: self.round_warning,
+            note: self.round_note,
             how: self.round_how(),
         })
     }

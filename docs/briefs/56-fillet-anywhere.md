@@ -211,16 +211,16 @@ Parasolid names more cases: a smooth extension; a "cliff", where the round touch
 
 ## Order of work
 
-**Where it stands (2026-11-27): 6 steps; steps 1 to 3 done, steps 4 to 6 to go.**
+**Where it stands (2026-11-30): steps 1 to 3 done; step 4 mostly done; step 6 done for what is built; step 5 to go.**
 
 | Step | State | Tests waiting on it |
 |---|---|---|
 | 1. Kernel-ready copy | Done, released (openings not in one plane left) | — |
 | 2. End caps; fallback round like the kernel's | Done (2026-11-27): end caps; a line carried across Prism's own round as a seam; slanted ends already lie in the face they meet | — |
 | 3. Local round | Done (2026-11-27): rounded in a box around the edges, joined back | — (session 29's other refusals are steps 4 and 5) |
-| 4. Chains through bends and smooth joins, 3D chains | Started (2026-11-27): smooth chains along a floor, swept | corner test 2's crease, SketchUp example (4a) |
-| 5. Corner patch | To do | corner test 1 (three inside rounds), the owner's cove-and-bullnose block (the top dropping into the cove at a point: two rounds meeting at a sharp corner; its smooth joins already round), apex with base edges |
-| 6. Tool messages | As each lands | — |
+| 4. Chains through bends and smooth joins, 3D chains | Mostly done (2026-11-30): smooth runs collected with one click; chains rounded run by run; bends of straight chains mitred; edges beside freeform faces | corner test 2's 0.85 degree crease; the SketchUp example (4a: needs crossing cylinders, see below) |
+| 5. Corner patch | To do | corner test 1 (three inside rounds), apex with base edges, a bent tube's mitre rings (four rounds at a corner) |
+| 6. Tool messages | Done for steps 1 to 4 (2026-11-30) | — |
 
 
 1. Step 1 (slits, notches, non-flat openings), with session 29 as the test. **This is what makes the owner's body work.**
@@ -233,8 +233,18 @@ Parasolid names more cases: a smooth extension; a "cliff", where the round touch
 4. Step 4 (3D chains, freeform faces), with the owner's SketchUp example (4a) as its test.
    **Started 2026-11-27** (`round_swept` in `rounds.rs`): a smooth chain of lines and arcs along the edge of one flat face, each with a wall standing square to it (what Push/Pull makes), is rounded by sweeping the round's cross-section along it with Follow Me (cylinders along lines, tori along arcs) and adding it at an inside corner or taking it away at an outside one; the cross-section reaches a little past the corner so the booleans meet no faces lying on each other. It runs where the kernel refuses (or finds the size too large). Corner test 2: the arc (58), the line it runs smoothly into (57), and both together now round as fillets (volume checked by hand), and as chamfers at 0.2 m; a chamfer at 0.05 m is still refused (the boolean leaves the result open where three faces meet along the setback line). Not done: chains that turn a corner or a slight crease (corner test 2's 0.85 degree crease between 54 and 58). Mitres were tried (each smooth run swept past the corner and cut by the plane halving it): between straight runs the cut is exact, but next to an arc the cut runs within a fraction of a degree of the join of the arc and its straight run-on, and the booleans could not tell inside from outside on the slivers, or left a face out. Also not done: chains on walls not square to the floor, 3D chains, freeform faces.
    **Creases, second try (2026-11-27):** a straight run carried past the corner and cut by the plane the arc's sweep starts in (no cut across an arc's sweep). This found a boolean bug, now fixed: a plane a degree or so off square to a cylinder cuts an ellipse whose traced points all lie near one circle, and that circle was taken as the crossing though it is tilted to the axis, so the cut left faces out (below about 1.8 degrees; `a_rounded_bar_cut_nearly_square_stays_closed`). A circle on a cylinder or cone is now a crossing only square to the axis, and a fitted arc must lie on both faces between the traced points too. With that, the straight run's cut closes; the chain still fails where the runs are joined: joining the two sweeps (or applying them to the solid in turn) leaves the solid open, where the round meets the floor tangentially along the arc and the faces at the joint lie in one plane with outlines a little apart. Creases are left for later; the attempt is not in the code.
+   **Done 2026-11-30:**
+   - **Smooth runs:** a click on an edge collects its smooth run (`tangent_run`: lines and arcs running on without a corner, and the pieces of a straight line), stopping where another edge with a corner meets the join. Session 29: 37 of its 43 runs round at 0.093 m.
+   - **Chains that turn:** rounded as their smooth runs one after another (`round_in_turn`), each by every way a run can be. The owner's cove-and-bullnose block now rounds along its whole top, the cove meeting the top at its sharp point (fillet and chamfer, volume by hand). An order is refused where a run's round carries on far along the next run's edges.
+   - **Bends of straight chains** (a Follow Me tube along a path bent in 3D): mitred (`round_mitred`); each edge's round a straight strip cut by the plane halving the bend, the ellipses where they meet kept exact (`exact_cuts`, now also for two cylinders crossing in one plane). The tube's twelve long edges round together, fillet and chamfer, with no approximate edge (a round may no longer add one).
+   - **Freeform faces:** an edge between a lofted freeform face and a flat one rounds (test).
+   - **Left in step 4:**
+     - Corner test 2's whole chain: its 0.85 degree crease, where the two runs' rounds meet too nearly tangent to be worked out (refused, rather than a wrong shape).
+     - The SketchUp example (4a). Prism cannot build that body yet: intersecting two pulled profiles whose cylinders cross leaves the result open (a boolean fault), and the crossing of two cylinders is kept as approximate pieces (DECISIONS #32), which no round can follow. Owner's question: keep crossings of curved faces as a fitted curve within the precision (as crossings with freeform faces already are) instead of pieces?
+     - A bent tube's mitre rings (the edges where it bends): four rounds at one corner, step 5.
+     - The setback lines drawn on the faces in the preview (4a): the preview shows the round itself.
 5. Step 5 (corner patch).
-6. Step 6 (tool messages) as each lands.
+6. Step 6 (tool messages). **Done 2026-11-30** for steps 1 to 4: the Fillet tool's cursor label and the Fillet window say what was done where it matters (`round_edges_noted`): a chain rounded part after part, mitred, a point cut off by a small flat face, an end closed by a flat cap, a line taken off and drawn back, a notch closed.
 
 Each step:
 - tests (unit tests, and session replays where there is one);

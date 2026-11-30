@@ -30,6 +30,19 @@ pub const OPEN: &str = "This shape is not closed. On an open shape, only straigh
 /// with no corner to round.
 pub const FLAT_LINE: &str = "This line is drawn on a flat face, so there is no corner to round.";
 
+/// Said (brief 56 step 6) when a chain was rounded one run after another.
+pub const NOTE_TURN: &str = "Rounded one part after another, meeting where the edges turn.";
+/// Said when rounds were mitred where a chain of edges bends.
+pub const NOTE_MITRE: &str = "Mitred where the edges bend.";
+/// Said when a point where rounds meet was cut off by a small flat face.
+pub const NOTE_APEX: &str = "Where the rounds meet at a point, it is cut off by a small flat face.";
+/// Said when a round's end was closed by a flat cap.
+pub const NOTE_END_CAP: &str = "The end is closed by a flat cap.";
+/// Said when a line drawn into a face was taken off and drawn back.
+pub const NOTE_SLIT: &str = "A line drawn into a face was taken off for the round and drawn back.";
+/// Said when a tiny gap in the shape (a notch) was closed for good.
+pub const NOTE_NOTCH: &str = "A tiny gap in the shape (a notch) was closed.";
+
 /// Round `edges` (all of one closed solid) by `size`: fillets, or chamfers
 /// when `fillet` is false. Returns the solid's faces afterwards. A refusal
 /// leaves the model as it was.
@@ -39,6 +52,17 @@ pub fn round_edges(
     size: f64,
     fillet: bool,
 ) -> Result<Vec<FaceId>, &'static str> {
+    round_edges_noted(model, edges, size, fillet).map(|(faces, _)| faces)
+}
+
+/// [`round_edges`], and what was done that the user should be told (one
+/// of the `NOTE_` sayings), if anything (brief 56 step 6).
+pub fn round_edges_noted(
+    model: &mut Model,
+    edges: &BTreeSet<EdgeId>,
+    size: f64,
+    fillet: bool,
+) -> Result<(Vec<FaceId>, Option<&'static str>), &'static str> {
     let edge_faces = model.edge_faces();
     if edges
         .iter()
@@ -52,12 +76,21 @@ pub fn round_edges(
     // On a copy the kernel can take, first; if that cannot be rounded, as
     // the solid is, and the copy's reason if the solid's is only that the
     // kernel could not take it.
+    let notch = !notches(model).is_empty();
+    let slit = !slits(model, edges).is_empty();
     let prepared = match round_past_slits(model, edges, size, fillet) {
-        Some(Ok(done)) => return Ok(done),
+        Some(Ok(done)) => {
+            let note = if notch {
+                Some(NOTE_NOTCH)
+            } else {
+                slit.then_some(NOTE_SLIT)
+            };
+            return Ok((done, note));
+        }
         Some(Err(why)) => Some(why),
         None => None,
     };
-    let as_is = round_as_is(model, edges, size, fillet);
+    let as_is = round_as_is_noted(model, edges, size, fillet);
     match (as_is, prepared) {
         (Err(why), Some(better)) if why == crate::bridge::APPROXIMATE || why == OPEN => Err(better),
         (r, _) => r,
@@ -71,27 +104,44 @@ fn round_as_is(
     size: f64,
     fillet: bool,
 ) -> Result<Vec<FaceId>, &'static str> {
+    round_as_is_noted(model, edges, size, fillet).map(|(faces, _)| faces)
+}
+
+/// [`round_as_is`], with what to tell the user.
+fn round_as_is_noted(
+    model: &mut Model,
+    edges: &BTreeSet<EdgeId>,
+    size: f64,
+    fillet: bool,
+) -> Result<(Vec<FaceId>, Option<&'static str>), &'static str> {
+    let noted = |r: Option<Vec<FaceId>>, note: Option<&'static str>| r.map(|f| (f, note));
+    let plain = |r: Result<Vec<FaceId>, &'static str>| r.map(|f| (f, None));
     match round_once(model, edges, size, fillet) {
         Err(why) if why == prism_kernel::solid::NOT_ROUNDED || why == OPEN => {
-            round_in_turn(model, edges, size, fillet)
-                .or_else(|| round_with_caps(model, edges, size, fillet))
-                .or_else(|| round_split_ends(model, edges, size, fillet))
-                .or_else(|| round_swept(model, edges, size, fillet))
-                .or_else(|| round_mitred(model, edges, size, fillet))
-                .or_else(|| round_local(model, edges, size, fillet))
+            noted(round_in_turn(model, edges, size, fillet), Some(NOTE_TURN))
+                .or_else(|| noted(round_with_caps(model, edges, size, fillet), Some(NOTE_APEX)))
+                .or_else(|| {
+                    noted(
+                        round_split_ends(model, edges, size, fillet),
+                        Some(NOTE_END_CAP),
+                    )
+                })
+                .or_else(|| noted(round_swept(model, edges, size, fillet), None))
+                .or_else(|| noted(round_mitred(model, edges, size, fillet), Some(NOTE_MITRE)))
+                .or_else(|| noted(round_local(model, edges, size, fillet), None))
                 .ok_or(why)
         }
         // Too large for the kernel's round, or beside a face it has no
         // round for (a freeform face an earlier round made): a swept one
         // may still be made.
         Err(why) if why == TOO_LARGE || why == prism_kernel::solid::NO_BLEND => {
-            round_swept(model, edges, size, fillet).ok_or(why)
+            noted(round_swept(model, edges, size, fillet), None).ok_or(why)
         }
         // An approximate edge somewhere: round where the edges are.
         Err(why) if why == crate::bridge::APPROXIMATE => {
-            round_local(model, edges, size, fillet).ok_or(why)
+            noted(round_local(model, edges, size, fillet), None).ok_or(why)
         }
-        done => done,
+        done => plain(done),
     }
 }
 

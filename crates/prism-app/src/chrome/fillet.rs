@@ -70,6 +70,9 @@ pub(super) fn card(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<
                 let c = if r.warning { color::WARN } else { color::INK };
                 ui.label(RichText::new(why).color(c));
             }
+            if let Some(note) = r.note {
+                ui.label(RichText::new(note).color(color::INK));
+            }
             if r.changes_last {
                 muted(ui, "A new kind or size changes the last one.");
             }

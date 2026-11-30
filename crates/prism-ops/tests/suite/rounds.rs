@@ -783,7 +783,8 @@ fn bent_tube() -> (Model, BTreeSet<EdgeId>) {
 /// twelve long edges round together, fillet and chamfer: each edge's
 /// round is a straight strip, mitred where the path bends (both rounds
 /// cut by the plane halving the bend, where they meet in an exact
-/// ellipse). What is taken is the cross-section along the edges' length.
+/// ellipse), and the tool is told so. What is taken is the cross-section
+/// along the edges' length.
 #[test]
 fn a_tube_bent_in_3d_rounds_along_its_long_edges() {
     let (m, long) = bent_tube();
@@ -799,9 +800,12 @@ fn a_tube_bent_in_3d_rounds_along_its_long_edges() {
     let r = 0.1;
     for (fillet, area) in [(true, (1.0 - PI / 4.0) * r * r), (false, r * r / 2.0)] {
         let mut w = m.clone();
-        round_edges(&mut w, &long, r, fillet).unwrap_or_else(|why| panic!("{fillet}: {why}"));
+        let (_, note) = prism_ops::rounds::round_edges_noted(&mut w, &long, r, fillet)
+            .unwrap_or_else(|why| panic!("{fillet}: {why}"));
         clean(&w);
         assert!(w.edges().all(|(_, e)| !e.approx), "{fillet}: exact");
+        // The Fillet tool says what was done (brief 56 step 6).
+        assert!(note.is_some(), "{fillet}: a note");
         let got = volume(&m) - volume(&w);
         let want = area * length;
         assert!((got - want).abs() < 0.02 * want, "{fillet}: {got} {want}");
