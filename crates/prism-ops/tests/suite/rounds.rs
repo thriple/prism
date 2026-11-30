@@ -741,3 +741,118 @@ fn a_fault_far_away_does_not_stop_a_round() {
 fn volume_drawn(m: &Model) -> f64 {
     m.faces().map(|(id, _)| health::face_volume(m, id)).sum()
 }
+
+/// A square tube made by Follow Me along a path that bends twice in 3D.
+/// Returns the model and its long edges (along the path, not the mitre
+/// rings where it bends).
+fn bent_tube() -> (Model, BTreeSet<EdgeId>) {
+    let mut m = Model::new();
+    let pts = [
+        v(0.0, 0.0, 0.0),
+        v(3.0, 0.0, 0.0),
+        v(3.0, 3.0, 1.0),
+        v(3.0, 3.0, 4.0),
+    ];
+    for w in pts.windows(2) {
+        prism_ops::add_segment(&mut m, w[0], w[1]);
+    }
+    let path: BTreeSet<EdgeId> = m.edges().map(|(id, _)| id).collect();
+    let h = 0.25;
+    add_polygon(
+        &mut m,
+        &[v(0.0, -h, -h), v(0.0, h, -h), v(0.0, h, h), v(0.0, -h, h)],
+    );
+    let profile = face_at(&m, v(0.0, 0.1, 0.1)).expect("the profile");
+    assert!(prism_ops::follow::follow(&mut m, &path, profile));
+    for e in path {
+        m.remove_edge(e);
+    }
+    let segs: Vec<DVec3> = pts.windows(2).map(|w| (w[1] - w[0]).normalize()).collect();
+    let long = m
+        .edges()
+        .filter(|(_, x)| {
+            let d = m.vertex(x.b) - m.vertex(x.a);
+            d.length() > 1.0 && segs.iter().any(|s| s.dot(d.normalize()).abs() > 0.999)
+        })
+        .map(|(id, _)| id)
+        .collect();
+    (m, long)
+}
+
+/// Brief 56 step 4: a Follow Me tube along a path with corners in 3D. Its
+/// twelve long edges round together, fillet and chamfer: each edge's
+/// round is a straight strip, mitred where the path bends (both rounds
+/// cut by the plane halving the bend, where they meet in an exact
+/// ellipse). What is taken is the cross-section along the edges' length.
+#[test]
+fn a_tube_bent_in_3d_rounds_along_its_long_edges() {
+    let (m, long) = bent_tube();
+    clean(&m);
+    assert_eq!(long.len(), 12);
+    let length: f64 = long
+        .iter()
+        .map(|e| {
+            let x = m.edge(*e).unwrap();
+            m.vertex(x.a).distance(m.vertex(x.b))
+        })
+        .sum();
+    let r = 0.1;
+    for (fillet, area) in [(true, (1.0 - PI / 4.0) * r * r), (false, r * r / 2.0)] {
+        let mut w = m.clone();
+        round_edges(&mut w, &long, r, fillet).unwrap_or_else(|why| panic!("{fillet}: {why}"));
+        clean(&w);
+        assert!(w.edges().all(|(_, e)| !e.approx), "{fillet}: exact");
+        let got = volume(&m) - volume(&w);
+        let want = area * length;
+        assert!((got - want).abs() < 0.02 * want, "{fillet}: {got} {want}");
+    }
+}
+
+/// Brief 56 step 4: a lofted wall pulled into a slab; an edge between its
+/// freeform face and a flat one rounds.
+#[test]
+fn an_edge_beside_a_freeform_face_rounds() {
+    use prism_geom::Nurbs;
+    let wave = |z: f64| {
+        Nurbs::open(
+            &[
+                v(0.0, 0.0, z),
+                v(1.0, 1.0, z),
+                v(3.0, -1.0, z),
+                v(4.0, 0.0, z),
+            ],
+            3,
+        )
+        .unwrap()
+    };
+    let mut m = Model::new();
+    for z in [0.0, 2.0] {
+        prism_ops::add_spline(&mut m, &wave(z));
+    }
+    let all = m.edges().map(|(id, _)| id).collect();
+    let faces = prism_ops::loft::loft(&mut m, &all).expect("lofted");
+    push_pull(&mut m, faces[0], 0.5, false);
+    clean(&m);
+    let ef = m.edge_faces();
+    let beside: Vec<EdgeId> = m
+        .edges()
+        .filter(|(id, x)| {
+            x.curve.is_spline()
+                && ef[id]
+                    .iter()
+                    .any(|f| m.face(*f).unwrap().surface.patch().is_some())
+                && ef[id].iter().any(|f| m.face(*f).unwrap().plane().is_some())
+        })
+        .map(|(id, _)| id)
+        .collect();
+    assert!(!beside.is_empty());
+    for e in beside {
+        for fillet in [true, false] {
+            let mut w = m.clone();
+            round_edges(&mut w, &[e].into(), 0.1, fillet)
+                .unwrap_or_else(|why| panic!("{e:?} {fillet}: {why}"));
+            clean(&w);
+            assert_eq!(w.faces().count(), m.faces().count() + 1);
+        }
+    }
+}

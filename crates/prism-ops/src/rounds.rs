@@ -77,6 +77,7 @@ fn round_as_is(
                 .or_else(|| round_with_caps(model, edges, size, fillet))
                 .or_else(|| round_split_ends(model, edges, size, fillet))
                 .or_else(|| round_swept(model, edges, size, fillet))
+                .or_else(|| round_mitred(model, edges, size, fillet))
                 .or_else(|| round_local(model, edges, size, fillet))
                 .ok_or(why)
         }
@@ -352,6 +353,211 @@ fn round_swept(
     let out = put_in(&mut work, &faces, &joined)?;
     *model = work;
     Some(out)
+}
+
+/// Brief 56 step 4: a chain of straight edges between flat faces that
+/// turns corners (a Follow Me tube's edges along a bent path), which the
+/// kernel will not round. Each edge's round is a straight strip (its
+/// cross-section, reaching a little past the faces, pushed along it), and
+/// where two meet they are mitred: both cut by the plane halving the turn
+/// (DECISIONS #46). The strips are joined and taken from the solid at
+/// outside edges, or added at inside ones. At the chain's open ends a
+/// strip runs on past the end only where that changes nothing.
+fn round_mitred(
+    model: &mut Model,
+    edges: &BTreeSet<EdgeId>,
+    size: f64,
+    fillet: bool,
+) -> Option<Vec<FaceId>> {
+    let tol = model.tol();
+    let (points, pieces, closed) = crate::follow::chain(model, edges)?;
+    if pieces.len() < 2 {
+        return None;
+    }
+    let faces = solid_faces(model, edges).ok()?;
+    let solid = alone(model, &faces);
+    let shell: Vec<crate::shell::ShellFace> = solid
+        .faces()
+        .filter_map(|(id, _)| crate::shell::ShellFace::of(&solid, id))
+        .collect();
+    let inside = |q: DVec3| crate::shell::winding(&shell, q, &tol).map(|w| w >= 1);
+    let (lo, hi) = solid.bbox()?;
+    let big = (hi - lo).length() * 2.0 + size * 10.0;
+    let n = points.len();
+    let at = |k: usize| model.vertex(points[k % n]);
+    // Each piece: its ends in chain order, direction, and cross-section.
+    struct Strip {
+        from: DVec3,
+        to: DVec3,
+        dir: DVec3,
+        section: Vec<DVec3>,
+        arc: Option<(usize, DVec3)>,
+    }
+    let mut strips: Vec<Strip> = Vec::new();
+    let mut convex = None;
+    for (k, e) in pieces.iter().enumerate() {
+        let x = model.edge(*e)?;
+        if x.curve.is_curved() {
+            return None;
+        }
+        let [(_, n1, u1), (_, n2, u2)] = crate::round::sides(model, *e)?;
+        if tol.parallel(n1, n2) {
+            return None;
+        }
+        let (from, to) = (at(k), at(k + 1));
+        let dir = (to - from).normalize_or_zero();
+        let mid = (from + to) * 0.5;
+        let here = inside(mid + (u1 + u2).normalize_or_zero() * size * 0.05)?;
+        if convex.is_some_and(|c| c != here) {
+            return None;
+        }
+        convex = Some(here);
+        let phi = u1.dot(u2).clamp(-1.0, 1.0).acos();
+        let t = if fillet {
+            size / (phi / 2.0).tan()
+        } else {
+            size
+        };
+        let past = size * 0.1;
+        // Past each face: out of the solid at an outside edge, into it at
+        // an inside one.
+        let (w1, w2) = if here { (n1, n2) } else { (-n1, -n2) };
+        let (p1, p2) = (u1 * t, u2 * t);
+        let section = vec![p1 + w1 * past, p1, p2, p2 + w2 * past, (w1 + w2) * past];
+        let arc = fillet.then(|| {
+            (
+                1,
+                (u1 + u2).normalize_or_zero() * (size / (phi / 2.0).sin()),
+            )
+        });
+        strips.push(Strip {
+            from,
+            to,
+            dir,
+            section,
+            arc,
+        });
+    }
+    let convex = convex?;
+    // The half of space past the plane through `p` with normal `out`.
+    let block = |p: DVec3, out: DVec3| -> Option<Model> {
+        let plane = prism_math::Plane::new(p, out);
+        let fr = plane.frame();
+        let mut m = Model::new();
+        m.set_tol(tol);
+        let c = |x: f64, y: f64| p + fr.u * x + fr.v * y;
+        crate::add_polygon(
+            &mut m,
+            &[c(-big, -big), c(big, -big), c(big, big), c(-big, big)],
+        );
+        let f = m.faces().next()?.0;
+        let nn = m.face(f)?.plane()?.normal;
+        crate::push_pull(&mut m, f, if nn.dot(out) > 0.0 { big } else { -big }, false);
+        crate::boolean::is_solid(&m).then_some(m)
+    };
+    let count = strips.len();
+    let mut joined: Option<Model> = None;
+    for (k, st) in strips.iter().enumerate() {
+        // Where the strip stops: at the plane halving the turn at each
+        // joint, and past an open end.
+        let mut cuts: Vec<(DVec3, DVec3)> = Vec::new();
+        let (mut a, mut b) = (st.from, st.to);
+        let reach = big / 4.0;
+        if closed || k > 0 {
+            let prev = &strips[(k + count - 1) % count];
+            let m = (prev.dir + st.dir).normalize_or_zero();
+            if m == DVec3::ZERO {
+                return None;
+            }
+            cuts.push((st.from, -m));
+            a = st.from - st.dir * reach;
+        } else {
+            // An open end: run on only where the round changes nothing.
+            let probe =
+                |f: f64| st.from - st.dir * size * f + (st.section[1] + st.section[2]) * 0.25;
+            if [0.5, 1.0]
+                .iter()
+                .all(|f| inside(probe(*f)).is_some_and(|i| i != convex))
+            {
+                a = st.from - st.dir * size * 2.0;
+            }
+        }
+        if closed || k + 1 < count {
+            let next = &strips[(k + 1) % count];
+            let m = (st.dir + next.dir).normalize_or_zero();
+            if m == DVec3::ZERO {
+                return None;
+            }
+            cuts.push((st.to, m));
+            b = st.to + st.dir * reach;
+        } else {
+            let probe = |f: f64| st.to + st.dir * size * f + (st.section[1] + st.section[2]) * 0.25;
+            if [0.5, 1.0]
+                .iter()
+                .all(|f| inside(probe(*f)).is_some_and(|i| i != convex))
+            {
+                b = st.to + st.dir * size * 2.0;
+            }
+        }
+        // The strip: its cross-section at `a`, pushed to `b`.
+        let mut m = Model::new();
+        m.set_tol(tol);
+        let pts: Vec<DVec3> = st.section.iter().map(|p| a + *p).collect();
+        crate::add_polygon(&mut m, &pts);
+        if let Some((i, centre)) = st.arc {
+            let (va, vb) = (
+                crate::vertex_at(&m, pts[i])?,
+                crate::vertex_at(&m, pts[i + 1])?,
+            );
+            let edge = m.edge_between(va, vb)?;
+            let centre = a + centre;
+            let x = m.edge(edge)?;
+            let (xa, xb) = (m.vertex(x.a) - centre, m.vertex(x.b) - centre);
+            m.set_curve(
+                edge,
+                prism_geom::Curve::Arc {
+                    centre,
+                    axis: xa.cross(xb).normalize_or_zero(),
+                    radius: size,
+                },
+            );
+        }
+        let f = m.faces().next()?.0;
+        let nn = m.face(f)?.plane()?.normal;
+        let len = (b - a).dot(st.dir);
+        crate::push_pull(
+            &mut m,
+            f,
+            if nn.dot(st.dir) > 0.0 { len } else { -len },
+            false,
+        );
+        if !crate::boolean::is_solid(&m) {
+            return None;
+        }
+        for (p, out) in cuts {
+            let cut = block(p, out)?;
+            m = crate::boolean::boolean(&m, &cut, crate::boolean::Op::Subtract).ok()?;
+        }
+        // A fillet's strip cut slantwise ends in an ellipse: exact.
+        exact_cuts(&mut m);
+        joined = Some(match joined {
+            None => m,
+            Some(j) => crate::boolean::boolean(&j, &m, crate::boolean::Op::Union).ok()?,
+        });
+    }
+    let tool = joined?;
+    let op = if convex {
+        crate::boolean::Op::Subtract
+    } else {
+        crate::boolean::Op::Union
+    };
+    let mut out = crate::boolean::boolean(&solid, &tool, op).ok()?;
+    keep_looks(&solid, &mut out);
+    exact_cuts(&mut out);
+    let mut work = model.clone();
+    let made = put_in(&mut work, &faces, &out)?;
+    *model = work;
+    Some(made)
 }
 
 /// One piece of a chain being rounded by [`round_swept`].
@@ -880,6 +1086,12 @@ fn round_in_turn(
     let (inside, outside): (BTreeSet<EdgeId>, BTreeSet<EdgeId>) =
         edges.iter().partition(|e| concave(model, **e));
     let mut orders: Vec<Vec<BTreeSet<EdgeId>>> = Vec::new();
+    // Sets of edges that do not touch (the four corners of a tube): each
+    // on its own, by every way it can be rounded.
+    let parts = touching(model, edges);
+    if parts.len() >= 2 {
+        orders.push(parts);
+    }
     // A chain that turns a corner or a slight crease (brief 56 step 4):
     // its smooth runs one after another, each by every way a run can be
     // rounded (swept along a floor too), in every order when there are
@@ -959,6 +1171,34 @@ fn round_in_turn(
         }
     }
     None
+}
+
+/// `edges` in sets that touch (share a point), each set apart from the
+/// others.
+fn touching(model: &Model, edges: &BTreeSet<EdgeId>) -> Vec<BTreeSet<EdgeId>> {
+    let ends = |e: &EdgeId| model.edge(*e).map(|x| [x.a, x.b]);
+    let mut out: Vec<BTreeSet<EdgeId>> = Vec::new();
+    for e in edges {
+        if out.iter().any(|s| s.contains(e)) {
+            continue;
+        }
+        let mut set = BTreeSet::from([*e]);
+        loop {
+            let points: BTreeSet<VertexId> = set.iter().filter_map(ends).flatten().collect();
+            let more: Vec<EdgeId> = edges
+                .iter()
+                .filter(|f| !set.contains(f))
+                .filter(|f| ends(f).is_some_and(|vs| vs.iter().any(|v| points.contains(v))))
+                .copied()
+                .collect();
+            if more.is_empty() {
+                break;
+            }
+            set.extend(more);
+        }
+        out.push(set);
+    }
+    out
 }
 
 /// The length of edge `e`.
@@ -1755,9 +1995,24 @@ pub fn exact_cuts(model: &mut Model) -> usize {
         let (Some(f), Some(g)) = (model.face(fs[0]), model.face(fs[1])) else {
             continue;
         };
+        let pts: Vec<DVec3> = verts.iter().map(|v| model.vertex(*v)).collect();
         let (cyl, plane) = match (&f.surface, &g.surface) {
             (prism_geom::Surface::Cylinder(c), prism_geom::Surface::Plane(p))
             | (prism_geom::Surface::Plane(p), prism_geom::Surface::Cylinder(c)) => (*c, *p),
+            // Two cylinders that cross in one plane (two rounds mitred,
+            // brief 56 step 4): the ellipse where that plane cuts either.
+            (prism_geom::Surface::Cylinder(c), prism_geom::Surface::Cylinder(_)) => {
+                let (a, m, b) = (pts[0], pts[pts.len() / 2], pts[pts.len() - 1]);
+                let normal = (m - a).cross(b - a).normalize_or_zero();
+                if normal == DVec3::ZERO {
+                    continue;
+                }
+                let plane = prism_math::Plane::new(a, normal);
+                if pts.iter().any(|p| plane.distance(*p).abs() > tol.dist) {
+                    continue;
+                }
+                (*c, plane)
+            }
             _ => continue,
         };
         let (u, n) = (cyl.axis, plane.normal);
@@ -1769,7 +2024,6 @@ pub fn exact_cuts(model: &mut Model) -> usize {
         // the cylinder there, slid along the axis onto the plane, is it.
         let c = cyl.origin + u * ((plane.origin - cyl.origin).dot(n) / un);
         let on_circle = |p: DVec3| p - u * (p - c).dot(u);
-        let pts: Vec<DVec3> = verts.iter().map(|v| model.vertex(*v)).collect();
         let (qa, qb) = (on_circle(pts[0]), on_circle(pts[pts.len() - 1]));
         let angle = |q: DVec3, axis: DVec3| {
             let (a, b) = (qa - c, q - c);
@@ -1915,26 +2169,35 @@ fn round_past_slits(
 /// faults in already (edges of three faces, a face inside it), its tests of
 /// which way faces point and which lie inside can change their minds about
 /// faces an edit did not make wrong (owner's session 30: a faceted bezel
-/// with a face left inside it); there, only new edges of three faces and
-/// new leaks count.
+/// with a face left inside it); there, only new edges of three faces, new
+/// leaks and new approximate edges count.
 fn worse_health_round(before: &Model, after: &Model) -> bool {
     let (a, b) = (crate::health::check(before), crate::health::check(after));
     let faulty = !a.non_manifold.edges.is_empty() || !a.interior.faces.is_empty();
     b.non_manifold.edges.len() > a.non_manifold.edges.len()
         || b.leaky > a.leaky
+        || approx_edges(after) > approx_edges(before)
         || (!faulty
             && (b.interior.faces.len() > a.interior.faces.len()
                 || b.reversed.faces.len() > a.reversed.faces.len()))
 }
 
 /// Whether `after` has faults Model Health finds that `before` did not:
-/// edges with more than two faces, faces inside a solid or turned round.
+/// edges with more than two faces, faces inside a solid or turned round,
+/// or more approximate edges.
 fn worse_health(before: &Model, after: &Model) -> bool {
     let (a, b) = (crate::health::check(before), crate::health::check(after));
     b.non_manifold.edges.len() > a.non_manifold.edges.len()
         || b.interior.faces.len() > a.interior.faces.len()
         || b.reversed.faces.len() > a.reversed.faces.len()
         || b.leaky > a.leaky
+        || approx_edges(after) > approx_edges(before)
+}
+
+/// How many edges are approximate pieces standing in for a curve: a round
+/// must not add any (it is exact, or fitted within the tolerance).
+fn approx_edges(m: &Model) -> usize {
+    m.edges().filter(|(_, e)| e.approx).count()
 }
 
 /// The faces of the one closed solid all of `edges` are on.
