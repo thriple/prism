@@ -178,11 +178,12 @@ pub fn guide(tool: &str) -> Option<Guide> {
             ],
         ),
         s::UNFOLD_TOOL => g(
-            "Open a part made of flat faces into a flat sheet with its folds, as a box opens into its net.",
+            "Open a part into a flat sheet with its folds, as a box opens into its net.",
             &[
-                "Click the flat face of a group to unfold from: it stays put in the sheet, the others turn out about the edges they share with it.",
+                "Click the face of a group to unfold from: the others turn out about the straight edges they share with it.",
                 "The sheet appears as a new group beside the part, on the ground, outside up; the shared edges are the folds, the outline is the cut. The part itself is left as it is.",
-                "If pieces would lie over each other, it says so: unfold from another face, or cut the part apart first. Curved faces cannot be unfolded yet.",
+                "Cylinder and cone walls unroll exactly (a cylinder's to a rectangle, a cone's to a sector); faces joined only by a round edge, like a cylinder's ends, come out as pieces of their own beside it.",
+                "If pieces would lie over each other, it says so: unfold from another face, or cut the part apart first. Spheres, tori and freeform faces do not lie flat and are refused.",
             ],
         ),
         s::PRIM_TOOL => g(

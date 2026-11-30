@@ -92,7 +92,7 @@ The chunk is large, so it goes in parts, each one tool or small group of tools t
 - **7d built (2026-11-30):** the tool (`tool.deform`, `session/deforming.rs`, window `chrome/deforming.rs` with Bend, Twist and Taper buttons; already in Modify > More Tools and the dock's Copy & place group). Click a group to pick it. Its axis is drawn on it, bent as the deform makes it, with a handle: at the top for a bend (the chord from the base to the handle leans half the bend's angle, so dragging sideways sets the angle), and out from the top for a twist (dragged round the axis) or a taper (dragged in or out: the scale). The group shows the result live while the handle is held; letting go sets it in one undo step, Esc keeps it as it was. The measurement box takes an exact amount: degrees for a bend or twist, a scale (0.5) or percentage (50%) for a taper. The tool changes the group's last deform when it is of the same kind, else adds a new one. Refusals say why. Not in 7d: choosing a bend's direction or the axis (always the group's upright axis, bending towards red), and a span shorter than the group's height (the Inspector's rows do that).
 - **7e built (2026-11-30):** MCP `deform` (kind, amount in degrees or a scale, optional instance ids, else the selection), one undo step, refusals said; the deform then shows in `get_inspector` and is changed by `set_inspector` (already there since 7c).
 
-## Part 8: Unfold and Lay Flat (built 2026-11-30, part 8a)
+## Part 8: Unfold and Lay Flat (built 2026-11-30, parts 8a and 8b)
 
 Design defaults (say if any should be different):
 - **Lay Flat** (`tool.layflat`, `session/unfolding.rs`): click a flat face of a group or component. The part turns about the clicked point so that face looks straight down, then moves down onto the ground (z = 0). It stays where it was across the ground. One undo step (a `Place` turn and a `Place` move in one `Batch`). Loose geometry is refused: make it a group first.
@@ -102,8 +102,13 @@ Design defaults (say if any should be different):
   - **Where the sheet goes:** a new group named "Unfolded" (`Command::AddGroup`), on the ground beside the part, outside up. The part itself is left as it is.
   - **Overlaps:** pieces that would lie over each other are warned about, not refused (brief 54). The sheet is still made; unfold from another face, or cut the part apart first.
   - **Curved faces:** refused by name.
-- **Not in 8a:**
-  - Curved faces that unroll flat (a cylinder or cone wall, a developable freeform face): part 8b.
+- **8b built (2026-11-30, owner's choice: separate pieces):**
+  - **Curved walls unroll exactly:** a cylinder's wall to (arc length round, height), a cone's to a sector about its apex. The sheet is built directly on the ground, outside up.
+  - **Separate pieces:** a face hangs from another only across a straight edge they share (a fold). Faces joined only by a curved edge (a cylinder's or cone's round ends) are pieces of their own, laid out in a row beside the first.
+  - **Edges stay exact:** a circle round a cylinder becomes a line, one round a cone an arc, and an arc in a flat face stays an arc. An edge that would come out as neither (an ellipse cut across a cylinder) is refused by name.
+  - **Overlaps:** judged within each piece.
+- **Not in 8:**
+  - Spheres, tori and freeform faces (they do not lie flat; freeform developable faces could follow).
   - Choosing which edges are cut and which fold. The tree is breadth first from the clicked face.
   - Sheet thickness, bend allowance and K-factor for sheet metal.
   - Fold lines drawn dashed. They are ordinary lines in the sheet, and the outline is the cut.

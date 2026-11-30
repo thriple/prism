@@ -5,7 +5,7 @@
 //! it on the ground; the part itself is left as it is.
 
 use prism_doc::{Change, Command, InstanceId};
-use prism_math::{DAffine3, DQuat, DVec2, DVec3};
+use prism_math::{DAffine3, DVec2, DVec3};
 use prism_view::View;
 use prism_view::pick::Hit;
 
@@ -114,19 +114,21 @@ impl Session {
         }
     }
 
-    /// Lay `inst`'s flat faces out from the face at `p`, as a new group on
-    /// the ground beside it, outside up.
+    /// Lay `inst`'s faces out from the face at `p`, as a new group on the
+    /// ground beside it, outside up (curved walls unrolled, round ends as
+    /// pieces of their own).
     fn unfold_group(&mut self, inst: InstanceId, p: DVec3) {
         let asm = self.doc.assembly();
         let path = self.path_of(inst);
         let (Some(def), Some(to_world)) = (asm.context_def(&path), asm.world_of(&path)) else {
             return;
         };
-        let Some(model) = asm.def(def).map(|d| d.model.clone()) else {
+        let Some(mut model) = asm.def(def).map(|d| d.model.clone()) else {
             return;
         };
-        let local = to_world.inverse().transform_point3(p);
-        let Some(root) = prism_ops::face_at(&model, local) else {
+        // In the world, so the sheet is the size the part is.
+        prism_ops::transform::affine(&mut model, &to_world);
+        let Some(root) = prism_ops::face_at(&model, p) else {
             self.notice = Some(prism_ops::unfold::NO_FACE);
             return;
         };
@@ -137,24 +139,12 @@ impl Session {
                 return;
             }
         };
-        let Some(n) = model.face(root).and_then(|f| f.plane()).map(|pl| pl.normal) else {
-            return;
-        };
-        // In the world, turned so its outside looks up.
-        let n = to_world.transform_vector3(n).normalize();
-        let turn = match n.cross(DVec3::Z).try_normalize() {
-            Some(a) => DQuat::from_axis_angle(a, n.dot(DVec3::Z).clamp(-1.0, 1.0).acos()),
-            None if n.z > 0.0 => DQuat::IDENTITY,
-            None => DQuat::from_axis_angle(DVec3::X, std::f64::consts::PI),
-        };
         let mut sheet = u.sheet;
-        prism_ops::transform::affine(&mut sheet, &(DAffine3::from_quat(turn) * to_world));
-        let (Some((lo, hi)), Some((glo, ghi))) = (sheet.bbox(), model_box(&model, &to_world))
-        else {
+        let (Some((lo, _)), Some((glo, ghi))) = (sheet.bbox(), model.bbox()) else {
             return;
         };
         // Beside the part, on the ground.
-        let gap = (ghi - glo).max_element().max(hi.x - lo.x) * 0.1;
+        let gap = (ghi - glo).max_element() * 0.1;
         let at = DVec3::new(ghi.x + gap, glo.y, 0.0);
         prism_ops::transform::affine(&mut sheet, &DAffine3::from_translation(-lo));
         self.notice = u.overlaps.then_some(prism_ops::unfold::OVERLAP);
@@ -176,19 +166,4 @@ impl Session {
             UNFOLD_PICK
         }
     }
-}
-
-/// The box round `model` placed by `to_world`.
-fn model_box(model: &prism_topo::Model, to_world: &DAffine3) -> Option<(DVec3, DVec3)> {
-    let (lo, hi) = model.bbox()?;
-    Some(
-        (0..8).fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(a, b), i| {
-            let p = to_world.transform_point3(DVec3::new(
-                if i & 1 == 0 { lo.x } else { hi.x },
-                if i & 2 == 0 { lo.y } else { hi.y },
-                if i & 4 == 0 { lo.z } else { hi.z },
-            ));
-            (a.min(p), b.max(p))
-        }),
-    )
 }

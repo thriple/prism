@@ -5563,7 +5563,7 @@ Release build, one drag frame:
   - Unfold (`tool.unfold`, `prism_ops::unfold`): click a flat face of a group. Its flat faces open into that face's plane as a sheet with shared fold edges, in a new group "Unfolded" beside it, on the ground, outside up. Overlaps are warned about; curved faces are refused.
   - Both have guides; their menu entries and dock buttons were already there.
 - **Left over:**
-  - 8b: curved developable faces (cylinder and cone walls) unrolled.
+  - 8b, built the same day: cylinder and cone walls unrolled exactly. Round ends come out as separate pieces in a row (owner's choice). Edges stay exact lines or arcs, or the unfold is refused.
   - Choosing which edges are cut.
   - Sheet-metal thickness and bend allowance.
   - Dashed fold lines.
