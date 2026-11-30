@@ -13,12 +13,13 @@
 //! along the round's end, and the strip between taken out. No boolean is
 //! used, so faces that meet the round tangentially are no trouble.
 //!
-//! So far: a fillet of a smooth run between the same two faces, each end a
-//! plain corner of three edges whose third face holds the round's end
-//! (as a face square to the run does).
+//! So far: a fillet of a smooth run of edges (the faces beside it may
+//! change along it, at joins where the run goes on smoothly), each end a
+//! plain corner of three edges; the round runs on past each end and is
+//! cut where it meets the third face there (keep surface).
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use prism_geom::{NurbsSurface, Patch, Surface};
 use prism_math::DVec3;
@@ -178,95 +179,143 @@ pub(crate) fn fillet(model: &Model, edges: &BTreeSet<EdgeId>, r: f64) -> Option<
         return None;
     }
     let ef = model.edge_faces();
-    let [f1, f2] = ef.get(pieces.first()?)?[..].try_into().ok()?;
-    if f1 == f2 {
-        return None;
-    }
-    // The same two faces all along.
-    if pieces.iter().any(|e| {
-        ef.get(e)
-            .is_none_or(|fs| !(fs.contains(&f1) && fs.contains(&f2) && fs.len() == 2))
-    }) {
-        return None;
+    // The two faces beside each piece, kept on the same sides along the
+    // run: a face carries on from the piece before, or the other does.
+    let mut sides: Vec<[FaceId; 2]> = Vec::new();
+    for e in &pieces {
+        let [a, b] = ef.get(e)?[..].try_into().ok()?;
+        if a == b {
+            return None;
+        }
+        let pair = match sides.last() {
+            None => [a, b],
+            Some([s1, s2]) => {
+                if a == *s1 || b == *s2 {
+                    [a, b]
+                } else if b == *s1 || a == *s2 {
+                    [b, a]
+                } else {
+                    return None;
+                }
+            }
+        };
+        sides.push(pair);
     }
     let run = Run {
         points: points.clone(),
         pieces: pieces.clone(),
     };
-    let s1 = model.face(f1)?.surface.clone();
-    let s2 = model.face(f2)?.surface.clone();
+    let surfaces: Vec<[Surface; 2]> = sides
+        .iter()
+        .map(|[a, b]| {
+            Some([
+                model.face(*a)?.surface.clone(),
+                model.face(*b)?.surface.clone(),
+            ])
+        })
+        .collect::<Option<_>>()?;
+    let n = pieces.len() as f64;
+    let piece = |u: f64| (u.max(0.0).floor() as usize).min(pieces.len() - 1);
     // Which side the ball is on: between the two faces' directions into
     // them, inside the solid at an outside edge, outside it at an inside
-    // one.
-    let n = pieces.len() as f64;
-    let (q, _) = run.at(model, n / 2.0)?;
-    let (u1, u2) = (
-        into_face(model, f1, pieces[pieces.len() / 2], q)?,
-        into_face(model, f2, pieces[pieces.len() / 2], q)?,
-    );
-    let n2 = s2.normal_at(q).normalize_or_zero();
-    let convex = n2.dot(u1) < 0.0;
-    let sign = if convex { -1.0 } else { 1.0 };
-    let half = u1.dot(u2).clamp(-1.0, 1.0).acos() / 2.0;
-    if half.sin() < 1e-6 {
-        return None;
+    // one; the same all along.
+    let mut convex = None;
+    let mut reach: f64 = 0.0;
+    for k in 0..pieces.len() {
+        let (q, _) = run.at(model, k as f64 + 0.5)?;
+        let u1 = into_face(model, sides[k][0], pieces[k], q)?;
+        let u2 = into_face(model, sides[k][1], pieces[k], q)?;
+        let here = surfaces[k][1].normal_at(q).normalize_or_zero().dot(u1) < 0.0;
+        if convex.is_some_and(|c| c != here) {
+            return None;
+        }
+        convex = Some(here);
+        let half = u1.dot(u2).clamp(-1.0, 1.0).acos() / 2.0;
+        if half.sin() < 1e-6 {
+            return None;
+        }
+        reach = reach.max(r / half.sin());
     }
-    let reach = r / half.sin();
+    let convex = convex?;
+    let sign = if convex { -1.0 } else { 1.0 };
     // The ball along the run, solved once at each `u` (fitting asks the
-    // same `u` for every `v`); each solve starts from the last.
-    let cache: RefCell<BTreeMap<u64, Ball>> = RefCell::new(BTreeMap::new());
-    let last: RefCell<Option<DVec3>> = RefCell::new(None);
+    // same `u` for every `v`), each solve starting from the nearest found.
+    let cache: RefCell<Vec<(f64, Ball)>> = RefCell::new(Vec::new());
     let solve = |u: f64| -> Option<Ball> {
-        if let Some(b) = cache.borrow().get(&u.to_bits()) {
+        if let Some((_, b)) = cache.borrow().iter().find(|(x, _)| *x == u) {
             return Some(*b);
         }
         let (q, t) = run.at(model, u)?;
-        let k = (u.floor() as usize).min(pieces.len() - 1);
-        let guess = match *last.borrow() {
-            Some(c) => q + (c - q) - t * (c - q).dot(t),
+        let k = piece(u);
+        let near = cache
+            .borrow()
+            .iter()
+            .filter(|(x, _)| (x - u).abs() < 0.25)
+            .min_by(|a, b| (a.0 - u).abs().total_cmp(&(b.0 - u).abs()))
+            .map(|(_, b)| b.centre);
+        let guess = match near {
+            Some(c) => c - t * (c - q).dot(t),
             None => {
-                let a = into_face(model, f1, pieces[k], q)?;
-                let b = into_face(model, f2, pieces[k], q)?;
-                q + (a + b).normalize_or_zero() * reach
+                let a = into_face(model, sides[k][0], pieces[k], q)?;
+                let b = into_face(model, sides[k][1], pieces[k], q)?;
+                q + (a + b).normalize_or_zero() * (r / (a.angle_between(b) / 2.0).sin())
             }
         };
-        let b = ball([&s1, &s2], q, t, guess, r, sign)?;
-        *last.borrow_mut() = Some(b.centre);
-        cache.borrow_mut().insert(u.to_bits(), b);
+        let b = ball([&surfaces[k][0], &surfaces[k][1]], q, t, guess, r, sign)?;
+        cache.borrow_mut().push((u, b));
         Some(b)
     };
-    // Every ball must be found, along the run and at its ends.
-    let samples = (pieces.len() * 16).max(32);
+    // Every ball must be found along the run (walked in order, so each
+    // starts from the last).
+    let samples = pieces.len() * 16;
     for i in 0..=samples {
         solve(n * i as f64 / samples as f64)?;
     }
     // Each end: a plain corner of three edges; the round runs on past it
     // and is cut where it meets the third face (keep surface, owner
     // 2026-11-27).
-    let ends = [points[0], *points.last()?];
-    let mut end_faces = Vec::new();
-    for (k, v) in ends.iter().enumerate() {
-        let edge = if k == 0 { pieces[0] } else { *pieces.last()? };
-        end_faces.push(end_face(model, *v, f1, f2, edge)?);
-    }
+    let end_faces = [
+        end_face(model, points[0], sides[0][0], sides[0][1], pieces[0])?,
+        end_face(
+            model,
+            *points.last()?,
+            sides.last()?[0],
+            sides.last()?[1],
+            *pieces.last()?,
+        )?,
+    ];
     let past = reach * 3.0 + r;
     let lo = -past / run.length(model, 0)?;
     let hi = n + past / run.length(model, pieces.len() - 1)?;
-    // The round, fitted within a tenth of the precision.
-    let f = |u: f64, v: f64| -> DVec3 { solve(u).map_or(DVec3::NAN, |b| round_point(&b, v)) };
-    for i in 0..=16 {
-        solve(lo + (hi - lo) * i as f64 / 16.0)?;
+    for i in (0..=16).rev() {
+        solve(lo * i as f64 / 16.0)?;
     }
+    for i in 0..=16 {
+        solve(n + (hi - n) * i as f64 / 16.0)?;
+    }
+    // The round, fitted within a tenth of the precision: full knots at
+    // each join.
+    let f = |u: f64, v: f64| -> DVec3 { solve(u).map_or(DVec3::NAN, |b| round_point(&b, v)) };
     let fit = tol.dist * 0.1;
-    let mut spans = [pieces.len() * 4 + 4, 2];
+    let joins: Vec<f64> = (1..pieces.len()).map(|k| k as f64).collect();
+    let mut spans = [4usize, 2];
     let surface = loop {
-        let knots_u = prism_geom::knots_over(
-            3,
-            &(0..=spans[0])
-                .map(|i| lo + (hi - lo) * i as f64 / spans[0] as f64)
-                .collect::<Vec<_>>(),
-            &[],
-        )?;
+        // Along u: the stretch before the run, each piece, the stretch
+        // after, each in `spans[0]` equal spans.
+        let mut stops = vec![lo, 0.0];
+        stops.extend(joins.iter().copied());
+        stops.extend([n, hi]);
+        let mut nodes = vec![lo];
+        for w in stops.windows(2) {
+            for i in 1..=spans[0] {
+                nodes.push(w[0] + (w[1] - w[0]) * i as f64 / spans[0] as f64);
+            }
+        }
+        // Each piece is walked at its own speed in u, so the round need
+        // only be joined there, not smooth in u.
+        let mut corners = joins.clone();
+        corners.extend([0.0, n]);
+        let knots_u = prism_geom::knots_over_corners(3, &nodes, &[], &corners)?;
         let knots_v = prism_geom::knots_over(
             3,
             &(0..=spans[1])
@@ -275,19 +324,17 @@ pub(crate) fn fillet(model: &Model, edges: &BTreeSet<EdgeId>, r: f64) -> Option<
             &[],
         )?;
         let s = NurbsSurface::fitted(&f, [3, 3], [knots_u, knots_v])?;
-        // The worst miss each way: halfway between knots along u (with v
-        // fine), and halfway between knots along v (with u fine).
+        // The worst miss each way: halfway between nodes along u (with v
+        // fine), and halfway between nodes along v (with u fine).
         let miss = |u: f64, v: f64| s.eval(u, v).distance(f(u, v));
-        let du = (hi - lo) / spans[0] as f64;
         let dv = 1.0 / spans[1] as f64;
-        let along_u = (0..spans[0])
-            .flat_map(|i| (0..=8).map(move |j| (lo + du * (i as f64 + 0.5), j as f64 / 8.0)))
+        let along_u = nodes
+            .windows(2)
+            .flat_map(|w| (0..=8).map(move |j| ((w[0] + w[1]) / 2.0, j as f64 / 8.0)))
             .map(|(u, v)| miss(u, v))
             .fold(0.0, f64::max);
         let along_v = (0..spans[1])
-            .flat_map(|j| {
-                (0..=spans[0] * 2).map(move |i| (lo + du * i as f64 / 2.0, dv * (j as f64 + 0.5)))
-            })
+            .flat_map(|j| nodes.iter().map(move |u| (*u, dv * (j as f64 + 0.5))))
             .map(|(u, v)| miss(u, v))
             .fold(0.0, f64::max);
         if !(along_u.is_finite() && along_v.is_finite()) {
@@ -296,7 +343,7 @@ pub(crate) fn fillet(model: &Model, edges: &BTreeSet<EdgeId>, r: f64) -> Option<
         if along_u.max(along_v) <= fit {
             break s;
         }
-        if spans[0] * spans[1] > 4096 {
+        if nodes.len() * spans[1] > 4096 {
             return None;
         }
         if along_u > fit {
@@ -314,19 +361,40 @@ pub(crate) fn fillet(model: &Model, edges: &BTreeSet<EdgeId>, r: f64) -> Option<
         let start = if k == 0 { 0.0 } else { n };
         let meet = |v: f64| -> Option<f64> {
             let d = |u: f64| e.distance(surface.eval(u, v));
-            let (mut u, h) = (start, 1e-6 * (hi - lo));
-            for _ in 0..60 {
-                let y = d(u);
-                if y.abs() <= tol.dist * 1e-3 {
-                    return (lo..=hi).contains(&u).then_some(u);
-                }
-                let slope = (d(u + h) - d(u - h)) / (2.0 * h);
-                if slope.abs() < 1e-14 {
-                    return None;
-                }
-                u = (u - y / slope).clamp(lo, hi);
+            // Where the sign changes, scanning out from that end of the run
+            // over the stretch the round was carried past it (and as far
+            // back in): the nearest crossing, then halved down to it.
+            let (a, b) = if k == 0 {
+                (lo, (-lo).min(n / 2.0))
+            } else {
+                (n - (hi - n).min(n / 2.0), hi)
+            };
+            let steps = 256;
+            let xs: Vec<f64> = (0..=steps)
+                .map(|i| a + (b - a) * i as f64 / steps as f64)
+                .collect();
+            let ys: Vec<f64> = xs.iter().map(|u| d(*u)).collect();
+            let found = xs
+                .windows(2)
+                .zip(ys.windows(2))
+                .filter(|(_, y)| y[0] == 0.0 || (y[0] < 0.0) != (y[1] < 0.0))
+                .map(|(x, y)| (x[0], x[1], y[0]))
+                .min_by(|p, q| (p.0 - start).abs().total_cmp(&(q.0 - start).abs()))?;
+            let (mut x0, mut x1, y0) = found;
+            if y0 == 0.0 {
+                return Some(x0);
             }
-            None
+            let neg = y0 < 0.0;
+            for _ in 0..100 {
+                let m = (x0 + x1) / 2.0;
+                if (d(m) < 0.0) == neg {
+                    x0 = m;
+                } else {
+                    x1 = m;
+                }
+            }
+            let u = (x0 + x1) / 2.0;
+            (d(u).abs() <= tol.dist * 1e-2).then_some(u)
         };
         let exact = |v: f64| meet(v).map(|u| surface.eval(u, v));
         // Its curve, fitted within a tenth of the precision.
@@ -366,7 +434,7 @@ pub(crate) fn fillet(model: &Model, edges: &BTreeSet<EdgeId>, r: f64) -> Option<
     put(
         model,
         &run,
-        [f1, f2],
+        &sides,
         &end_faces,
         surface,
         [near, far],
@@ -384,8 +452,8 @@ pub(crate) fn fillet(model: &Model, edges: &BTreeSet<EdgeId>, r: f64) -> Option<
 fn put(
     model: &Model,
     run: &Run,
-    sides: [FaceId; 2],
-    ends: &[FaceId],
+    sides: &[[FaceId; 2]],
+    ends: &[FaceId; 2],
     surface: NurbsSurface,
     cuts: [(f64, f64, prism_geom::Nurbs); 2],
     convex: bool,
@@ -395,49 +463,105 @@ fn put(
     let mut work = model.clone();
     let [_, (v0, v1)] = surface.domain();
     let [(n0, n1, near), (f0, f1, far)] = cuts;
+    let inner: BTreeSet<VertexId> = run.points.iter().copied().collect();
+    let whole = |c: prism_geom::Nurbs| prism_geom::Curve::Spline(prism_geom::Spline::whole(c));
+    // Each line the ball touches a side along, in parts, one per face it
+    // crosses: from the near end's cut, through each join where that side's
+    // face changes (where it crosses the edge between the two faces), to
+    // the far end's cut. Each part: its face, its ends, and its range.
+    let mut lines: Vec<Vec<Part>> = Vec::new();
+    for (j, (v, from, to)) in [(v0, n0, f0), (v1, n1, f1)].into_iter().enumerate() {
+        let iso = surface.iso(0, v)?;
+        let mut stops = vec![(from, crate::insert_point(&mut work, iso.eval(from), &tol))];
+        for k in 1..sides.len() {
+            if sides[k][j] == sides[k - 1][j] {
+                continue;
+            }
+            // The edge between the two faces at that join.
+            let ef = work.edge_faces();
+            let seam = work
+                .edges()
+                .find(|(id, x)| {
+                    x.has(run.points[k])
+                        && ef.get(id).is_some_and(|fs| {
+                            fs.contains(&sides[k][j]) && fs.contains(&sides[k - 1][j])
+                        })
+                })
+                .map(|(id, _)| id)?;
+            let x = work.edge(seam)?.clone();
+            let (sa, sb) = (work.vertex(x.a), work.vertex(x.b));
+            let gap = |u: f64| {
+                let p = iso.eval(u);
+                x.curve.closest_point(sa, sb, p).distance(p)
+            };
+            // Nearest along u, by golden-section steps either side of the
+            // join.
+            let (mut a, mut b) = (k as f64 - 0.5, k as f64 + 0.5);
+            let g = (5f64.sqrt() - 1.0) / 2.0;
+            for _ in 0..100 {
+                let (c, d) = (b - g * (b - a), a + g * (b - a));
+                if gap(c) < gap(d) {
+                    b = d;
+                } else {
+                    a = c;
+                }
+            }
+            let u = (a + b) / 2.0;
+            if gap(u) > tol.dist * 0.5 {
+                return None;
+            }
+            stops.push((u, crate::insert_point(&mut work, iso.eval(u), &tol)));
+        }
+        stops.push((to, crate::insert_point(&mut work, iso.eval(to), &tol)));
+        let iso = std::sync::Arc::new(iso);
+        let mut parts = Vec::new();
+        for w in stops.windows(2) {
+            let ((ua, va), (ub, vb)) = (w[0], w[1]);
+            if ub <= ua || va == vb || inner.contains(&va) || inner.contains(&vb) {
+                return None;
+            }
+            // The face of the pieces this part runs beside.
+            let face = sides[(((ua + ub) / 2.0).max(0.0).floor() as usize).min(sides.len() - 1)][j];
+            let curve = prism_geom::Curve::Spline(prism_geom::Spline {
+                curve: iso.clone(),
+                t0: ua,
+                t1: ub,
+            });
+            work.add_curve_edge(va, vb, curve, None)?;
+            parts.push((face, va, vb, ua, ub));
+        }
+        lines.push(parts);
+    }
     let corners = [
-        surface.eval(n0, v0),
-        surface.eval(f0, v0),
-        surface.eval(f1, v1),
-        surface.eval(n1, v1),
+        lines[0].first()?.1,
+        lines[0].last()?.2,
+        lines[1].last()?.2,
+        lines[1].first()?.1,
     ];
-    // The corners land on the edges at the run's ends (splitting them).
-    let ids: Vec<VertexId> = corners
-        .iter()
-        .map(|p| crate::insert_point(&mut work, *p, &tol))
-        .collect();
-    let distinct: BTreeSet<VertexId> = ids.iter().copied().collect();
-    if distinct.len() != 4 || ids.iter().any(|v| run.points.contains(v)) {
+    let distinct: BTreeSet<VertexId> = corners.iter().copied().collect();
+    if distinct.len() != 4 {
         return None;
     }
-    let part = |c: prism_geom::Nurbs, t0: f64, t1: f64| {
-        prism_geom::Curve::Spline(prism_geom::Spline {
-            curve: std::sync::Arc::new(c),
-            t0,
-            t1,
-        })
+    // Across the far end, and across the near end.
+    let a1 = work.add_curve_edge(corners[1], corners[2], whole(far), None)?;
+    let a0 = work.add_curve_edge(corners[0], corners[3], whole(near), None)?;
+    let edge_of = |w: &Model, a: VertexId, b: VertexId| -> Option<EdgeId> {
+        w.edges()
+            .find(|(_, x)| x.has(a) && x.has(b) && x.curve.is_spline())
+            .map(|(id, _)| id)
     };
-    let whole = |c: prism_geom::Nurbs| prism_geom::Curve::Spline(prism_geom::Spline::whole(c));
-    // Along face 1 (v0), across the far end, along face 2 (v1), across the
-    // near end: each drawn the way its curve runs.
-    let c1 = work.add_curve_edge(ids[0], ids[1], part(surface.iso(0, v0)?, n0, f0), None)?;
-    let a1 = work.add_curve_edge(ids[1], ids[2], whole(far), None)?;
-    let c2 = work.add_curve_edge(ids[3], ids[2], part(surface.iso(0, v1)?, n1, f1), None)?;
-    let a0 = work.add_curve_edge(ids[0], ids[3], whole(near), None)?;
-    let inner: BTreeSet<VertexId> = run.points.iter().copied().collect();
     let first: BTreeSet<VertexId> = [run.points[0]].into();
     let last: BTreeSet<VertexId> = [*run.points.last()?].into();
-    let cuts = [
-        (sides[0], ids[0], ids[1], c1, &inner),
-        (sides[1], ids[3], ids[2], c2, &inner),
-        (*ends.first()?, ids[0], ids[3], a0, &first),
-        (*ends.get(1)?, ids[1], ids[2], a1, &last),
-    ];
-    for (face, a, b, edge, through) in cuts {
-        cut_corner(&mut work, face, a, b, edge, through)?;
+    for parts in &lines {
+        for (face, a, b, ..) in parts {
+            let e = edge_of(&work, *a, *b)?;
+            cut_corner(&mut work, *face, *a, *b, e, &inner)?;
+        }
     }
-    // What no face uses now goes: the run, the short pieces at its ends,
-    // and its points.
+    cut_corner(&mut work, ends[0], corners[0], corners[3], a0, &first)?;
+    cut_corner(&mut work, ends[1], corners[1], corners[2], a1, &last)?;
+    // What no face uses now goes: the run, the short pieces at its ends
+    // and joins, and its points.
     let used: BTreeSet<EdgeId> = work
         .faces()
         .flat_map(|(_, f)| f.edge_ids().collect::<Vec<_>>())
@@ -458,14 +582,35 @@ fn put(
     }
     let paint = {
         let get = |f: FaceId| model.face(f).map(|x| x.paint).unwrap_or_default();
-        let (p1, p2) = (get(sides[0]), get(sides[1]));
+        let (p1, p2) = (get(sides[0][0]), get(sides[0][1]));
         if p1.is_default() { p2 } else { p1 }
     };
+    // The round's loop: along side 1, across the far end, back along side
+    // 2, across the near end.
+    let mut outer = Vec::new();
+    let mut loop_edges = Vec::new();
+    for (_, a, b, ..) in &lines[0] {
+        outer.push(*a);
+        loop_edges.push(edge_of(&work, *a, *b)?);
+    }
+    outer.push(corners[1]);
+    loop_edges.push(a1);
+    for (_, a, b, ..) in lines[1].iter().rev() {
+        outer.push(*b);
+        loop_edges.push(edge_of(&work, *a, *b)?);
+    }
+    outer.push(corners[3]);
+    loop_edges.push(a0);
+    let soft: Vec<EdgeId> = loop_edges
+        .iter()
+        .copied()
+        .filter(|e| *e != a0 && *e != a1)
+        .collect();
     let id = work.add_face(Face::with_edges(
-        ids.clone(),
+        outer,
         vec![],
         Surface::Nurbs(Patch::whole(surface)),
-        vec![vec![c1, a1, c2, a0]],
+        vec![loop_edges],
     ));
     // Facing out of the solid: away from the ball at an outside edge,
     // toward it at an inside one.
@@ -480,13 +625,17 @@ fn put(
         work.edit_face(id, |f| f.reverse());
     }
     work.edit_face(id, |f| f.paint = paint);
-    for e in [c1, c2] {
+    for e in soft {
         work.set_soft(e, true, true);
     }
     crate::check::problems(&work)
         .is_empty()
         .then_some((work, id))
 }
+
+/// A part of a line the ball touches a side along: its face, its two
+/// ends, and its range along the round.
+type Part = (FaceId, VertexId, VertexId, f64, f64);
 
 /// In face `face`, the stretch of a loop between `a` and `b` that passes
 /// a point of `through` replaced by `edge` (which joins `a` and `b`).
@@ -583,32 +732,7 @@ mod tests {
         let e = edge(&m, v(0.0, 0.0, 1.0), v(1.0, 0.0, 1.0));
         let r = 0.1;
         let (w, _) = fillet(&m, &[e].into(), r).expect("rounded");
-        assert_eq!(crate::check::problems(&w), Vec::<String>::new());
-        let h = crate::health::check(&w);
-        let ef = w.edge_faces();
-        for e in &h.open_edges.edges {
-            let x = w.edge(*e).unwrap();
-            eprintln!(
-                "OPEN {e:?} {:.3?} {:.3?} spline {} faces {:?}",
-                w.vertex(x.a),
-                w.vertex(x.b),
-                x.curve.is_spline(),
-                ef.get(e)
-            );
-        }
-        for (id, f) in w.faces() {
-            eprintln!(
-                "FACE {id:?} {:?} n={}",
-                f.outer
-                    .iter()
-                    .map(|v| w.vertex(*v))
-                    .map(|p| format!("{:.2},{:.2},{:.2}", p.x, p.y, p.z))
-                    .collect::<Vec<_>>(),
-                f.outer.len()
-            );
-        }
-        assert_eq!((h.watertight, h.leaky), (1, 0), "{h:?}");
-        assert!(h.reversed.is_empty(), "{h:?}");
+        clean(&w);
         let got = volume(&m) - volume(&w);
         let want = (1.0 - std::f64::consts::PI / 4.0) * r * r;
         assert!((got - want).abs() < 1e-3 * want, "{got} {want}");
@@ -677,6 +801,50 @@ mod tests {
         clean(&w);
         let want = (1.0 - PI / 4.0) * r * r;
         let got = volume(&w) - volume(&m);
+        assert!((got - want).abs() < 1e-3 * want, "{got} {want}");
+    }
+
+    #[test]
+    fn a_run_round_a_rounded_corner_rolls_as_one() {
+        // A block whose outline has a rounded corner: its top edges along
+        // a line, round the arc and along the next line are one smooth
+        // run, beside three different walls.
+        let mut m = Model::new();
+        crate::add_segment(&mut m, v(0.0, 0.0, 0.0), v(2.0, 0.0, 0.0));
+        crate::add_arc(
+            &mut m,
+            v(2.0, 1.0, 0.0),
+            DVec3::Z,
+            1.0,
+            v(2.0, 0.0, 0.0),
+            PI / 2.0,
+        );
+        crate::add_segment(&mut m, v(3.0, 1.0, 0.0), v(3.0, 3.0, 0.0));
+        crate::add_segment(&mut m, v(3.0, 3.0, 0.0), v(0.0, 3.0, 0.0));
+        crate::add_segment(&mut m, v(0.0, 3.0, 0.0), v(0.0, 0.0, 0.0));
+        let f = crate::face_at(&m, v(1.0, 1.0, 0.0)).unwrap();
+        let up = m.face(f).unwrap().plane().unwrap().normal.z;
+        crate::push_pull(&mut m, f, up, false);
+        let top = |p: DVec3| crate::vertex_at(&m, p).unwrap();
+        let run: BTreeSet<EdgeId> = m
+            .edges()
+            .filter(|(_, x)| {
+                let (a, b) = (m.vertex(x.a), m.vertex(x.b));
+                a.z > 0.5
+                    && b.z > 0.5
+                    && (a.y < 1.0 + 1e-9 && b.y < 1.0 + 1e-9
+                        || a.x > 3.0 - 1e-9 && b.x > 3.0 - 1e-9)
+            })
+            .map(|(id, _)| id)
+            .collect();
+        let _ = top;
+        assert_eq!(run.len(), 3, "line, arc, line");
+        let r = 0.1;
+        let (w, _) = fillet(&m, &run, r).expect("rounded");
+        clean(&w);
+        let c = (10.0 - 3.0 * PI) / (12.0 - 3.0 * PI) * r;
+        let want = (1.0 - PI / 4.0) * r * r * (2.0 + PI / 2.0 * (1.0 - c) + 2.0);
+        let got = volume(&m) - volume(&w);
         assert!((got - want).abs() < 1e-3 * want, "{got} {want}");
     }
 }
