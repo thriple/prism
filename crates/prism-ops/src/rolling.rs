@@ -31,6 +31,10 @@ use prism_topo::{EdgeId, Face, FaceId, Model, VertexId};
 struct Ball {
     centre: DVec3,
     touch: [DVec3; 2],
+    /// A chamfer's cross-section: straight from one touch to the other
+    /// (`centre` is then the edge's point mirrored across the chamfer, so
+    /// the face's facing works out as a fillet's does).
+    flat: bool,
 }
 
 /// The run being rounded: its points and pieces in order.
@@ -123,12 +127,19 @@ fn ball(s: [&Surface; 2], q: DVec3, t: DVec3, guess: DVec3, r: f64, sign: f64) -
     let ok = touch
         .iter()
         .all(|p| (p.distance(c) - r).abs() <= r * 1e-9 + 1e-12);
-    ok.then_some(Ball { centre: c, touch })
+    ok.then_some(Ball {
+        centre: c,
+        touch,
+        flat: false,
+    })
 }
 
 /// The point at fraction `v` of the way round the ball from where it
 /// touches face 1 to where it touches face 2 (the short way).
 fn round_point(b: &Ball, v: f64) -> DVec3 {
+    if b.flat {
+        return b.touch[0].lerp(b.touch[1], v);
+    }
     let (x, y) = (b.touch[0] - b.centre, b.touch[1] - b.centre);
     let r = x.length();
     let angle = x
@@ -142,6 +153,43 @@ fn round_point(b: &Ball, v: f64) -> DVec3 {
     let s = angle.sin();
     let (wa, wb) = (((1.0 - v) * angle).sin() / s, (v * angle).sin() / s);
     b.centre + (x * wa + y * wb).normalize_or_zero() * r
+}
+
+/// A chamfer's cross-section at `q` (the run's direction `t`): on each of
+/// surfaces `s`, the point `d` from `q` in the plane square to `t`, found
+/// from `q + u * d` (`u` the direction into each face), by Newton steps.
+fn setback(s: [&Surface; 2], q: DVec3, t: DVec3, u: [DVec3; 2], d: f64) -> Option<Ball> {
+    let e1 = t.any_orthonormal_vector();
+    let e2 = t.cross(e1);
+    let mut touch = [DVec3::ZERO; 2];
+    for i in 0..2 {
+        let mut p = q + u[i] * d;
+        for _ in 0..60 {
+            let f = [s[i].distance(p), (p - q).length() - d];
+            if f[0].abs().max(f[1].abs()) < d * 1e-13 {
+                break;
+            }
+            let n = s[i].normal_at(s[i].project(p)).normalize_or_zero();
+            let w = (p - q).normalize_or_zero();
+            let g = [(n.dot(e1), n.dot(e2)), (w.dot(e1), w.dot(e2))];
+            let det = g[0].0 * g[1].1 - g[0].1 * g[1].0;
+            if det.abs() < 1e-12 {
+                return None;
+            }
+            let da = (f[0] * g[1].1 - f[1] * g[0].1) / det;
+            let db = (g[0].0 * f[1] - g[1].0 * f[0]) / det;
+            p -= e1 * da + e2 * db;
+        }
+        if s[i].distance(p).abs() > d * 1e-9 || ((p - q).length() - d).abs() > d * 1e-9 {
+            return None;
+        }
+        touch[i] = p;
+    }
+    Some(Ball {
+        centre: touch[0] + touch[1] - q,
+        touch,
+        flat: true,
+    })
 }
 
 /// The faces at a run's end vertex `v` besides `f1` and `f2`: one face,
@@ -177,6 +225,8 @@ struct Roller<'a> {
     sides: Vec<[FaceId; 2]>,
     surfaces: Vec<[Surface; 2]>,
     r: f64,
+    /// A chamfer (`r` its size along each face), not a fillet.
+    chamfer: bool,
     sign: f64,
     convex: bool,
     reach: f64,
@@ -190,6 +240,7 @@ impl<'a> Roller<'a> {
         model: &'a Model,
         edges: &BTreeSet<EdgeId>,
         r: f64,
+        chamfer: bool,
         ends_at: Option<VertexId>,
     ) -> Option<Self> {
         let (mut points, mut pieces, closed) = crate::follow::chain(model, edges)?;
@@ -255,6 +306,7 @@ impl<'a> Roller<'a> {
             sides,
             surfaces,
             r,
+            chamfer,
             sign: if convex { -1.0 } else { 1.0 },
             convex,
             reach,
@@ -302,7 +354,13 @@ impl<'a> Roller<'a> {
             }
         };
         let s = &self.surfaces[k];
-        let b = ball([&s[0], &s[1]], q, t, guess, self.r, self.sign)?;
+        let b = if self.chamfer {
+            let a = into_face(self.model, self.sides[k][0], self.run.pieces[k], q)?;
+            let c = into_face(self.model, self.sides[k][1], self.run.pieces[k], q)?;
+            setback([&s[0], &s[1]], q, t, [a, c], self.r)?
+        } else {
+            ball([&s[0], &s[1]], q, t, guess, self.r, self.sign)?
+        };
         self.cache.borrow_mut().push((u, b));
         Some(b)
     }
@@ -534,7 +592,23 @@ struct Corner {
 /// it is one this round takes (see the module's notes). Returns the model
 /// afterwards and the new face.
 pub(crate) fn fillet(model: &Model, edges: &BTreeSet<EdgeId>, r: f64) -> Option<(Model, FaceId)> {
-    let roller = Roller::new(model, edges, r, None)?;
+    rolled(model, edges, r, false)
+}
+
+/// Chamfer the smooth run `edges` by `d` along each face, the same way:
+/// the cross-section a straight line between the points `d` from the edge
+/// on each face.
+pub(crate) fn chamfer(model: &Model, edges: &BTreeSet<EdgeId>, d: f64) -> Option<(Model, FaceId)> {
+    rolled(model, edges, d, true)
+}
+
+fn rolled(
+    model: &Model,
+    edges: &BTreeSet<EdgeId>,
+    r: f64,
+    chamfer: bool,
+) -> Option<(Model, FaceId)> {
+    let roller = Roller::new(model, edges, r, chamfer, None)?;
     let round = face_ended(&roller, None)?;
     let (m, faces) = put(model, &[round], None)?;
     Some((m, *faces.first()?))
@@ -630,7 +704,7 @@ pub(crate) fn fillet_corner(
     }
     let rollers: Vec<Roller> = runs
         .iter()
-        .map(|run| Roller::new(model, run, r, Some(v)))
+        .map(|run| Roller::new(model, run, r, false, Some(v)))
         .collect::<Option<_>>()?;
     if rollers.iter().any(|x| x.convex != rollers[0].convex) {
         return None;
@@ -1220,6 +1294,12 @@ mod tests {
         let want = (1.0 - PI / 4.0) * r * r * (2.0 + PI / 2.0 * (1.0 - c) + 2.0);
         let got = volume(&m) - volume(&w);
         assert!((got - want).abs() < 1e-3 * want, "{got} {want}");
+        // As a chamfer: a triangle, its middle a third of the size in.
+        let (w, _) = chamfer(&m, &run, r).expect("chamfered");
+        clean(&w);
+        let want = r * r / 2.0 * (2.0 + PI / 2.0 * (1.0 - r / 3.0) + 2.0);
+        let got = volume(&m) - volume(&w);
+        assert!((got - want).abs() < 1e-3 * want, "{got} {want}");
     }
 
     #[test]
@@ -1242,5 +1322,19 @@ mod tests {
         let want = 3.0 * a * (1.0 - r) + r * r * r * (1.0 - PI / 6.0);
         let got = volume(&m) - volume(&w);
         assert!((got - want).abs() < 1e-3 * want, "{got} {want}");
+    }
+
+    #[test]
+    fn chamfers_roll_too() {
+        // The cube's edge, the slanted end and the run round the rounded
+        // corner, chamfered: a triangle of the size along each face.
+        let d = 0.1;
+        let m = cube();
+        let e = edge(&m, v(0.0, 0.0, 1.0), v(1.0, 0.0, 1.0));
+        let (w, _) = chamfer(&m, &[e].into(), d).expect("chamfered");
+        clean(&w);
+        let got = volume(&m) - volume(&w);
+        let want = d * d / 2.0;
+        assert!((got - want).abs() < 1e-6, "{got} {want}");
     }
 }

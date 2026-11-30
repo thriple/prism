@@ -638,19 +638,21 @@ fn round_cornered(
     Some(piece_of(model, *made.first()?).into_iter().collect())
 }
 
-/// Prism's own rolling-ball round ([`crate::rolling`]): a fillet of a
-/// smooth run between two faces of any kind, fitted within the precision
-/// and put in without booleans. Refused where Model Health would be worse.
+/// Prism's own rolling-ball round ([`crate::rolling`]): a fillet or
+/// chamfer of a smooth run between faces of any kind, fitted within the
+/// precision and put in without booleans. Refused where Model Health
+/// would be worse.
 fn round_rolled(
     model: &mut Model,
     edges: &BTreeSet<EdgeId>,
     size: f64,
     fillet: bool,
 ) -> Option<Vec<FaceId>> {
-    if !fillet {
-        return None;
-    }
-    let (work, made) = crate::rolling::fillet(model, edges, size)?;
+    let (work, made) = if fillet {
+        crate::rolling::fillet(model, edges, size)?
+    } else {
+        crate::rolling::chamfer(model, edges, size)?
+    };
     if worse_health(model, &work) {
         return None;
     }
