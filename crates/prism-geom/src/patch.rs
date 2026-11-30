@@ -261,7 +261,12 @@ impl NurbsSurface {
                 .map(|&v| au.iter().map(|&u| f(u, v)).collect())
                 .collect(),
         )?;
-        let cols = solve_many(rv, (0..nu).map(|i| rows.iter().map(|r| r[i]).collect()).collect())?;
+        let cols = solve_many(
+            rv,
+            (0..nu)
+                .map(|i| rows.iter().map(|r| r[i]).collect())
+                .collect(),
+        )?;
         let mut points = Vec::with_capacity(nu * nv);
         for c in cols {
             points.extend(c);

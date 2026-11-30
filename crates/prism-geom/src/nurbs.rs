@@ -216,7 +216,10 @@ pub(crate) fn solve_many(mut a: Vec<Vec<f64>>, mut bs: Vec<Vec<DVec3>>) -> Optio
             b.swap(c, piv);
         }
         // How far along the pivot row it has numbers.
-        let end = c + a[c][c..].iter().rposition(|x| *x != 0.0).map_or(1, |k| k + 1);
+        let end = c + a[c][c..]
+            .iter()
+            .rposition(|x| *x != 0.0)
+            .map_or(1, |k| k + 1);
         for r in c + 1..n {
             let f = a[r][c] / a[c][c];
             if f != 0.0 {
