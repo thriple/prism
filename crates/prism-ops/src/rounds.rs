@@ -118,7 +118,8 @@ fn round_as_is_noted(
     let plain = |r: Result<Vec<FaceId>, &'static str>| r.map(|f| (f, None));
     match round_once(model, edges, size, fillet) {
         Err(why) if why == prism_kernel::solid::NOT_ROUNDED || why == OPEN => {
-            noted(round_in_turn(model, edges, size, fillet), Some(NOTE_TURN))
+            noted(round_rolled(model, edges, size, fillet), None)
+                .or_else(|| noted(round_in_turn(model, edges, size, fillet), Some(NOTE_TURN)))
                 .or_else(|| noted(round_with_caps(model, edges, size, fillet), Some(NOTE_APEX)))
                 .or_else(|| {
                     noted(
@@ -135,11 +136,15 @@ fn round_as_is_noted(
         // round for (a freeform face an earlier round made): a swept one
         // may still be made.
         Err(why) if why == TOO_LARGE || why == prism_kernel::solid::NO_BLEND => {
-            noted(round_swept(model, edges, size, fillet), None).ok_or(why)
+            noted(round_rolled(model, edges, size, fillet), None)
+                .or_else(|| noted(round_swept(model, edges, size, fillet), None))
+                .ok_or(why)
         }
         // An approximate edge somewhere: round where the edges are.
         Err(why) if why == crate::bridge::APPROXIMATE => {
-            noted(round_local(model, edges, size, fillet), None).ok_or(why)
+            noted(round_rolled(model, edges, size, fillet), None)
+                .or_else(|| noted(round_local(model, edges, size, fillet), None))
+                .ok_or(why)
         }
         done => plain(done),
     }
@@ -608,6 +613,26 @@ fn round_mitred(
     let made = put_in(&mut work, &faces, &out)?;
     *model = work;
     Some(made)
+}
+
+/// Prism's own rolling-ball round ([`crate::rolling`]): a fillet of a
+/// smooth run between two faces of any kind, fitted within the precision
+/// and put in without booleans. Refused where Model Health would be worse.
+fn round_rolled(
+    model: &mut Model,
+    edges: &BTreeSet<EdgeId>,
+    size: f64,
+    fillet: bool,
+) -> Option<Vec<FaceId>> {
+    if !fillet {
+        return None;
+    }
+    let (work, made) = crate::rolling::fillet(model, edges, size)?;
+    if worse_health(model, &work) {
+        return None;
+    }
+    *model = work;
+    Some(piece_of(model, made).into_iter().collect())
 }
 
 /// One piece of a chain being rounded by [`round_swept`].

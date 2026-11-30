@@ -34,6 +34,7 @@ pub mod pushpull;
 pub mod radius;
 pub mod reach;
 mod regions;
+mod rolling;
 pub mod round;
 pub mod rounds;
 pub mod select;
