@@ -82,6 +82,7 @@ pub use clip::{ISECT_FIRST, LOCKED};
 pub use construct::{OFFSET, PROTRACTOR, TAPE};
 pub use curve::{CURVE, curve_for};
 pub use deforming::{DEFORM_FIRST, DEFORM_NOTHING};
+pub use deforming::{DEFORM_PICK, DEFORM_TOOL, DeformPanel};
 pub use dimensions::{DIM_TOOL, offset_towards};
 pub use drafting::{DRAFT_FIRST, DRAFT_TOOL, DraftPanel, DraftSet};
 pub use draw::{FREEHAND, RRECT, freehand_curve, rrect_corners, simplify};
@@ -126,7 +127,7 @@ pub const ZOOM: &str = "cam.zoom";
 pub const CLOSED_GROUP: &str =
     "That is inside a group: double-click it with Select (Space) to open it, then use this tool";
 
-pub const TOOLS: [&str; 52] = [
+pub const TOOLS: [&str; 53] = [
     SELECT,
     LINE,
     RECT,
@@ -179,6 +180,8 @@ pub const TOOLS: [&str; 52] = [
     trimming::PROJECT_TOOL,
     drafting::DRAFT_TOOL,
     holing::HOLE_TOOL,
+    // Shapes & Placement part 7d.
+    deforming::DEFORM_TOOL,
     // Annotation & Sections part 1.
     sections::SECTION_TOOL,
     workplanes::CPLANE_TOOL,
@@ -302,6 +305,10 @@ pub enum Input {
     /// follows the cursor (brief 57 part 1).
     Place {
         def: prism_doc::DefId,
+    },
+    /// The Bend / Twist / Taper window's kind (Shapes & Placement 7d).
+    Deform {
+        kind: prism_ops::deform::DeformKind,
     },
     /// A change from the Wheel Designer window (brief 57 part 4).
     WheelDesigner {
@@ -748,6 +755,11 @@ pub struct Session {
     /// the cursor, and why the last edit was refused (a locked group).
     clipboard: Option<std::sync::Arc<prism_doc::Assembly>>,
     pasting: Option<clip::Pasting>,
+    /// Bend / Twist / Taper (7d): the tool's kind, the handle being
+    /// dragged and the amount it is at.
+    deform_kind: prism_ops::deform::DeformKind,
+    deform_drag: Option<deforming::DeformTarget>,
+    deform_amount_now: f64,
     /// A handle on the selected wheel being dragged (brief 57 part 4b).
     wheel_drag: Option<wheels::WheelDrag>,
     /// Wheels drawn as their game version (brief 57 part 8), what they
@@ -889,6 +901,9 @@ impl Session {
             clipboard: None,
             pasting: None,
             wheel_drag: None,
+            deform_kind: prism_ops::deform::DeformKind::Bend,
+            deform_drag: None,
+            deform_amount_now: 0.0,
             show_game: false,
             game_draws: Vec::new(),
             wheel_preview: None,
@@ -1105,6 +1120,7 @@ impl Session {
             || self.texpos_active()
             || self.pasting()
             || self.wheel_drag.is_some()
+            || self.deform_drag.is_some()
     }
     pub fn take_dirty(&mut self) -> bool {
         std::mem::take(&mut self.dirty)
@@ -1633,6 +1649,7 @@ impl Session {
             Input::Loft { op } => self.loft_set(*op),
             Input::Place { def } => self.place_start(*def),
             Input::WheelDesigner { op } => self.wheel_set(op),
+            Input::Deform { kind } => self.deform_kind_set(*kind),
             Input::AltTap => self.toggle_loop(),
             Input::ShiftUp => {
                 self.shift_held = false;
@@ -1749,6 +1766,7 @@ impl Session {
         if self.wheel_drag.take().is_some() {
             self.overlay_dirty = true;
         }
+        self.deform_cancel();
         if self.wheel_preview.take().is_some() {
             self.set_preview_scene(None);
             self.build_scene();
@@ -3036,6 +3054,7 @@ impl Session {
             || self.shape_enter(&text)
             || self.arc_enter(&text)
             || self.round_enter(&text)
+            || self.deform_enter(&text)
             || self.shell_enter(&text)
             || (text.is_empty() && self.loft_enter())
             || self.curve_enter()
@@ -3154,6 +3173,7 @@ impl Session {
             self.edit_overlay(&mut o);
         }
         self.paste_overlay(&mut o);
+        self.deform_overlay(&mut o);
         self.wheel_overlay(&mut o);
         self.smart_overlay(&mut o);
         self.round_overlay(&mut o);

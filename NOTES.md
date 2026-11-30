@@ -5539,3 +5539,19 @@ Release build, one drag frame:
   - The Components window rename path still does not check for taken names (noted before).
   - Beverly must be told to read `extras.prism.joint` and `extras.prism.wheel` (brief 50b).
   - Not checked on screen yet (owner): placing, the window, the export in Beverly.
+
+## Bend / Twist / Taper tool (brief 51 part 7d, 2026-11-30)
+
+- **Built:**
+  - The tool (`tool.deform`), with a window of three kinds.
+  - Click a group to pick it. Its axis is drawn, bent as the deform makes it.
+  - The handle: drag at the top to bend, round the axis to twist, in or out to taper.
+  - The group shows the result live while the handle is held. Letting go is one undo step; Esc keeps it as it was.
+  - The measurement box takes degrees, or a scale or percentage for a taper.
+  - It changes the group's last deform of the same kind, else adds a new one.
+- **Left over:**
+  - Choosing a bend's direction or the axis: always upright, bending towards red.
+  - A span shorter than the group: only the Inspector's rows do that.
+  - Not checked on screen (owner).
+- **7e built the same day:** MCP `deform`. A deform's amount and span were already reachable through `get_inspector` and `set_inspector`.
+- **Next:** part 8 (Unfold / Lay Flat).

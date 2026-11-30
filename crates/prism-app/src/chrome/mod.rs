@@ -4,6 +4,7 @@
 
 mod arraying;
 mod components;
+mod deforming;
 mod drafting;
 mod fillet;
 mod hints;
@@ -313,6 +314,12 @@ impl Chrome {
             || self.prim_shown()
             || self.draft_shown()
             || self.hole_shown()
+            || self.deform_shown()
+    }
+
+    /// Whether the Bend / Twist / Taper window shows: open, with its tool.
+    pub(crate) fn deform_shown(&self) -> bool {
+        self.panels.deform && self.active_tool == prism_tools::session::DEFORM_TOOL
     }
 
     /// Whether the Hole window shows: open, and only with its tool.
@@ -487,6 +494,11 @@ impl Chrome {
                     self.panels.hole = true;
                     self.panels.folded.remove("Hole");
                 }
+                // So does Bend / Twist / Taper (Shapes & Placement 7d).
+                if id == prism_tools::session::DEFORM_TOOL {
+                    self.panels.deform = true;
+                    self.panels.folded.remove(deforming::TITLE);
+                }
                 // So does Draft Angle (Shapes & Placement part 6).
                 if id == prism_tools::session::DRAFT_TOOL {
                     self.panels.draft = true;
@@ -615,6 +627,7 @@ impl Chrome {
             || self.prim_shown()
             || self.draft_shown()
             || self.hole_shown()
+            || self.deform_shown()
     }
 
     /// Close the topmost open thing (Esc rule, step 2).

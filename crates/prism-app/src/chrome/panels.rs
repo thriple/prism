@@ -52,6 +52,8 @@ pub enum PanelOp {
     ShellSize(String),
     /// The Loft window.
     Loft(prism_tools::session::LoftOp),
+    /// The Bend / Twist / Taper window's kind.
+    Deform(prism_ops::deform::DeformKind),
     /// The Wheel Designer window: a change, or a field's text.
     Wheel(prism_tools::session::WheelOp),
     WheelText(prism_tools::session::WheelField, String),
@@ -115,6 +117,8 @@ pub struct PanelData {
     pub wheel: prism_tools::session::WheelPanel,
     /// The Draft Angle window (while its tool is active).
     pub draft: Option<prism_tools::session::DraftPanel>,
+    /// The Bend / Twist / Taper window (while its tool is active).
+    pub deform: Option<prism_tools::session::DeformPanel>,
     /// The Primitives window (while its tool is active).
     pub prim: Option<prism_tools::session::PrimPanel>,
     /// How many groups are selected (the Align and Distribute windows).
@@ -189,6 +193,8 @@ pub struct Panels {
     pub hole_typing: Option<(&'static str, String)>,
     pub draft: bool,
     pub draft_typing: Option<String>,
+    /// The Bend / Twist / Taper window (shown only with its tool).
+    pub deform: bool,
     /// The joint island's own field being typed: which bound (true for
     /// max), and the text.
     pub joint_typing: Option<(bool, String)>,
@@ -274,6 +280,9 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
                     }
                     if chrome.active_tool == prism_tools::session::DRAFT_TOOL {
                         super::drafting::card(ui, &mut p, &data, &mut ops);
+                    }
+                    if chrome.active_tool == prism_tools::session::DEFORM_TOOL {
+                        super::deforming::card(ui, &mut p, &data, &mut ops);
                     }
                     if chrome.active_tool == prism_tools::session::PRIM_TOOL {
                         super::primitives::card(ui, &mut p, &data, &mut ops);

@@ -197,6 +197,36 @@ impl Host for AppHost<'_> {
                 }
                 self.joints()
             }
+            "deform" => {
+                let kind = match args.get("kind").and_then(Value::as_str) {
+                    Some("bend") => prism_ops::deform::DeformKind::Bend,
+                    Some("twist") => prism_ops::deform::DeformKind::Twist,
+                    Some("taper") => prism_ops::deform::DeformKind::Taper,
+                    _ => return Err("kind is \"bend\", \"twist\" or \"taper\"".into()),
+                };
+                let amount = args.get("amount").and_then(Value::as_f64).ok_or(
+                    "amount is a number: degrees for a bend or twist, a scale for a taper",
+                )?;
+                let amount = match kind {
+                    prism_ops::deform::DeformKind::Taper => amount,
+                    _ => amount.to_radians(),
+                };
+                let ids: Vec<u32> = args
+                    .get("instances")
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(Value::as_u64)
+                            .map(|i| i as u32)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                self.viewport
+                    .session
+                    .deform_mcp(kind, amount, &ids)
+                    .map_err(|why| why.to_owned())?;
+                json!({"done": true, "undo": "run_action edit.undo", "inspector": "get_inspector shows it as feature rows; set_inspector changes its amount and span"})
+            }
             "paint" => self.paint(args)?,
             "replay_session" => replay(args)?,
             "run_action" => self.run(args.get("id").and_then(Value::as_str))?,
@@ -1454,6 +1484,37 @@ mod tests {
             faces: m.faces().map(|(id, _)| id).collect(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_group_is_tapered_and_a_bad_bend_says_why() {
+        let (doc, a, _) = two_boxes();
+        let (mut chrome, mut viewport, mut files) = parts(doc);
+        let (mut tabs, mut tool) = (Vec::new(), "tool.select");
+        let mut h = AppHost {
+            chrome: &mut chrome,
+            viewport: &mut viewport,
+            files: &mut files,
+            tab_actions: &mut tabs,
+            last_tool: &mut tool,
+        };
+        let r = h.call(
+            "deform",
+            &json!({"kind": "taper", "amount": 0.5, "instances": [a]}),
+        );
+        assert!(r.is_ok(), "{r:?}");
+        let asm = h.viewport.session.document().assembly();
+        let def = asm.root().instances[&prism_doc::InstanceId(a)].def;
+        assert!(asm.def(def).unwrap().stack.is_some(), "a live feature");
+        assert!(
+            h.call("deform", &json!({"kind": "wobble", "amount": 1}))
+                .is_err()
+        );
+        let r = h.call(
+            "deform",
+            &json!({"kind": "bend", "amount": 720, "instances": [a]}),
+        );
+        assert!(r.is_err(), "a fold is refused with the reason");
     }
 
     #[test]

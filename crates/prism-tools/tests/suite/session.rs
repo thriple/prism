@@ -11270,3 +11270,97 @@ fn show_game_version_draws_the_game_tire_instead() {
     assert!(d.s.game_draws().is_empty());
     assert_eq!(d.s.display_scene().faces.len(), faces);
 }
+
+// ---------- Bend / Twist / Taper tool (Shapes & Placement part 7d) ----------
+
+/// The amounts of the open level's one group's deforms.
+fn deform_amounts(d: &Driver) -> Vec<f64> {
+    let asm = d.s.document().assembly();
+    let id = *asm.root().instances.keys().next().unwrap();
+    let def = asm.def(asm.context_def(&[id]).unwrap()).unwrap();
+    def.stack
+        .as_ref()
+        .map(|s| {
+            s.features
+                .iter()
+                .filter_map(|f| match f {
+                    prism_doc::Feature::Deform { spec, .. } => Some(spec.amount),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn the_deform_tool_takes_a_typed_taper_and_changes_it_again() {
+    use prism_tools::session::DEFORM_TOOL;
+    let mut d = Driver::empty();
+    grouped_box(&mut d);
+    act(&mut d, "edit.desel");
+    d.tool(DEFORM_TOOL);
+    assert!(d.s.hint().contains("Click a group"));
+    // A click on the box picks it.
+    d.click(DVec3::new(1.0, 0.0, 1.0));
+    assert_eq!(d.s.selected_groups().len(), 1);
+    assert!(
+        d.s.overlay().marks.iter().any(|m| m.at.z > 1.9),
+        "the handle at the top"
+    );
+    d.send(Input::Deform {
+        kind: prism_ops::deform::DeformKind::Taper,
+    });
+    d.typed("0.5");
+    assert_eq!(deform_amounts(&d), [0.5]);
+    assert_eq!(top_x_range(&d), (0.5, 1.5));
+    // Typed again: the same taper changes (still one), as a percentage.
+    d.typed("25%");
+    assert_eq!(deform_amounts(&d), [0.25]);
+    undo(&mut d);
+    assert_eq!(deform_amounts(&d), [0.5]);
+    // A twist in degrees.
+    d.send(Input::Deform {
+        kind: prism_ops::deform::DeformKind::Twist,
+    });
+    d.typed("90");
+    let a = deform_amounts(&d);
+    assert_eq!(a.len(), 2);
+    assert!((a[1] - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+}
+
+#[test]
+fn dragging_the_deform_handle_bends_the_group_in_one_step() {
+    use prism_tools::session::DEFORM_TOOL;
+    let mut d = Driver::empty();
+    grouped_box(&mut d);
+    d.tool(DEFORM_TOOL);
+    let top = DVec3::new(1.0, 1.0, 2.0);
+    let at = d.screen(top);
+    let steps = d.s.document().log().count();
+    d.send(Input::Move { x: at.x, y: at.y });
+    d.send(Input::Press {
+        button: Button::Left,
+        x: at.x,
+        y: at.y,
+        shift: false,
+        ctrl: false,
+        alt: false,
+    });
+    assert!(d.s.in_operation(), "the handle is held");
+    // Over to the red side: the chord leans 45 degrees, a 90 degree bend.
+    d.hover(DVec3::new(3.0, 1.0, 2.0));
+    assert!(
+        d.s.deform_panel()
+            .unwrap()
+            .amount
+            .unwrap()
+            .starts_with("90")
+    );
+    d.send(Input::Release {
+        button: Button::Left,
+    });
+    let a = deform_amounts(&d);
+    assert_eq!(a.len(), 1);
+    assert!((a[0] - std::f64::consts::FRAC_PI_2).abs() < 1e-6, "{a:?}");
+    assert_eq!(d.s.document().log().count(), steps + 1);
+}

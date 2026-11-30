@@ -161,6 +161,15 @@ pub fn guide(tool: &str) -> Option<Guide> {
                 "Click the neutral face, the base the part comes out from: each selected face leans about where it meets it, and the corners follow.",
             ],
         ),
+        s::DEFORM_TOOL => g(
+            "Bend, twist or taper a group about its upright axis, live: change it again any time.",
+            &[
+                "Pick Bend, Twist or Taper in the window, then click the group.",
+                "Drag the handle: at the top sideways to bend (towards red), round the axis to twist, in or out to taper. The group shows the result while you drag; let go to set it, Esc to keep it as it was.",
+                "Or type the amount and press Enter: degrees for a bend or twist, a scale (0.5) or a percentage (50%) for a taper. Typing again changes the same deform.",
+                "Faces that stop being flat are refit within the model's tolerance; the Inspector changes the amount and span later.",
+            ],
+        ),
         s::PRIM_TOOL => g(
             "Set down a box, cylinder, cone, sphere, torus or capsule as a group that remembers its sizes.",
             &[

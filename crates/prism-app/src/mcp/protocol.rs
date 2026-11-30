@@ -372,6 +372,20 @@ pub fn tools() -> Value {
             },
         },
         {
+            "name": "deform",
+            "title": "Bend, twist or taper",
+            "description": "Bend, twist or taper groups about their own upright axis over their whole height, as a live feature (Shapes & Placement 7). `instances` (ids in the open group, from get_model) are used, else the selected groups. `amount` is degrees for a bend (towards red) or twist, a scale at the top for a taper (0.5 halves it). Accurate to tolerance: faces that stop being flat are refit as freeform within the model's tolerance. Refused with the reason when the shape cannot take it (it would fold, a curved cylinder face, a taper to zero). One undo step. Afterwards get_inspector lists it as a feature, and set_inspector changes its amount and span.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kind": {"type": "string", "enum": ["bend", "twist", "taper"]},
+                    "amount": {"type": "number"},
+                    "instances": {"type": "array", "items": {"type": "integer"}},
+                },
+                "required": ["kind", "amount"],
+            },
+        },
+        {
             "name": "paint",
             "title": "Paint faces or groups",
             "description": "Paint faces (by id, from get_geometry) or the selection with a material, in one undoable step. The material is an existing one by `material` (its id or name, from get_model), a new plain colour by `colour` (\"#rrggbb\", with an optional `name`), or `default` (back to Default). `side` is front (the outside, the default), back, or both. With `selection`, the selected faces and groups are painted (a group as a whole: its Default faces show the material). The Paint Bucket itself is tool.paint in use_tool, whose clicks take `keys` (ctrl fills connected, shift replaces everywhere, ctrl+shift in the open group, alt samples).",
@@ -651,6 +665,7 @@ mod tests {
                 "list_joints",
                 "add_joint",
                 "remove_joint",
+                "deform",
                 "paint",
                 "screenshot",
                 "replay_session",
