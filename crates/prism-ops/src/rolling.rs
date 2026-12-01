@@ -1338,6 +1338,11 @@ fn put(model: &Model, rounds: &[Round], corner: Option<&Corner>) -> Option<(Mode
         // A side line that ends past the run's end, on the seam between
         // that side and the end face carried back (a wall the round runs
         // into, going on below it): the seam is carried back to it.
+        // A line drawn on the end face, from the end point away from the
+        // round, that a side line ends on carried back (a wall in two
+        // faces): the line is carried back to it the same way, and the
+        // round's end no longer crosses it.
+        let mut ends = round.ends.clone();
         for (k, end) in round.ends.iter().enumerate() {
             let Some(end) = end else { continue };
             for (j, parts) in lines.iter().enumerate() {
@@ -1346,6 +1351,12 @@ fn put(model: &Model, rounds: &[Round], corner: Option<&Corner>) -> Option<(Mode
                 } else {
                     (parts.last()?.2, sides.last()?[j])
                 };
+                if let Some(line) = line_back(&mut work, end, b) {
+                    if let Some(e) = &mut ends[k] {
+                        e.lines.retain(|l| *l != line);
+                    }
+                    continue;
+                }
                 seam_back(&mut work, end, side, b)?;
             }
         }
@@ -1382,7 +1393,7 @@ fn put(model: &Model, rounds: &[Round], corner: Option<&Corner>) -> Option<(Mode
             mitres.insert(k, e);
             Some(vec![(a, e)])
         };
-        let a0 = match (&round.cuts[0], &round.ends[0], round.mitre[0]) {
+        let a0 = match (&round.cuts[0], &ends[0], round.mitre[0]) {
             (Cut::Face { curve, .. }, Some(end), _) => {
                 end_pieces(&mut work, curve, corners[0], corners[3], end, &tol)?
             }
@@ -1391,7 +1402,7 @@ fn put(model: &Model, rounds: &[Round], corner: Option<&Corner>) -> Option<(Mode
             }
             _ => return None,
         };
-        let a1 = match (&round.cuts[1], &round.ends[1]) {
+        let a1 = match (&round.cuts[1], &ends[1]) {
             (Cut::Face { curve, .. }, Some(end)) => {
                 end_pieces(&mut work, curve, corners[1], corners[2], end, &tol)?
             }
@@ -1438,10 +1449,7 @@ fn put(model: &Model, rounds: &[Round], corner: Option<&Corner>) -> Option<(Mode
                 cut_corner(&mut work, *face, *a, *b, &[], &inner)?;
             }
         }
-        for (end, pieces, to) in [
-            (&round.ends[0], &a0, corners[3]),
-            (&round.ends[1], &a1, corners[2]),
-        ] {
+        for (end, pieces, to) in [(&ends[0], &a0, corners[3]), (&ends[1], &a1, corners[2])] {
             let Some(end) = end else { continue };
             // An open end has no face across it: the round's end is a border.
             if end.faces.is_empty() {
@@ -1797,6 +1805,55 @@ fn seam_back(work: &mut Model, end: &End, side: FaceId, b: VertexId) -> Option<(
         });
     }
     Some(())
+}
+
+/// A straight line drawn on the end face from its end point (between two
+/// end faces) whose carrying on back past the end point reaches `b`: the
+/// line then runs from `b`, which takes the end point's place in both its
+/// faces. The line, if so.
+fn line_back(work: &mut Model, end: &End, b: VertexId) -> Option<EdgeId> {
+    let v = end.vertex;
+    let tol = work.tol();
+    let (pv, pb) = (work.vertex(v), work.vertex(b));
+    let (line, w) = end.lines.iter().find_map(|id| {
+        let x = work.edge(*id)?;
+        if !matches!(x.curve, prism_geom::Curve::Line) {
+            return None;
+        }
+        let w = x.other(v);
+        let (back, out) = (pv - work.vertex(w), pb - pv);
+        (out.length() > tol.dist
+            && tol.parallel_over(back.normalize(), out.normalize(), out.length())
+            && back.dot(out) > 0.0)
+            .then_some((*id, w))
+    })?;
+    // Nothing else may lie on the way from the end point to `b`.
+    let seg = prism_geom::Curve::Line;
+    if work
+        .vertices()
+        .any(|(id, p)| id != v && id != b && seg.closest_point(pv, pb, p).distance(p) <= tol.dist)
+    {
+        return None;
+    }
+    let faces: Vec<FaceId> = work.edge_faces().get(&line)?.clone();
+    work.add_curve_edge(b, w, prism_geom::Curve::Line, None)?;
+    for f in faces {
+        work.edit_face(f, |g| {
+            for l in std::iter::once(&mut g.outer).chain(g.holes.iter_mut()) {
+                for x in l.iter_mut() {
+                    if *x == v {
+                        *x = b;
+                    }
+                }
+                // `b` may be beside `v` already (on the face's loop).
+                l.dedup();
+                while l.len() > 1 && l.first() == l.last() {
+                    l.pop();
+                }
+            }
+        });
+    }
+    Some(line)
 }
 
 /// In face `face`, the stretch of a loop between `a` and `b` that passes
@@ -2516,6 +2573,36 @@ mod tests {
         let want = r * r / 2.0 * 2.0;
         let got = volume(&m) - volume(&w);
         assert!((got - want).abs() < 1e-3 * want, "{got} {want}");
+    }
+
+    #[test]
+    fn a_round_runs_into_a_wall_parted_by_a_line_and_carries_the_line_down() {
+        // A low block against a taller, wider one: the tall one's front is
+        // two faces, parted by the line up from where the low top edge
+        // meets it. The round's end goes down that line carried on, which
+        // now runs from the round's end down, and nothing is crossed.
+        let mut m = Model::new();
+        let block = |m: &mut Model, x1: f64, y0: f64, y1: f64, h: f64| {
+            crate::add_rect(m, 0.0, y0, x1, y1, 0.0);
+            let f = crate::face_at(m, v(x1 / 2.0, (y0 + y1) / 2.0, 0.0)).unwrap();
+            let up = m.face(f).unwrap().plane().unwrap().normal.z;
+            crate::push_pull(m, f, h * up.signum(), false);
+        };
+        block(&mut m, 2.0, 0.0, 2.0, 1.0);
+        block(&mut m, 3.0, 2.0, 3.0, 2.0);
+        let e = edge(&m, v(2.0, 0.0, 1.0), v(2.0, 2.0, 1.0));
+        let r = 0.3;
+        let (w, _) = fillet(&m, &[e].into(), r).expect("filleted");
+        clean(&w);
+        let want = (1.0 - PI / 4.0) * r * r * 2.0;
+        let got = volume(&m) - volume(&w);
+        assert!((got - want).abs() < 1e-3 * want, "{got} {want}");
+        // The line up the wall now starts where the round ends on it.
+        let foot = crate::vertex_at(&w, v(2.0, 2.0, 1.0 - r)).expect("the round's end");
+        let top = crate::vertex_at(&w, v(2.0, 2.0, 2.0)).unwrap();
+        assert!(w.edge_between(foot, top).is_some(), "the line carried down");
+        let (w, _) = chamfer(&m, &[e].into(), r).expect("chamfered");
+        clean(&w);
     }
 
     #[test]

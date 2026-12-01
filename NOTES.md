@@ -5537,8 +5537,10 @@ Release build, one drag frame:
     - **Dragging a handle:** the wheel follows as a low-detail game tire without a map, then is made exactly on release.
     - **Bake Normal Map:** keeps the map with the wheel as a document image (`Command::BakeWheel`). It counts as in use, the export uses it, and any change to the wheel clears it.
     - The bake and game mesh moved to `prism_view::wheel`, so the session and renderer use them too.
+- **Owner's tread test (2026-12-01), fixed:** a long strip tread (0.78 x 4.94 m, 2,784 faces, one pitch) was slow after every change. Cut freeform faces were drawn by halving every bulging side again and again, which made 2 million triangles (4.8 s) for the wrapped tread; they are now cut by the surface's own grid, cell by cell (165,000 triangles, 0.6 s), which also speeds up export. The normal map was sized across and followed the tread's length (1024 x 6514); the Detail size is now its longer side. The map now comes from the tread's height (Sobel), so block rims show; the bake also skipped every triangle wound one way. Handles: three colours (size, shape, tread), a two-headed arrow each, a label and status hint on hover, the value while dragged. Native exports run beside the window with a progress bar (faces drawn) and Cancel.
 - **Left over:**
-  - The handles' placement and feel have not been checked on screen.
+  - The handles' placement and feel, the new normal map on the tire and the export progress window have not been checked on screen.
+  - The map's rims are one or two pixels wide: a softness (bevel width) setting if they shimmer at a distance.
   - Show Game Version: a game tire cannot be clicked (the wheel's exact contents are left out of the scene while it is on, so select the wheel with it off or from the Outliner), and it casts no sun shadow.
   - Reading a wheel's or joint's extras back from GLB as a live wheel or joint.
   - A tread with cylinder, cone, sphere or torus faces is refused, because the deform kernel only refits planes and NURBS. Converting those faces first would lift this.
