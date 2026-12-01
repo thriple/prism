@@ -1335,6 +1335,20 @@ fn put(model: &Model, rounds: &[Round], corner: Option<&Corner>) -> Option<(Mode
             }
             lines.push(parts);
         }
+        // A side line that ends past the run's end, on the seam between
+        // that side and the end face carried back (a wall the round runs
+        // into, going on below it): the seam is carried back to it.
+        for (k, end) in round.ends.iter().enumerate() {
+            let Some(end) = end else { continue };
+            for (j, parts) in lines.iter().enumerate() {
+                let (b, side) = if k == 0 {
+                    (parts.first()?.1, sides.first()?[j])
+                } else {
+                    (parts.last()?.2, sides.last()?[j])
+                };
+                seam_back(&mut work, end, side, b)?;
+            }
+        }
         let corners = [
             lines[0].first()?.1,
             lines[0].last()?.2,
@@ -1742,6 +1756,49 @@ fn end_pieces(
 /// ends, and its range along the round.
 type Part = (FaceId, VertexId, VertexId, f64, f64);
 
+/// Point `b` (where a side line of a round ends, on face `side`) when it
+/// is not on that face's loop: it lies on the straight seam between `side`
+/// and an end face, carried back past the end point (a wall the round runs
+/// into that goes on below it). The seam then runs from `b`, which takes
+/// the end point's place in both faces. None if `b` is off the loop and
+/// not on such a seam.
+fn seam_back(work: &mut Model, end: &End, side: FaceId, b: VertexId) -> Option<()> {
+    if work.face(side)?.uses_vertex(b) {
+        return Some(());
+    }
+    let v = end.vertex;
+    let tol = work.tol();
+    let ef = work.edge_faces();
+    let (pv, pb) = (work.vertex(v), work.vertex(b));
+    let (w, wall) = work.edges().find_map(|(id, x)| {
+        if !x.has(v) || !matches!(x.curve, prism_geom::Curve::Line) {
+            return None;
+        }
+        let fs = ef.get(&id)?;
+        let wall = *fs.iter().find(|f| end.faces.contains(f))?;
+        if !fs.contains(&side) {
+            return None;
+        }
+        let w = x.other(v);
+        let (back, out) = (pv - work.vertex(w), pb - pv);
+        (out.length() > tol.dist
+            && tol.parallel_over(back.normalize(), out.normalize(), out.length())
+            && back.dot(out) > 0.0)
+            .then_some((w, wall))
+    })?;
+    work.add_curve_edge(b, w, prism_geom::Curve::Line, None)?;
+    for f in [side, wall] {
+        work.edit_face(f, |g| {
+            for x in g.outer.iter_mut().chain(g.holes.iter_mut().flatten()) {
+                if *x == v {
+                    *x = b;
+                }
+            }
+        });
+    }
+    Some(())
+}
+
 /// In face `face`, the stretch of a loop between `a` and `b` that passes
 /// a point of `through` replaced by the new edge joining them (or by a
 /// path through the points `mid`, in order from `a` to `b`). The face finds its sides' edges by their ends.
@@ -1786,6 +1843,11 @@ fn cut_corner(
             (ba, false)
         } else if passes(&ba) && !passes(&ab) {
             (ab, true)
+        } else if (ab.len() == 2 || ba.len() == 2) && mid.is_empty() {
+            // Side by side already (a seam carried back to `b`): only the
+            // edge joining them is new.
+            work.relink_face(face);
+            return Some(());
         } else {
             return None;
         };
@@ -2417,6 +2479,41 @@ mod tests {
         clean(&w);
         let d = (10.0 - 3.0 * PI) / (12.0 - 3.0 * PI) * r;
         let want = (1.0 - PI / 4.0) * r * r * 4.0 * (1.0 - 2.0 * d);
+        let got = volume(&m) - volume(&w);
+        assert!((got - want).abs() < 1e-3 * want, "{got} {want}");
+    }
+
+    #[test]
+    fn a_round_runs_into_a_wall_that_goes_on_below_it() {
+        // An L profile pulled along x: a low block with a tall one behind.
+        // The low block's top edge at x = 2 runs into the tall one's front,
+        // which goes on below the round: the seam up the wall is carried
+        // down to where the round's line on the end face ends.
+        let mut m = Model::new();
+        crate::add_polygon(
+            &mut m,
+            &[
+                v(0.0, 0.0, 0.0),
+                v(0.0, 3.0, 0.0),
+                v(0.0, 3.0, 2.0),
+                v(0.0, 2.0, 2.0),
+                v(0.0, 2.0, 1.0),
+                v(0.0, 0.0, 1.0),
+            ],
+        );
+        let f = crate::face_at(&m, v(0.0, 1.0, 0.5)).unwrap();
+        let nx = m.face(f).unwrap().plane().unwrap().normal.x;
+        crate::push_pull(&mut m, f, 2.0 * nx.signum(), false);
+        let e = edge(&m, v(2.0, 0.0, 1.0), v(2.0, 2.0, 1.0));
+        let r = 0.3;
+        let (w, _) = fillet(&m, &[e].into(), r).expect("filleted");
+        clean(&w);
+        let want = (1.0 - PI / 4.0) * r * r * 2.0;
+        let got = volume(&m) - volume(&w);
+        assert!((got - want).abs() < 1e-3 * want, "{got} {want}");
+        let (w, _) = chamfer(&m, &[e].into(), r).expect("chamfered");
+        clean(&w);
+        let want = r * r / 2.0 * 2.0;
         let got = volume(&m) - volume(&w);
         assert!((got - want).abs() < 1e-3 * want, "{got} {want}");
     }
