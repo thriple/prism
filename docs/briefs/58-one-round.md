@@ -1,6 +1,6 @@
 # Brief 58: One round for every edge
 
-Status: **plan, approved by the owner** (2026-12-01). Replaces the case-by-case approach of brief 56 (Fillet Anywhere). Owner: "see if there's a more wholistic solution… a single method, with modifiers"; "generalized rules with a few cases for really difficult situations"; "No refusals. Either build it right or build it wrong, don't block the user except for the extremes past tolerance."
+Status: **plan, approved by the owner** (2026-12-01; reviewed for holes the same day). Replaces the case-by-case approach of brief 56 (Fillet Anywhere). Owner: "see if there's a more wholistic solution… a single method, with modifiers"; "generalized rules with a few cases for really difficult situations"; "No refusals. Either build it right or build it wrong, don't block the user except for the extremes past tolerance."
 
 ## Why
 
@@ -19,12 +19,18 @@ One rolling-ball round, built by Prism (the start is `rolling.rs`). The 89 cases
 2. **A chain carries on through its turns,** smooth or sharp, with no stop at the turn. One spine and one fitted surface per smooth run; a sharp turn is a corner (rule 3).
 3. **Where rounds meet at a point:**
    - **The rolling ball wherever it fits:** all the rounds outside (or all inside) and one size. The faces stay flat, each edge is a cylinder (or the surface the ball sweeps), and the tip is a piece of sphere: one sphere where the ball touches every face (a square pyramid), or sphere pieces joined by short cylinders where it cannot (a lopsided point). Exact, nothing fitted. Three rounds at a corner (today's ball) is the simplest case.
-   - **A fitted patch only where the ball cannot reach:** inside and outside rounds at one point, different sizes, chamfers among fillets, chamfers meeting. One kind of n-sided patch built from the strips around it (the transfinite patches of Várady and Salvi: Kato, Generalized Coons), tangent within the precision, fitted with the solver Loft uses. Three equal chamfers at a box corner give a flat triangle.
+   - **Two rounds at a corner whose other edges stay sharp** (a box's top edges, its upright edge not picked): the two round surfaces carry on until they cut each other, along an exact ellipse where they are cylinders (today's mitre). The patch only if they do not meet cleanly.
+   - **Chamfers meeting at a point: flat facets** (owner, 2026-12-01). Three equal chamfers at a box corner give one flat triangle; where four or more, or different sizes, do not lie in one plane, the corner is closed by a few flat facets, never a curved patch.
+   - **A fitted patch only where the ball cannot reach, for fillets:** inside and outside rounds at one point, different sizes, chamfers among fillets. One kind of n-sided patch built from the strips around it (the transfinite patches of Várady and Salvi: Kato, Generalized Coons), tangent within the precision, fitted with the solver Loft uses.
 4. **A round that reaches the end of its edge** looks at how far the corner line turns there (DECISIONS #49):
-   - turns less than the threshold: the round carries on along the line, and where that line ends at an outside face, it cuts out through that face cleanly, even if that face's edge is rounded or chamfered too;
+   - turns less than the threshold: the round surface is carried straight on until it leaves the solid through an outside face, cleanly, even if that face's edge is rounded or chamfered too. It is carried on no further than **5 × the size**; past that it stops as if the line turned more. Running on never rounds edges that were not picked: only the round's own surface is extended;
    - turns more: the round stops against the face in its way (as the top of #37 does now).
 5. **Lines drawn on faces are carried along:** the round trims them where it passes, without taking them off and drawing them back.
-6. **A size too big is refused, and the tool stays live** (DECISIONS #45, changed): nothing is made, the edge stays picked, the cursor says why, and dragging back to a size that fits works without picking the edge again.
+6. **A size too big is refused, and the tool stays live** (DECISIONS #45, changed): nothing is made, the edge stays picked, the cursor says why, and dragging back to a size that fits works without picking the edge again. What is **not** too big:
+   - **the ball wider than a face beside the edge:** the round rolls on onto the next face (overflow; owner, 2026-12-01);
+   - **a face beside the edge eaten whole:** that face goes, as in SketchUp (default, not yet asked).
+   
+   **Too big** is only: the round would fold over itself (a concave round tighter than the size, such as a fillet along a tight inside curve), or there is no place along the edge where the ball touches both faces.
 
 **The cross-section is one curve:** a rational quadratic from one touch line to the other. Its middle weight sets the shape: the circle's weight is a fillet, weight 0 is a chamfer, anything else is a conic (rho, later). The two touch points come from the ball (fillet) or from the two setback distances (chamfer).
 
@@ -38,9 +44,11 @@ One rolling-ball round, built by Prism (the start is `rolling.rs`). The 89 cases
 
 The round is always built (owner). Where it cannot be made right, it is built as well as it can be, the tool says what is off, and Model Health marks the place (#45 kind 3). Refused only: a size too big for the edge (rule 6), and a line on a flat face (no corner to round).
 
+**Repairs before the round:** the notch weld of brief 56 (a tiny gap closed for good) stays, as a clean-up of the model before the round, not as a round method.
+
 ## Not freezing the program
 
-- **A step budget.** Every loop (Newton steps, marching, fitting spans) counts its steps against a budget that grows with the number of edges. Out of budget, the round is finished as it stands (built, marked). Steps are counted, not timed, so the same input gives the same result and replays.
+- **A step budget.** Every loop (Newton steps, marching, fitting spans) counts its steps against a budget that grows with the number of edges. A group that runs out of budget is left unrounded and marked (the cursor and Model Health say so); the other groups are built. Never a half-traced round. Steps are counted, not timed, so the same input gives the same result and replays.
 - **Groups apart** (above): a large selection is many small problems.
 - **While dragging,** each frame starts from the last frame's answer and fits coarser; the full fit is made on letting go (#47).
 - **Long rounds a piece at a time** (#48): a group per frame, progress in the measurement box, Esc stops it.
@@ -50,10 +58,15 @@ The round is always built (owner). Where it cannot be made right, it is built as
 Each step is a release; the old path stays as the fallback until step 5.
 
 1. **One cross-section curve** (fillet, chamfer, conic weight) in `rolling.rs`; chamfers stop being a separate path. Check: today's rolling tests, fillet and chamfer.
-2. **Groups solved at once,** with rule 4's run-on and stop, rule 5 and the step budget. Check: #37 and #8 cut out cleanly; the cove-and-bullnose fillet chain (#85) runs through its turn.
-3. **Corners:** the rolling ball where it fits, the fitted patch where not. Check: the pyramid (#76) ends in a sphere with flat faces; a bent tube's bend points; three chamfers at a corner; corner test 2.
+2. **Groups solved at once,** with rule 4's run-on and stop, rule 5, rule 6's overflow and the step budget. Check: #37 and #8 cut out cleanly; the cove-and-bullnose fillet chain (#85) runs through its turn; a box rounded edge by edge (upright edges first, then the top loop) matches the box rounded all at once.
+3. **Corners:** the rolling ball where it fits, two rounds cutting each other, flat facets for chamfers, the fitted patch where none of these. Check: the pyramid (#76) ends in a sphere with flat faces; a box's four top edges mitre; a bent tube's bend points; three and four chamfers at a point are flat; corner test 2.
 4. **The tool:** too-big sizes refused while the tool stays live (rule 6); coarse fits while dragging; long rounds a piece at a time.
-5. **Switch over:** the new round is the only one. The 89 pictures are made again from the new path for the owner to look at **before** the old methods are deleted. Then `round_*` fallbacks and the kernel blend call go.
+5. **Switch over:** the new round is the only one. Before anything is deleted, the owner sees:
+   - the 89 pictures made again from the new path;
+   - every test that checked a shape the owner has since called wrong (such as the apex dome), rewritten to the owner's verdict, not kept passing;
+   - a list of every case that goes from exact to fitted, or gets slower. Targets: under a frame while dragging, under 1 s to make each of the 89.
+   
+   Then the `round_*` fallbacks and the kernel blend call go.
 
 Each step updates DECISIONS #44 (the order of geometry rules) where the round changes.
 
