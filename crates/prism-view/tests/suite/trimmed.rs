@@ -136,3 +136,66 @@ fn an_l_shaped_trim_is_drawn_over_its_area_and_picked() {
         None
     );
 }
+
+/// A wide strip bent one way only (a tread over a tire's shoulder): bent
+/// round in u, straight in v, with uneven speed along v.
+fn bent() -> NurbsSurface {
+    let mut pts = Vec::new();
+    for i in 0..4 {
+        let a = i as f64 / 3.0 * std::f64::consts::FRAC_PI_2;
+        for j in 0..4 {
+            // Rows bunched towards v = 0.
+            let y = [0.0, 0.05, 0.2, 1.0][j];
+            pts.push(DVec3::new(0.03 * a.sin(), y, 0.03 * a.cos()));
+        }
+    }
+    let k = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+    NurbsSurface::new(
+        [3, 3],
+        [k.clone(), k],
+        [4, 4],
+        pts,
+        vec![1.0; 16],
+        [false, false],
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_cut_face_bent_one_way_is_drawn_in_few_triangles_covering_it_once() {
+    // Halving every bulging side made thousands here; cut by the
+    // surface's own grid it takes a few hundred, and the triangles cover
+    // the face's (u, v) region exactly once.
+    let s = Arc::new(bent());
+    let mut m = Model::new();
+    let whole = part(&s, (0.0, 1.0), (0.0, 1.0));
+    let corners = [
+        (0.0, 0.0),
+        (1.0, 0.0),
+        (1.0, 0.5),
+        (0.5, 0.5),
+        (0.5, 1.0),
+        (0.0, 1.0),
+    ];
+    let l = face_by_corners(&mut m, &s, whole, &corners);
+    let face = m.face(l).unwrap().clone();
+    assert!(m.is_trimmed(&face));
+    let t = prism_view::tess::trimmed(&m, &face).expect("drawn");
+    assert!(t.tris.len() < 600, "{} triangles", t.tris.len());
+    let uv_area: f64 = t
+        .tris
+        .iter()
+        .map(|tri| {
+            let [a, b, c] = tri.map(|i| t.params[i]);
+            (b - a).perp_dot(c - a).abs() / 2.0
+        })
+        .sum();
+    assert!((uv_area - 0.75).abs() < 1e-9, "{uv_area}");
+    let mut area = 0.0;
+    for tri in &t.tris {
+        let [a, b, c] = tri.map(|i| t.points[i]);
+        area += (b - a).cross(c - a).length() / 2.0;
+    }
+    let want = m.face_area(l);
+    assert!((area - want).abs() < 2e-3 * want, "{area} vs {want}");
+}

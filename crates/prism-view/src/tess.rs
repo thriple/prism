@@ -17,6 +17,14 @@ pub fn triangulate(outer: &[DVec2], holes: &[Vec<DVec2>]) -> Vec<[usize; 3]> {
     if outer.len() < 3 {
         return Vec::new();
     }
+    let (pts, ring) = one_ring(outer, holes);
+    clip(&pts, &ring)
+}
+
+/// The outer loop (counter-clockwise) with each hole (clockwise) bridged
+/// in, as one ring: the points (the outer loop's, then each hole's) and the
+/// ring's indices into them.
+fn one_ring(outer: &[DVec2], holes: &[Vec<DVec2>]) -> (Vec<DVec2>, Vec<usize>) {
     let mut pts: Vec<DVec2> = outer.to_vec();
     let mut ring: Vec<usize> = (0..outer.len()).collect();
     if signed_area2(outer) < 0.0 {
@@ -47,7 +55,7 @@ pub fn triangulate(outer: &[DVec2], holes: &[Vec<DVec2>]) -> Vec<[usize; 3]> {
         let hole = &done[k];
         ring = bridge(&pts, ring, hole, rest);
     }
-    clip(&pts, &ring)
+    (pts, ring)
 }
 
 /// A cone, sphere or torus face drawn (Exact Curves 5b): points on the
@@ -298,8 +306,9 @@ pub fn in_columns(pts: &mut Vec<DVec2>, tris: Vec<[usize; 3]>, step: f64) -> Vec
     out
 }
 
-/// A convex polygon clipped to the box `x0..x1`, `y0..y1` (Sutherland and
-/// Hodgman).
+/// A polygon clipped to the box `x0..x1`, `y0..y1` (Sutherland and
+/// Hodgman). Exact for a convex polygon; a concave one can come back
+/// folded along the box's sides where it leaves the box and comes back.
 fn clip_box(poly: &[DVec2], x0: f64, x1: f64, y0: f64, y1: f64) -> Vec<DVec2> {
     let mut p = poly.to_vec();
     let sides: [(usize, f64, bool); 4] =
@@ -667,79 +676,69 @@ pub fn trimmed(model: &prism_topo::Model, face: &prism_topo::Face) -> Option<Tur
         })
         .collect();
     let outer = loops.first()?;
-    let mut uv: Vec<DVec2> = loops.iter().flatten().copied().collect();
-    let mut tris = triangulate(outer, &loops[1..]);
-    let at = |q: DVec2| s.eval(q.x, q.y);
-    let (lo, hi) = uv.iter().fold((at(uv[0]), at(uv[0])), |(l, h), q| {
-        (l.min(at(*q)), h.max(at(*q)))
-    });
-    let sag = (hi - lo).length() * 1.2e-3;
-    // Each point's place on the surface, found once, and the sides already
-    // known to lie close enough to it (an evaluation is the expensive part).
-    let mut at3: Vec<prism_math::DVec3> = uv.iter().map(|q| at(*q)).collect();
-    let mut fine: std::collections::BTreeSet<(usize, usize)> = Default::default();
-    for _ in 0..12 {
-        let mut mids: std::collections::BTreeMap<(usize, usize), usize> = Default::default();
-        for t in &tris {
-            for k in 0..3 {
-                let (a, b) = (t[k], t[(k + 1) % 3]);
-                let key = (a.min(b), a.max(b));
-                if mids.contains_key(&key) || fine.contains(&key) {
+    // The face's region cut by the surface's own grid, as a whole patch is
+    // drawn (finer where it turns), each cell's piece triangulated: no
+    // triangle spans more of the curve than a cell. (Halving sides where
+    // they bulged made far too many where the surface bends one way only,
+    // as a tread rolled over a tire's shoulder.)
+    let (pts, ring_all) = one_ring(outer, &loops[1..]);
+    let poly: Vec<DVec2> = ring_all.iter().map(|i| pts[*i]).collect();
+    let (glo, ghi) = poly
+        .iter()
+        .fold((poly[0], poly[0]), |(l, h), q| (l.min(*q), h.max(*q)));
+    let us = s.grid(0, glo.x, ghi.x, (glo.y, ghi.y));
+    let vs = s.grid(1, glo.y, ghi.y, (glo.x, ghi.x));
+    let mut uv: Vec<DVec2> = Vec::new();
+    let mut tris: Vec<[usize; 3]> = Vec::new();
+    // The whole region's triangles, for a cell whose piece folds back on
+    // itself (the region leaves the cell and comes back): each cut to the
+    // cell instead, which is always right.
+    let whole = std::cell::OnceCell::new();
+    let area = |q: &[DVec2], t: &[[usize; 3]]| -> f64 {
+        t.iter()
+            .map(|t| (q[t[1]] - q[t[0]]).perp_dot(q[t[2]] - q[t[0]]).abs())
+            .sum::<f64>()
+    };
+    for cu in us.windows(2) {
+        // The region's part in this column, then each cell of it.
+        let col = clip_box(&poly, cu[0], cu[1], f64::NEG_INFINITY, f64::INFINITY);
+        if col.len() < 3 {
+            continue;
+        }
+        for cv in vs.windows(2) {
+            let piece = clip_box(&col, f64::NEG_INFINITY, f64::INFINITY, cv[0], cv[1]);
+            if piece.len() < 3 || signed_area2(&piece) <= 0.0 {
+                continue;
+            }
+            let ring: Vec<usize> = (0..piece.len()).collect();
+            let made = clip(&piece, &ring);
+            let want = signed_area2(&piece);
+            if (area(&piece, &made) - want).abs() <= want * 1e-9 {
+                let base = uv.len();
+                tris.extend(made.into_iter().map(|t| t.map(|i| base + i)));
+                uv.extend(piece);
+                continue;
+            }
+            let all: &Vec<[usize; 3]> = whole.get_or_init(|| clip(&pts, &ring_all));
+            for t in all {
+                let tri = t.map(|i| pts[i]);
+                let cut = clip_box(&tri, cu[0], cu[1], cv[0], cv[1]);
+                if cut.len() < 3 || signed_area2(&cut) <= 0.0 {
                     continue;
                 }
-                let m = (uv[a] + uv[b]) * 0.5;
-                let on = at(m);
-                if on.distance((at3[a] + at3[b]) * 0.5) > sag {
-                    mids.insert(key, uv.len());
-                    uv.push(m);
-                    at3.push(on);
-                } else {
-                    fine.insert(key);
+                let base = uv.len();
+                for j in 1..cut.len() - 1 {
+                    tris.push([base, base + j, base + j + 1]);
                 }
+                uv.extend(cut);
             }
         }
-        if mids.is_empty() {
-            break;
-        }
-        let mut next = Vec::with_capacity(tris.len() * 4);
-        for t in tris {
-            let mid = |k: usize| {
-                let (a, b) = (t[k], t[(k + 1) % 3]);
-                mids.get(&(a.min(b), a.max(b))).copied()
-            };
-            match (mid(0), mid(1), mid(2)) {
-                (None, None, None) => next.push(t),
-                (m0, m1, m2) => {
-                    // Split every side that bulges: the corners and the
-                    // middles found, fanned from the first corner's
-                    // middles round.
-                    let ring: Vec<usize> = [Some(t[0]), m0, Some(t[1]), m1, Some(t[2]), m2]
-                        .into_iter()
-                        .flatten()
-                        .collect();
-                    // A middle's neighbours: cut off each corner, then fan
-                    // the rest from a middle.
-                    if let (Some(a), Some(b), Some(c)) = (m0, m1, m2) {
-                        next.extend([[t[0], a, c], [a, t[1], b], [c, b, t[2]], [a, b, c]]);
-                    } else {
-                        let start = ring
-                            .iter()
-                            .position(|x| Some(*x) == m0.or(m1).or(m2))
-                            .unwrap_or(0);
-                        let n = ring.len();
-                        for i in 1..n - 1 {
-                            next.push([
-                                ring[start],
-                                ring[(start + i) % n],
-                                ring[(start + i + 1) % n],
-                            ]);
-                        }
-                    }
-                }
-            }
-        }
-        tris = next;
     }
+    if tris.is_empty() {
+        uv = loops.iter().flatten().copied().collect();
+        tris = triangulate(outer, &loops[1..]);
+    }
+    let at3: Vec<prism_math::DVec3> = uv.iter().map(|q| s.eval(q.x, q.y)).collect();
     let (ulo, uhi) = uv
         .iter()
         .fold((uv[0], uv[0]), |(l, h), q| (l.min(*q), h.max(*q)));
