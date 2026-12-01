@@ -120,6 +120,8 @@ Parts 1, 2 and 3 built (owner's decision: no separate roles, just tags; several 
 
 ## One Round
 
+Step 1 built (2026-12-01): one cross-section curve for every round, a rational quadratic between the touch points with one weight (the circle's for a fillet, 0 for a chamfer, conics later); the chamfer's own straight-line path is gone.
+
 **Planned, brief 58.** 5 steps: one cross-section curve; groups solved at once with run-on past edges (DECISIONS #49); corners by the rolling ball or a fitted patch; the tool (too-big sizes refused while the tool stays live, #45); switch over after the owner looks at the new pictures
 
 ## Fit & Mechanisms

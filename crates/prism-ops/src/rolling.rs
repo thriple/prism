@@ -25,16 +25,58 @@ use prism_geom::{NurbsSurface, Patch, Surface};
 use prism_math::DVec3;
 use prism_topo::{EdgeId, Face, FaceId, Model, VertexId};
 
-/// The ball at one point of the run: its centre and where it touches the
-/// two faces.
+/// The ball at one point of the run: its centre, where it touches the
+/// two faces, and the cross-section between them (brief 58 step 1).
+///
+/// The cross-section is one curve for every round: a rational quadratic
+/// from `touch[0]` to `touch[1]` whose middle point is where the faces'
+/// tangent lines cross, with weight `weight`. The circle's weight (the
+/// cosine of half its angle) makes a fillet, 0 a chamfer (a straight
+/// line), anything between a conic.
 #[derive(Clone, Copy, Debug)]
 struct Ball {
+    /// The ball's centre; for a chamfer, the edge's point mirrored across
+    /// the chamfer, so the face's facing works out as a fillet's does.
     centre: DVec3,
     touch: [DVec3; 2],
-    /// A chamfer's cross-section: straight from one touch to the other
-    /// (`centre` is then the edge's point mirrored across the chamfer, so
-    /// the face's facing works out as a fillet's does).
-    flat: bool,
+    weight: f64,
+    /// The middle point times its weight (kept finite as the weight goes
+    /// to 0, where the middle point runs off to infinity).
+    middle: DVec3,
+}
+
+impl Ball {
+    /// A fillet's cross-section: the arc round `centre` between `touch`.
+    fn arc(centre: DVec3, touch: [DVec3; 2]) -> Ball {
+        let (x, y) = (touch[0] - centre, touch[1] - centre);
+        let r = x.length();
+        let half = x
+            .normalize_or_zero()
+            .dot(y.normalize_or_zero())
+            .clamp(-1.0, 1.0)
+            .acos()
+            / 2.0;
+        let weight = half.cos();
+        // The tangent lines cross at centre + m * r / cos(half), m the
+        // direction halfway between the touches.
+        let middle = centre * weight + (x + y).normalize_or_zero() * r;
+        Ball {
+            centre,
+            touch,
+            weight,
+            middle,
+        }
+    }
+
+    /// A chamfer's cross-section: straight between `touch` (weight 0).
+    fn line(centre: DVec3, touch: [DVec3; 2]) -> Ball {
+        Ball {
+            centre,
+            touch,
+            weight: 0.0,
+            middle: DVec3::ZERO,
+        }
+    }
 }
 
 /// The run being rounded: its points and pieces in order.
@@ -127,32 +169,14 @@ fn ball(s: [&Surface; 2], q: DVec3, t: DVec3, guess: DVec3, r: f64, sign: f64) -
     let ok = touch
         .iter()
         .all(|p| (p.distance(c) - r).abs() <= r * 1e-9 + 1e-12);
-    ok.then_some(Ball {
-        centre: c,
-        touch,
-        flat: false,
-    })
+    ok.then_some(Ball::arc(c, touch))
 }
 
-/// The point at fraction `v` of the way round the ball from where it
-/// touches face 1 to where it touches face 2 (the short way).
+/// The point at `v` (0 to 1) along the cross-section, from where it
+/// touches face 1 to where it touches face 2.
 fn round_point(b: &Ball, v: f64) -> DVec3 {
-    if b.flat {
-        return b.touch[0].lerp(b.touch[1], v);
-    }
-    let (x, y) = (b.touch[0] - b.centre, b.touch[1] - b.centre);
-    let r = x.length();
-    let angle = x
-        .normalize_or_zero()
-        .dot(y.normalize_or_zero())
-        .clamp(-1.0, 1.0)
-        .acos();
-    if angle < 1e-12 {
-        return b.touch[0];
-    }
-    let s = angle.sin();
-    let (wa, wb) = (((1.0 - v) * angle).sin() / s, (v * angle).sin() / s);
-    b.centre + (x * wa + y * wb).normalize_or_zero() * r
+    let (b0, b1, b2) = ((1.0 - v) * (1.0 - v), 2.0 * v * (1.0 - v), v * v);
+    (b.touch[0] * b0 + b.middle * b1 + b.touch[1] * b2) / (b0 + b1 * b.weight + b2)
 }
 
 /// A chamfer's cross-section at `q` (the run's direction `t`): on each of
@@ -185,11 +209,7 @@ fn setback(s: [&Surface; 2], q: DVec3, t: DVec3, u: [DVec3; 2], d: f64) -> Optio
         }
         touch[i] = p;
     }
-    Some(Ball {
-        centre: touch[0] + touch[1] - q,
-        touch,
-        flat: true,
-    })
+    Some(Ball::line(touch[0] + touch[1] - q, touch))
 }
 
 /// The faces at a run's end vertex `v` besides `f1` and `f2`: one face,
@@ -1663,6 +1683,32 @@ mod tests {
         let a = crate::vertex_at(m, p).unwrap();
         let b = crate::vertex_at(m, q).unwrap();
         m.edge_between(a, b).unwrap()
+    }
+
+    #[test]
+    fn one_curve_makes_the_arc_and_the_line() {
+        // A quarter arc of radius 2 round the origin, and the chamfer
+        // across it: every point of the arc on the circle, every point of
+        // the line on the line.
+        let touch = [v(2.0, 0.0, 0.0), v(0.0, 2.0, 0.0)];
+        let arc = Ball::arc(DVec3::ZERO, touch);
+        let line = Ball::line(v(2.0, 2.0, 0.0), touch);
+        for i in 0..=20 {
+            let t = i as f64 / 20.0;
+            let p = round_point(&arc, t);
+            assert!((p.length() - 2.0).abs() < 1e-12, "{p}");
+            let q = round_point(&line, t);
+            assert!((q.x + q.y - 2.0).abs() < 1e-12 && q.z == 0.0, "{q}");
+        }
+        // A wide arc (three quarters of a half turn) too.
+        let wide = Ball::arc(
+            DVec3::ZERO,
+            [v(2.0, 0.0, 0.0), v(-2f64.sqrt(), 2f64.sqrt(), 0.0)],
+        );
+        for i in 0..=20 {
+            let p = round_point(&wide, i as f64 / 20.0);
+            assert!((p.length() - 2.0).abs() < 1e-12 && p.y >= 0.0, "{p}");
+        }
     }
 
     #[test]
