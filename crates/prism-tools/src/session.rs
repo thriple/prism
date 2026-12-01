@@ -770,6 +770,8 @@ pub struct Session {
     deform_amount_now: f64,
     /// A handle on the selected wheel being dragged (brief 57 part 4b).
     wheel_drag: Option<wheels::WheelDrag>,
+    /// The selected wheel's handle under the cursor.
+    wheel_hover: Option<wheels::WheelField>,
     /// Wheels drawn as their game version (brief 57 part 8), what they
     /// draw, and each wheel's game version as last made.
     show_game: bool,
@@ -909,6 +911,7 @@ impl Session {
             clipboard: None,
             pasting: None,
             wheel_drag: None,
+            wheel_hover: None,
             deform_kind: prism_ops::deform::DeformKind::Bend,
             deform_drag: None,
             deform_amount_now: 0.0,
@@ -2540,6 +2543,7 @@ impl Session {
             self.cursor = Some(s);
             return;
         }
+        self.wheel_handle_hover(s);
         let last = self.cursor.replace(s);
         // The New Loop label follows the cursor.
         let armed = (self.tool == PUSH && self.alt_loop)

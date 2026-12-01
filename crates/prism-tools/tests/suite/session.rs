@@ -11210,6 +11210,40 @@ fn dragging_a_wheels_radius_handle_sets_it_in_one_step() {
     let _ = WheelField::Radius;
 }
 
+#[test]
+fn a_wheels_handles_are_coloured_by_kind_and_named_on_hover() {
+    let mut d = Driver::empty();
+    wheel_made(&mut d);
+    let wheel = *d.s.selected_groups().iter().next().unwrap();
+    let c =
+        d.s.document()
+            .assembly()
+            .world_of(&[wheel])
+            .unwrap()
+            .translation;
+    let t = prism_ops::tire::Tire::default();
+    let colours: std::collections::BTreeSet<String> =
+        d.s.overlay()
+            .marks
+            .iter()
+            .map(|m| format!("{:?}", m.color))
+            .collect();
+    assert!(colours.len() >= 3, "size, shape and tread: {colours:?}");
+    // Each handle has a two-headed arrow (a shaft and four head strokes).
+    let marks = d.s.overlay().marks.len();
+    assert!(d.s.overlay().lines.len() >= marks * 5, "arrows");
+    // Over the radius handle (on top of the tread): named, with what a drag does.
+    d.hover(c + DVec3::Z * (t.radius + 0.08));
+    assert!(d.s.hint().starts_with("Radius"), "{}", d.s.hint());
+    assert!(
+        d.s.overlay().labels.iter().any(|l| l.text == "Radius"),
+        "a label names it"
+    );
+    // Away from the handles, no label.
+    d.hover(c + DVec3::new(2.0, 0.0, 0.0));
+    assert!(!d.s.overlay().labels.iter().any(|l| l.text == "Radius"));
+}
+
 /// A box tread made into a wheel, the wheel selected.
 fn wheel_made(d: &mut Driver) {
     use prism_tools::session::WheelOp;

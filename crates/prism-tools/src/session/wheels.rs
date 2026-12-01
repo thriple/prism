@@ -272,6 +272,17 @@ impl Session {
         Some((w.translation, dir))
     }
 
+    /// `v` of field `f` as the window shows it.
+    fn wheel_text_of(&self, f: WheelField, w: &Wheel, v: f64) -> String {
+        match f {
+            _ if f.is_length() => self.number.show(v),
+            WheelField::Pitches if v == 0.0 => format!("Auto ({})", w.built.count),
+            WheelField::Pitches => format!("{v}"),
+            WheelField::Detail => ["Low", "Medium", "High"][(v as usize).min(2)].to_owned(),
+            _ => format!("{} %", (v * 10.0).round() / 10.0),
+        }
+    }
+
     pub fn wheel_panel(&self) -> WheelPanel {
         let asm = self.doc.assembly();
         let mut p = WheelPanel {
@@ -282,17 +293,7 @@ impl Session {
         if let Some(w) = self.selected_wheel().and_then(|(_, d)| asm.wheel(d)) {
             p.fields = WheelField::ALL
                 .iter()
-                .map(|f| {
-                    let v = f.get(w);
-                    let text = match f {
-                        _ if f.is_length() => self.number.show(v),
-                        WheelField::Pitches if v == 0.0 => format!("Auto ({})", w.built.count),
-                        WheelField::Pitches => format!("{v}"),
-                        WheelField::Detail => ["Low", "Medium", "High"][v as usize].to_owned(),
-                        _ => format!("{} %", (v * 10.0).round() / 10.0),
-                    };
-                    (*f, text)
-                })
+                .map(|f| (*f, self.wheel_text_of(*f, w, f.get(w))))
                 .collect();
             p.count = w.built.count;
             p.along = w.built.along * 100.0;
@@ -401,9 +402,39 @@ impl Session {
 
 use prism_math::{DAffine3, DVec2, DVec3};
 use prism_view::View;
-use prism_view::overlay::{Line, Mark, Overlay, Shape};
+use prism_view::overlay::{Label, Line, Mark, Overlay, Shape};
 
 pub const WHEEL_DRAG: &str = "Drag to change the wheel · let go to set it · Esc keeps it as it was";
+
+impl WheelField {
+    /// What dragging this field's handle does, shown while the cursor is
+    /// over it.
+    fn handle_hint(self) -> &'static str {
+        match self {
+            WheelField::Radius => "Radius: drag up or down to make the tire bigger or smaller",
+            WheelField::Width => "Width: drag sideways to make the tire wider or narrower",
+            WheelField::RimRadius => "Rim radius: drag up or down to change the rim's size",
+            WheelField::Roundness => {
+                "Roundness: drag in for a rounder crown, out for a flatter one"
+            }
+            WheelField::Pressure => "Softness: drag down for a softer tire whose side walls bulge",
+            WheelField::Height => "Tread height: drag up or down to raise or lower the tread",
+            WheelField::Shift => "Tread shift: drag sideways to move the tread across the tire",
+            WheelField::Stretch => "Tread stretch: drag in or out to stretch the tread across",
+            WheelField::Pitches | WheelField::Detail => WHEEL_DRAG,
+        }
+    }
+
+    /// The handles' colours come in three groups: the tire's size, its
+    /// shape, and the tread on it.
+    fn group(self) -> usize {
+        match self {
+            WheelField::Radius | WheelField::Width | WheelField::RimRadius => 0,
+            WheelField::Roundness | WheelField::Pressure => 1,
+            _ => 2,
+        }
+    }
+}
 
 /// A handle on the selected wheel being dragged: the value it changes,
 /// along which line, and by how much per unit along it.
@@ -521,20 +552,13 @@ impl Session {
 
     /// A press on one of the selected wheel's handles starts dragging it.
     pub(super) fn wheel_handle_press(&mut self, s: DVec2) -> bool {
-        let Some((def, _, handles)) = self.wheel_handles() else {
+        let Some(def) = self.selected_wheel().map(|(_, d)| d) else {
+            return false;
+        };
+        let Some(h) = self.wheel_handle_at(s) else {
             return false;
         };
         let view = self.view();
-        let grab = super::features::GRAB * self.settings.aperture;
-        let near = handles
-            .into_iter()
-            .filter_map(|h| {
-                let (q, _) = view.to_screen(h.at)?;
-                let d = q.distance(s);
-                (d < grab).then_some((d, h))
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0));
-        let Some((_, h)) = near else { return false };
         let Some(w) = self.doc.assembly().wheel(def) else {
             return false;
         };
@@ -606,7 +630,36 @@ impl Session {
     }
 
     pub(super) fn wheel_hint(&self) -> Option<&'static str> {
-        self.wheel_drag.as_ref().map(|_| WHEEL_DRAG)
+        if self.wheel_drag.is_some() {
+            return Some(WHEEL_DRAG);
+        }
+        self.wheel_hover.map(WheelField::handle_hint)
+    }
+
+    /// The handle under the cursor at `s`, if any.
+    fn wheel_handle_at(&self, s: DVec2) -> Option<WheelHandle> {
+        let (_, _, handles) = self.wheel_handles()?;
+        let view = self.view();
+        let grab = super::features::GRAB * self.settings.aperture;
+        handles
+            .into_iter()
+            .filter_map(|h| {
+                let (q, _) = view.to_screen(h.at)?;
+                let d = q.distance(s);
+                (d < grab).then_some((d, h))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, h)| h)
+    }
+
+    /// The cursor moved to `s` (no handle held): which handle it is over.
+    pub(super) fn wheel_handle_hover(&mut self, s: DVec2) {
+        let over = self.wheel_handle_at(s).map(|h| h.field);
+        if over != self.wheel_hover {
+            self.wheel_hover = over;
+            self.overlay_dirty = true;
+            self.dirty = true;
+        }
     }
 
     /// The handles, and while one is dragged, the new cross-section as a
@@ -617,20 +670,78 @@ impl Session {
         };
         let fb = &self.style.feedback;
         let drag = self.wheel_drag.as_ref();
-        for h in &handles {
-            let held = drag.is_some_and(|d| d.field == h.field);
-            let color = if held { self.style.hover } else { fb.guide };
-            o.marks.push(Mark {
-                at: h.at,
-                shape: Shape::Square,
-                color,
-                size: fb.glyph_size,
-            });
-        }
-        let Some(d) = drag else { return };
         let Some(w) = self.doc.assembly().wheel(def) else {
             return;
         };
+        let groups = [fb.dimension, fb.parallel, fb.effect];
+        for h in &handles {
+            let held = drag.is_some_and(|d| d.field == h.field);
+            let lit = held || (drag.is_none() && self.wheel_hover == Some(h.field));
+            o.marks.push(Mark {
+                at: h.at,
+                shape: Shape::Square,
+                color: if lit {
+                    self.style.hover
+                } else {
+                    groups[h.field.group()]
+                },
+                size: if lit {
+                    fb.glyph_size * 1.4
+                } else {
+                    fb.glyph_size
+                },
+            });
+            // A two-headed arrow along the line it moves on, so each shows
+            // which way it drags (not while another is held).
+            if drag.is_none() || held {
+                let color = if lit {
+                    self.style.hover
+                } else {
+                    groups[h.field.group()]
+                };
+                let along = h.axis.normalize_or_zero();
+                // Square to it in the wheel's cross-section (which holds
+                // every handle's line).
+                let side = to.matrix3.y_axis.cross(along).normalize_or_zero();
+                let len = w.tire.radius * 0.08;
+                let head = len * 0.35;
+                let mut seg = |a: DVec3, b: DVec3| {
+                    o.lines.push(Line {
+                        a,
+                        b,
+                        color,
+                        width: fb.target_width,
+                        dash: [0.0, 0.0],
+                    });
+                };
+                let (a, b) = (h.at - along * len, h.at + along * len);
+                seg(a, b);
+                for (tip, back) in [(b, -along), (a, along)] {
+                    seg(tip, tip + (back + side * 0.6) * head);
+                    seg(tip, tip + (back - side * 0.6) * head);
+                }
+            }
+            // Its name over it, and while held its value.
+            if lit {
+                let text = match drag {
+                    Some(d) if held => {
+                        format!(
+                            "{} {}",
+                            h.field.label(),
+                            self.wheel_text_of(h.field, w, d.value)
+                        )
+                    }
+                    _ => h.field.label().to_owned(),
+                };
+                o.labels.push(Label {
+                    at: h.at,
+                    offset: [10.0, -14.0],
+                    text,
+                    color: groups[h.field.group()],
+                });
+            }
+        }
+        let Some(d) = drag else { return };
         o.lines.push(Line {
             a: d.anchor - d.axis * 1e3,
             b: d.anchor + d.axis * 1e3,
