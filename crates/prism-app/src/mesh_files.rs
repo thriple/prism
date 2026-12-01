@@ -59,29 +59,46 @@ mod imp {
     /// ask where the first goes, then `make` the files for the name chosen
     /// (without extension); the others go beside it.
     pub fn save_all(stem: &str, ext: &str, make: &MakeFiles) -> Result<Option<String>, String> {
-        let Some(mut path) = rfd::FileDialog::new()
-            .add_filter(ext.to_uppercase(), &[ext])
-            .set_file_name(format!("{stem}.{ext}"))
-            .save_file()
-        else {
+        let Some((path, chosen)) = pick_save(stem, ext) else {
             return Ok(None);
         };
+        write_files(&path, &make(&chosen)).map(Some)
+    }
+
+    /// Ask where an export goes: the path, and its name without extension.
+    pub fn pick_save(stem: &str, ext: &str) -> Option<(std::path::PathBuf, String)> {
+        let mut path = rfd::FileDialog::new()
+            .add_filter(ext.to_uppercase(), &[ext])
+            .set_file_name(format!("{stem}.{ext}"))
+            .save_file()?;
         if path.extension().is_none() {
             path.set_extension(ext);
         }
         let chosen = path
             .file_stem()
             .map_or_else(|| stem.to_owned(), |s| s.to_string_lossy().into_owned());
-        let files = make(&chosen);
+        Some((path, chosen))
+    }
+
+    /// Write an export's files: the first to `path`, the others beside it.
+    /// Where it went.
+    pub fn write_files(
+        path: &std::path::Path,
+        files: &[(String, Vec<u8>)],
+    ) -> Result<String, String> {
         let dir = path
             .parent()
             .map(std::path::Path::to_path_buf)
             .unwrap_or_default();
         for (k, (name, bytes)) in files.iter().enumerate() {
-            let to = if k == 0 { path.clone() } else { dir.join(name) };
+            let to = if k == 0 {
+                path.to_path_buf()
+            } else {
+                dir.join(name)
+            };
             crate::doc_files::save_atomic(&to, bytes)?;
         }
-        Ok(Some(path.display().to_string()))
+        Ok(path.display().to_string())
     }
 
     /// Web only.

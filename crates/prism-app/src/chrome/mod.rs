@@ -29,7 +29,7 @@ mod menus;
 mod palette;
 mod prefs;
 mod toolbar_list;
-mod updates;
+pub(crate) mod updates;
 mod wheels;
 
 use std::collections::{HashMap, HashSet};

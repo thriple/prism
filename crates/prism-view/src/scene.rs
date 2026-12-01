@@ -377,6 +377,20 @@ fn paint_of(f: &prism_topo::Face) -> [Option<MaterialId>; 2] {
 /// Ids merged in from other models start here, clear of a model's own.
 pub const FOREIGN: u32 = 1 << 31;
 
+thread_local! {
+    /// Where this thread counts the faces it draws, when something long
+    /// (an export) wants to show its progress.
+    static FACES_DRAWN: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicU64>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Count every face this thread draws into `counter` from now on (None to
+/// stop), so a long export can show how far it is. Only a count: what is
+/// drawn is the same either way.
+pub fn count_faces_into(counter: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>) {
+    FACES_DRAWN.with(|c| *c.borrow_mut() = counter);
+}
+
 impl Scene {
     pub fn build(model: &Model) -> Scene {
         Self::build_with(model, true)
@@ -411,7 +425,11 @@ impl Scene {
             },
         };
         let edge_faces = model.edge_faces();
+        let counter = FACES_DRAWN.with(|c| c.borrow().clone());
         for (id, f) in model.faces() {
+            if let Some(c) = &counter {
+                c.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
             if let prism_geom::Surface::Cylinder(c) = f.surface {
                 s.add_curved(model, id, f, c);
                 continue;

@@ -75,10 +75,28 @@ struct StepImporting {
     read: prism_file::step::Imported,
 }
 
+/// Said when an export running beside the window was cancelled.
+#[cfg(not(target_arch = "wasm32"))]
+const CANCELLED: &str = "cancelled";
+
+/// An export running beside the window (natively): faces drawn so far of
+/// about how many, Cancel, and what came of it.
+#[cfg(not(target_arch = "wasm32"))]
+struct ExportJob {
+    done: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    total: u64,
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    result: std::sync::Arc<std::sync::Mutex<Option<Result<String, String>>>>,
+    /// The health note to add when it is written.
+    note: Option<String>,
+}
+
 #[derive(Default)]
 pub struct Transfer {
     importing: Option<Importing>,
     exporting: Option<Exporting>,
+    #[cfg(not(target_arch = "wasm32"))]
+    export_job: Option<ExportJob>,
     step: Option<StepExporting>,
     step_in: Option<StepImporting>,
     drawing: Option<DrawingExporting>,
@@ -264,10 +282,51 @@ impl Transfer {
         }
         self.import_dialog(ctx, s, chrome);
         self.export_dialog(ctx, s, chrome);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.export_progress(ctx, chrome);
         self.step_dialog(ctx, s, chrome);
         self.step_import_dialog(ctx, s, chrome);
         self.drawing_dialog(ctx, s, chrome);
         self.drawing_import_dialog(ctx, s, chrome);
+    }
+
+    /// While an export runs beside the window: a bar and Cancel; when it
+    /// is done, where it went.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn export_progress(&mut self, ctx: &Context, chrome: &mut Chrome) {
+        use std::sync::atomic::Ordering;
+        let Some(job) = &self.export_job else { return };
+        let finished = job.result.lock().ok().and_then(|mut x| x.take());
+        if let Some(r) = finished {
+            let note = job.note.clone();
+            self.export_job = None;
+            match r {
+                Ok(to) => chrome.status_note(match note {
+                    Some(n) => format!("Exported to {to}. {n}"),
+                    None => format!("Exported to {to}"),
+                }),
+                Err(e) if e == CANCELLED => {}
+                Err(err) => chrome.status_note(format!("Not exported: {err}")),
+            }
+            return;
+        }
+        let f = (job.done.load(Ordering::Relaxed) as f32 / job.total as f32).clamp(0.0, 1.0);
+        let mut cancel = false;
+        let r = SoftDialog::new("Exporting").show(ctx, true, |ui| {
+            ui.label(format!("Turning faces into triangles: {:.0} %", f * 100.0));
+            crate::chrome::updates::progress_bar(ui, Some(f));
+            if ui.add(SoftButton::new("Cancel")).clicked() {
+                cancel = true;
+            }
+        });
+        if cancel || r.close {
+            job.cancelled.store(true, Ordering::Relaxed);
+            self.export_job = None;
+            chrome.status_note("Export cancelled: nothing was written".to_owned());
+            return;
+        }
+        // Keep drawing while it runs, so the bar moves.
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
 
     /// File > Import of a DXF or SVG file: what it holds, its unit and
@@ -704,6 +763,7 @@ impl Transfer {
             // (selection-only export works on loose geometry at the root).
             let whole = (faces.is_none() && s.document().assembly().has_instances())
                 .then(|| s.document().assembly().flattened_visible());
+            #[cfg(target_arch = "wasm32")]
             let asm = Some(s.document().assembly());
             let model = whole.as_ref().unwrap_or(s.model());
             let only = if whole.is_some() {
@@ -716,6 +776,59 @@ impl Transfer {
             // .mtl and images).
             let structured = f == Format::Glb && !e.merge && faces.is_none();
             let doc = s.document().assembly();
+            // Check what was written (PLAN 1.3): printing formats must be
+            // watertight. The export still happens.
+            let printing = matches!(f.extension(), "stl" | "3mf");
+            let note =
+                prism_ops::health::export_note(whole.as_ref().unwrap_or(s.model()), printing);
+            // Natively the export runs beside the window, with a progress
+            // bar (counted in faces drawn) and Cancel.
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                // Said when it is done, by the progress window.
+                let _ = &chrome;
+                let Some((path, chosen)) =
+                    crate::mesh_files::pick_save("Prism model", f.extension())
+                else {
+                    return;
+                };
+                let total: u64 = if structured {
+                    doc.defs().map(|(_, d)| d.model.face_count() as u64).sum()
+                } else {
+                    only.map_or(model.face_count(), |f| f.len()) as u64
+                };
+                let job = ExportJob {
+                    done: Default::default(),
+                    total: total.max(1),
+                    cancelled: Default::default(),
+                    result: Default::default(),
+                    note,
+                };
+                let (done, cancelled, result) =
+                    (job.done.clone(), job.cancelled.clone(), job.result.clone());
+                let (doc, model, only) = (doc.clone(), model.clone(), only.cloned());
+                std::thread::spawn(move || {
+                    prism_view::scene::count_faces_into(Some(done));
+                    let files = if structured {
+                        vec![(
+                            format!("{chosen}.glb"),
+                            mesh::export_structured(&doc, &o, &chosen, true),
+                        )]
+                    } else {
+                        mesh::export_files(&model, only.as_ref(), &o, Some(&doc), &chosen)
+                    };
+                    let r = if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+                        Err(CANCELLED.to_owned())
+                    } else {
+                        crate::mesh_files::write_files(&path, &files)
+                    };
+                    if let Ok(mut x) = result.lock() {
+                        *x = Some(r);
+                    }
+                });
+                self.export_job = Some(job);
+            }
+            #[cfg(target_arch = "wasm32")]
             let make = |stem: &str| {
                 if structured {
                     vec![(
@@ -726,11 +839,7 @@ impl Transfer {
                     mesh::export_files(model, only, &o, asm, stem)
                 }
             };
-            // Check what was written (PLAN 1.3): printing formats must be
-            // watertight. The export still happens.
-            let printing = matches!(f.extension(), "stl" | "3mf");
-            let note =
-                prism_ops::health::export_note(whole.as_ref().unwrap_or(s.model()), printing);
+            #[cfg(target_arch = "wasm32")]
             match crate::mesh_files::save_all("Prism model", f.extension(), &make) {
                 Ok(Some(to)) => chrome.status_note(match note {
                     Some(n) => format!("Exported to {to}. {n}"),

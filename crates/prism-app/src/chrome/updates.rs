@@ -66,25 +66,12 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
                     };
                     say(ui, &text);
                     ui.add_space(size::MENU_PAD);
-                    // Progress: an inset well with an accent fill.
-                    let w = ui.available_width();
-                    let (bar, _) =
-                        ui.allocate_exact_size(vec2(w, size::PROGRESS_HEIGHT), Sense::hover());
-                    let mut v = Vec::new();
-                    emboss::soft(
-                        &mut v,
-                        bar,
-                        radius::BAR,
-                        -1.0,
-                        depth::BAR_WELL,
-                        color::SURFACE,
+                    progress_bar(
+                        ui,
+                        total
+                            .filter(|t| *t > 0)
+                            .map(|t| (*done as f32 / t as f32).clamp(0.0, 1.0)),
                     );
-                    ui.painter().extend(v);
-                    if let Some(t) = total.filter(|t| *t > 0) {
-                        let f = (*done as f32 / t as f32).clamp(0.0, 1.0);
-                        let fill = bar.with_max_x(bar.left() + w * f);
-                        ui.painter().rect_filled(fill, radius::BAR, color::ACCENT);
-                    }
                 }
                 Status::Installed(n) => say(
                     ui,
@@ -113,5 +100,26 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
     }
     if again {
         chrome.updater.check();
+    }
+}
+
+/// A progress bar: an inset well, filled with the accent colour `done` of
+/// the way (0 to 1), or empty when how far is not known.
+pub(crate) fn progress_bar(ui: &mut egui::Ui, done: Option<f32>) {
+    let w = ui.available_width();
+    let (bar, _) = ui.allocate_exact_size(vec2(w, size::PROGRESS_HEIGHT), Sense::hover());
+    let mut v = Vec::new();
+    emboss::soft(
+        &mut v,
+        bar,
+        radius::BAR,
+        -1.0,
+        depth::BAR_WELL,
+        color::SURFACE,
+    );
+    ui.painter().extend(v);
+    if let Some(f) = done {
+        let fill = bar.with_max_x(bar.left() + w * f.clamp(0.0, 1.0));
+        ui.painter().rect_filled(fill, radius::BAR, color::ACCENT);
     }
 }

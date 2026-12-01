@@ -199,3 +199,34 @@ fn a_cut_face_bent_one_way_is_drawn_in_few_triangles_covering_it_once() {
     let want = m.face_area(l);
     assert!((area - want).abs() < 2e-3 * want, "{area} vs {want}");
 }
+
+#[test]
+fn a_long_draw_can_count_its_faces_for_a_progress_bar() {
+    // An export counts the faces it draws on its own thread; what is drawn
+    // is the same either way, and other threads are not counted.
+    let s = Arc::new(bump());
+    let mut m = Model::new();
+    let whole = part(&s, (0.0, 1.0), (0.0, 1.0));
+    face_by_corners(
+        &mut m,
+        &s,
+        whole,
+        &[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)],
+    );
+    let plain = Scene::build(&m).mesh.indices.len();
+    let n = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    prism_view::scene::count_faces_into(Some(n.clone()));
+    let counted = Scene::build(&m).mesh.indices.len();
+    let other = std::thread::spawn({
+        let m = m.clone();
+        move || Scene::build(&m).mesh.indices.len()
+    });
+    other.join().unwrap();
+    prism_view::scene::count_faces_into(None);
+    Scene::build(&m);
+    assert_eq!(counted, plain);
+    assert_eq!(
+        n.load(std::sync::atomic::Ordering::Relaxed),
+        m.face_count() as u64
+    );
+}
