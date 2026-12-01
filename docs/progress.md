@@ -122,6 +122,8 @@ Parts 1, 2 and 3 built (owner's decision: no separate roles, just tags; several 
 
 Step 1 built (2026-12-01): one cross-section curve for every round, a rational quadratic between the touch points with one weight (the circle's for a fillet, 0 for a chamfer, conics later); the chamfer's own straight-line path is gone.
 
+Step 2 started (2026-12-01): a round follows its corner line on through tangent joins, including where lines drawn on both faces part them (owner's case 37); a round's end crosses lines drawn on its end face from the corner, which are shortened to meet it. Measured on the 89 cases of 2026-12-01: the rolling round makes 18 (15 before); the rest still fall back to the old methods. Left in step 2: ends at busier corners (walls, overhangs, open models), closed runs, several runs at once, the step budget.
+
 **Planned, brief 58.** 5 steps: one cross-section curve; groups solved at once with run-on past edges (DECISIONS #49); corners by the rolling ball or a fitted patch; the tool (too-big sizes refused while the tool stays live, #45); switch over after the owner looks at the new pictures
 
 ## Fit & Mechanisms
