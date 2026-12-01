@@ -265,6 +265,35 @@ fn a_flat_tread_bakes_to_a_flat_map_the_same_every_time() {
 }
 
 #[test]
+fn a_block_on_a_base_shows_its_rims_in_the_map() {
+    // A base with a block standing up from its middle: the block's upright
+    // walls show as a rim round it (leaning out of the block each way), its
+    // top and the base round it flat.
+    let mut m = prism_topo::Model::new();
+    prism_ops::add_rect(&mut m, 0.0, 0.0, 0.1, 0.1, 0.0);
+    let f = prism_ops::face_at(&m, DVec3::new(0.05, 0.05, 0.0)).unwrap();
+    let up = m.face(f).unwrap().plane().unwrap().normal.z;
+    prism_ops::push_pull(&mut m, f, 0.004 * up, false);
+    prism_ops::add_rect(&mut m, 0.03, 0.03, 0.07, 0.07, 0.004);
+    let f = prism_ops::face_at(&m, DVec3::new(0.05, 0.05, 0.004)).unwrap();
+    let up = m.face(f).unwrap().plane().unwrap().normal.z;
+    prism_ops::push_pull(&mut m, f, 0.006 * up, false);
+    let map = bake(&m, 100, DVec3::ONE).expect("bakes");
+    let px = |x: u32, y: u32| {
+        let i = ((y * map.w + x) * 3) as usize;
+        [map.rgb[i], map.rgb[i + 1], map.rgb[i + 2]]
+    };
+    let flat = [128, 128, 255];
+    assert_eq!(px(50, 50), flat, "the block's top");
+    assert_eq!(px(10, 50), flat, "the base");
+    // The left wall (x = 0.03): leaning towards less x; the right, more.
+    assert!(px(30, 50)[0] < 100, "{:?}", px(30, 50));
+    assert!(px(70, 50)[0] > 156, "{:?}", px(70, 50));
+    // The near wall (y = 0.03, towards the image's top): green up.
+    assert!(px(50, 30)[1] > 156, "{:?}", px(50, 30));
+}
+
+#[test]
 fn a_ramp_leans_the_map_across_and_not_along() {
     let mut ramp = BLOCK.build();
     let up: Vec<_> = ramp

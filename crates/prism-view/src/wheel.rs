@@ -3,9 +3,10 @@
 //! its own tangents, and a normal map baked from the flat tread.
 //!
 //! The map is baked from above in the flat tread's own space: for each
-//! pixel, the highest surface over it wins, and its normal (stretched as
-//! the tread is stretched onto the tire) is stored in tangent space, green
-//! up, as glTF and Bevy read it. Pure: the same tread gives the same bytes.
+//! pixel, the highest surface over it wins, and the normals come from how
+//! that height changes (stretched as the tread is stretched onto the tire),
+//! so blocks show their rims. They are stored in tangent space, green up,
+//! as glTF and Bevy read them. Pure: the same tread gives the same bytes.
 
 use prism_math::{DVec2, DVec3};
 use prism_ops::tire::{Fit, Layout, Tire};
@@ -57,7 +58,6 @@ pub fn bake(tread: &Model, side: u32, stretch: DVec3) -> Option<NormalMap> {
         (((n * size.x / size.y).round() as u32).max(4), n as u32)
     };
     let mut top = vec![f64::NEG_INFINITY; (w * h) as usize];
-    let mut normal = vec![DVec3::Z; (w * h) as usize];
     let mut down = vec![f64::NEG_INFINITY; (w * h) as usize];
     let px = |p: DVec3| {
         DVec2::new(
@@ -81,7 +81,7 @@ pub fn bake(tread: &Model, side: u32, stretch: DVec3) -> Option<NormalMap> {
             for y in y0..y1 {
                 for x in x0..x1 {
                     let c = DVec2::new(f64::from(x) + 0.5, f64::from(y) + 0.5);
-                    let b1 = (c - q[0]).perp_dot(q[2] - q[0]) / -area;
+                    let b1 = (c - q[0]).perp_dot(q[2] - q[0]) / area;
                     let b2 = (q[1] - q[0]).perp_dot(c - q[0]) / area;
                     let b0 = 1.0 - b1 - b2;
                     if b0 < -1e-9 || b1 < -1e-9 || b2 < -1e-9 {
@@ -95,21 +95,53 @@ pub fn bake(tread: &Model, side: u32, stretch: DVec3) -> Option<NormalMap> {
                     }
                     if n.z > 1e-6 && z > top[i] {
                         top[i] = z;
-                        normal[i] = n;
                     }
                 }
             }
         }
     }
+    // The normals come from how the height changes (a height map turned
+    // into a normal map), so a block's upright walls show as steep rims
+    // round it, not only sloped faces. Heights and pixel sizes are taken
+    // as the tire stretches them. Along the tread the map repeats, so it
+    // wraps; across it stops at its sides. Where nothing is, the base.
+    let height: Vec<f64> = top
+        .iter()
+        .map(|z| if z.is_finite() { *z } else { lo.z })
+        .map(|z| (z - lo.z) * stretch.z)
+        .collect();
+    let (dx, dy) = (
+        size.x * stretch.x / f64::from(w),
+        size.y * stretch.y / f64::from(h),
+    );
+    let at = |x: i64, y: i64| -> f64 {
+        let x = x.clamp(0, i64::from(w) - 1);
+        let y = y.rem_euclid(i64::from(h));
+        height[(y * i64::from(w) + x) as usize]
+    };
     let mut rgb = Vec::with_capacity((w * h * 3) as usize);
     // Rows top first: v down from the image's top is along the tread (y).
-    for n in &normal {
-        // Normals through the stretch's inverse transpose.
-        let n = DVec3::new(n.x / stretch.x, n.y / stretch.y, n.z / stretch.z).normalize();
-        // Tangent space: u across (+x), green up the image (towards less
-        // v, which is -y), out (+z).
-        let c = [n.x, -n.y, n.z];
-        rgb.extend(c.map(|v| ((v * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8));
+    for y in 0..i64::from(h) {
+        for x in 0..i64::from(w) {
+            // Sobel: the slope each way, smoothed a pixel across.
+            let gx = (at(x + 1, y - 1) + 2.0 * at(x + 1, y) + at(x + 1, y + 1)
+                - at(x - 1, y - 1)
+                - 2.0 * at(x - 1, y)
+                - at(x - 1, y + 1))
+                / (8.0 * dx);
+            let gy = (at(x - 1, y + 1) + 2.0 * at(x, y + 1) + at(x + 1, y + 1)
+                - at(x - 1, y - 1)
+                - 2.0 * at(x, y - 1)
+                - at(x + 1, y - 1))
+                / (8.0 * dy);
+            // A slope under a millionth is noise in the heights: flat.
+            let flat = |g: f64| if g.abs() < 1e-6 { 0.0 } else { g };
+            let n = DVec3::new(-flat(gx), -flat(gy), 1.0).normalize();
+            // Tangent space: u across (+x), green up the image (towards
+            // less v, which is -y), out (+z).
+            let c = [n.x, -n.y, n.z];
+            rgb.extend(c.map(|v| ((v * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8));
+        }
     }
     // A face looking down above the top one there is an overhang (the
     // tread's own underside is below it).
