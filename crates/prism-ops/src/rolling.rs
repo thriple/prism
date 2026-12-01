@@ -649,8 +649,12 @@ struct Round<'r, 'a> {
     roller: &'r Roller<'a>,
     surface: NurbsSurface,
     cuts: [Cut; 2],
-    /// What the start cuts across, and the end unless at the corner.
+    /// What the start cuts across, and the end unless at the corner or a
+    /// mitre.
     ends: [Option<End>; 2],
+    /// At a mitre (a sharp turn in the chain), the turn's number: the two
+    /// rounds there share their end edge.
+    mitre: [Option<usize>; 2],
 }
 
 /// The ball where three rounds meet at a corner: its centre, and the point
@@ -681,7 +685,23 @@ fn rolled(
     r: f64,
     chamfer: bool,
 ) -> Option<(Model, FaceId)> {
+    // Runs that do not touch are rounded apart, one after another.
+    let groups = apart(model, edges);
+    if groups.len() > 1 {
+        let mut work = model.clone();
+        let mut first = None;
+        for g in groups {
+            let (next, f) = rolled(&work, &g, r, chamfer)?;
+            work = next;
+            first = first.or(Some(f));
+        }
+        return Some((work, first?));
+    }
     let edges = carried_on(model, edges);
+    if parted(model, &edges).is_some_and(|(runs, _)| runs.len() > 1) {
+        let (m, faces) = rolled_chain(model, &edges, r, chamfer)?;
+        return Some((m, *faces.first()?));
+    }
     let roller = Roller::new(model, &edges, r, chamfer, None)?;
     let round = face_ended(&roller, None)?;
     let (m, faces) = put(model, &[round], None)?;
@@ -774,6 +794,229 @@ fn carried_on(model: &Model, edges: &BTreeSet<EdgeId>) -> BTreeSet<EdgeId> {
     out
 }
 
+/// `edges` in groups that share no point.
+fn apart(model: &Model, edges: &BTreeSet<EdgeId>) -> Vec<BTreeSet<EdgeId>> {
+    let mut groups: Vec<(BTreeSet<VertexId>, BTreeSet<EdgeId>)> = Vec::new();
+    for e in edges {
+        let Some(x) = model.edge(*e) else { continue };
+        let mut g = (BTreeSet::from([x.a, x.b]), BTreeSet::from([*e]));
+        // Merge every group this edge touches.
+        let mut i = 0;
+        while i < groups.len() {
+            if groups[i].0.contains(&x.a) || groups[i].0.contains(&x.b) {
+                let (vs, es) = groups.remove(i);
+                g.0.extend(vs);
+                g.1.extend(es);
+            } else {
+                i += 1;
+            }
+        }
+        groups.push(g);
+    }
+    groups.into_iter().map(|(_, es)| es).collect()
+}
+
+/// `edges` (one chain, open or closed) parted at its sharp turns: the runs
+/// in order, each run's edges, and whether the chain closes (the last run
+/// then turns into the first). None unless every turn is at a point of
+/// three edges (the two runs' and one more).
+fn parted(model: &Model, edges: &BTreeSet<EdgeId>) -> Option<(Vec<BTreeSet<EdgeId>>, bool)> {
+    let (points, pieces, closed) = crate::follow::chain(model, edges)?;
+    let tol = model.tol();
+    let n = pieces.len();
+    // The direction along piece k leaving point `v`.
+    let leaving = |k: usize, v: VertexId| -> Option<DVec3> {
+        let x = model.edge(pieces[k])?;
+        let (a, b) = (model.vertex(x.a), model.vertex(x.b));
+        let t = x
+            .curve
+            .tangent_at(a, b, model.vertex(v))
+            .normalize_or_zero();
+        Some(if x.a == v { t } else { -t })
+    };
+    // Turns: at point i, between piece i-1 and piece i.
+    let turns: Vec<usize> = (0..n)
+        .filter(|i| closed || *i > 0)
+        .filter(|i| {
+            let prev = (i + n - 1) % n;
+            let (Some(a), Some(b)) = (leaving(prev, points[*i]), leaving(*i, points[*i])) else {
+                return true;
+            };
+            !(tol.parallel(a, b) && a.dot(b) < 0.0)
+        })
+        .collect();
+    for i in &turns {
+        if model.edges().filter(|(_, x)| x.has(points[*i])).count() != 3 {
+            return None;
+        }
+    }
+    if turns.is_empty() {
+        return (!closed).then(|| (vec![edges.clone()], false));
+    }
+    // Runs between turns (a closed chain starts at its first turn).
+    let start = if closed { turns[0] } else { 0 };
+    let mut runs = Vec::new();
+    let mut run = BTreeSet::new();
+    for j in 0..n {
+        let k = (start + j) % n;
+        if j > 0 && turns.contains(&k) {
+            runs.push(std::mem::take(&mut run));
+        }
+        run.insert(pieces[k]);
+    }
+    runs.push(run);
+    Some((runs, closed))
+}
+
+/// Round a chain with sharp turns by `r` (brief 58 rule 2): a round per
+/// run between turns, neighbours meeting in a mitre on the plane halving
+/// the turn, which both rounds must cut the same way (the turn's faces
+/// mirror each other there, as at a box's corner or a tube's bend).
+fn rolled_chain(
+    model: &Model,
+    edges: &BTreeSet<EdgeId>,
+    r: f64,
+    chamfer: bool,
+) -> Option<(Model, Vec<FaceId>)> {
+    let (runs, closed) = parted(model, edges)?;
+    if runs.len() < 2 {
+        return None;
+    }
+    let (points, ..) = crate::follow::chain(model, edges)?;
+    // Each run walked the chain's way: it ends where the next begins.
+    let shared_point = |a: &BTreeSet<EdgeId>, b: &BTreeSet<EdgeId>| -> Option<VertexId> {
+        let ends = |s: &BTreeSet<EdgeId>| -> Vec<VertexId> {
+            s.iter()
+                .filter_map(|e| model.edge(*e))
+                .flat_map(|x| [x.a, x.b])
+                .collect()
+        };
+        let (ea, eb) = (ends(a), ends(b));
+        ea.into_iter()
+            .find(|v| eb.contains(v) && points.contains(v))
+    };
+    let m = runs.len();
+    let turn_after = |i: usize| -> Option<VertexId> {
+        if i + 1 < m {
+            shared_point(&runs[i], &runs[i + 1])
+        } else if closed {
+            shared_point(&runs[i], &runs[0])
+        } else {
+            None
+        }
+    };
+    let rollers: Vec<Roller> = (0..m)
+        .map(|i| match turn_after(i) {
+            Some(v) => Roller::new(model, &runs[i], r, chamfer, Some(v)),
+            None => {
+                // The open chain's last run: it starts at the turn before.
+                let before = shared_point(&runs[i - 1], &runs[i])?;
+                let ro = Roller::new(model, &runs[i], r, chamfer, None)?;
+                (ro.run.points[0] == before).then_some(ro)
+            }
+        })
+        .collect::<Option<_>>()?;
+    if rollers.iter().any(|ro| ro.convex != rollers[0].convex) {
+        return None;
+    }
+    let ranges: Vec<(f64, f64)> = rollers.iter().map(|ro| ro.range()).collect::<Option<_>>()?;
+    let surfaces: Vec<NurbsSurface> = rollers
+        .iter()
+        .zip(&ranges)
+        .map(|(ro, (lo, hi))| ro.fit(*lo, *hi))
+        .collect::<Option<_>>()?;
+    // The plane halving turn i (after run i).
+    let mitre_plane = |i: usize| -> Option<Surface> {
+        let (a, b) = (&rollers[i], &rollers[(i + 1) % m]);
+        let (p, ta) = a.run.at(model, a.n())?;
+        let (_, tb) = b.run.at(model, 0.0)?;
+        let normal = (ta + tb).normalize_or_zero();
+        (normal != DVec3::ZERO).then(|| Surface::Plane(prism_math::Plane::new(p, normal)))
+    };
+    let mut rounds = Vec::new();
+    for i in 0..m {
+        let ro = &rollers[i];
+        let (lo, hi) = ranges[i];
+        let first = ro.sides.first()?;
+        let last = ro.sides.last()?;
+        let (start, start_end, start_mitre) = if i > 0 || closed {
+            let k = (i + m - 1) % m;
+            (
+                ro.face_cut(&surfaces[i], &mitre_plane(k)?, 0, lo, hi)?,
+                None,
+                Some(k),
+            )
+        } else {
+            let e = end_faces(
+                model,
+                ro.run.points[0],
+                first[0],
+                first[1],
+                ro.run.pieces[0],
+            )?;
+            (
+                ro.face_cut(&surfaces[i], &e.surface, 0, lo, hi)?,
+                Some(e),
+                None,
+            )
+        };
+        let (end, end_end, end_mitre) = if i + 1 < m || closed {
+            (
+                ro.face_cut(&surfaces[i], &mitre_plane(i)?, 1, lo, hi)?,
+                None,
+                Some(i),
+            )
+        } else {
+            let e = end_faces(
+                model,
+                *ro.run.points.last()?,
+                last[0],
+                last[1],
+                *ro.run.pieces.last()?,
+            )?;
+            (
+                ro.face_cut(&surfaces[i], &e.surface, 1, lo, hi)?,
+                Some(e),
+                None,
+            )
+        };
+        if !(start.at(0) < end.at(0) && start.at(1) < end.at(1)) {
+            return None;
+        }
+        rounds.push(Round {
+            roller: ro,
+            surface: surfaces[i].clone(),
+            cuts: [start, end],
+            ends: [start_end, end_end],
+            mitre: [start_mitre, end_mitre],
+        });
+    }
+    // Both rounds at each turn cut the same mitre curve.
+    for i in 0..m {
+        if i + 1 == m && !closed {
+            break;
+        }
+        let j = (i + 1) % m;
+        let (Cut::Face { curve: a, .. }, Cut::Face { curve: b, .. }) =
+            (&rounds[i].cuts[1], &rounds[j].cuts[0])
+        else {
+            return None;
+        };
+        let near = |p: DVec3, c: &prism_geom::Nurbs| {
+            (0..=64)
+                .map(|k| c.eval(k as f64 / 64.0).distance(p))
+                .fold(f64::INFINITY, f64::min)
+        };
+        for k in 0..=16 {
+            let p = a.eval(k as f64 / 16.0);
+            if near(p, b) > model.tol().dist * 0.5 + a.eval(0.0).distance(a.eval(1.0)) / 64.0 {
+                return None;
+            }
+        }
+    }
+    put(model, &rounds, None)
+}
+
 /// The round of `roller`, cut at the face across its start, and across its
 /// end unless it ends at `corner`.
 fn face_ended<'r, 'a>(roller: &'r Roller<'a>, corner: Option<&Corner>) -> Option<Round<'r, 'a>> {
@@ -808,6 +1051,7 @@ fn face_ended<'r, 'a>(roller: &'r Roller<'a>, corner: Option<&Corner>) -> Option
         surface,
         cuts: [start, end],
         ends: [Some(start_at), end_at],
+        mitre: [None, None],
     })
 }
 
@@ -958,6 +1202,10 @@ fn put(model: &Model, rounds: &[Round], corner: Option<&Corner>) -> Option<(Mode
     // Per round: its loop, and the parts of its lines that end at the
     // corner (to cut those faces together).
     let mut at_corner: Vec<(FaceId, VertexId)> = Vec::new();
+    // Each mitre's shared edge, and the parts of lines on the face both
+    // rounds share there, which meet at the mitre's point on that face.
+    let mut mitres: std::collections::BTreeMap<usize, EdgeId> = Default::default();
+    let mut at_mitre: Vec<(FaceId, VertexId, VertexId)> = Vec::new();
     let mut loops: Vec<(Vec<VertexId>, Vec<EdgeId>, Vec<EdgeId>)> = Vec::new();
     for round in rounds {
         let ro = round.roller;
@@ -1041,9 +1289,33 @@ fn put(model: &Model, rounds: &[Round], corner: Option<&Corner>) -> Option<(Mode
         }
         // Each end: its pieces from one side's line to the other's (more
         // than one where lines drawn on the end face cross it).
-        let a0 = match (&round.cuts[0], &round.ends[0]) {
-            (Cut::Face { curve, .. }, Some(end)) => {
+        // A mitre's edge: made by the first of its two rounds, shared by
+        // the second (whose cut lies on it, checked when the cuts were made).
+        let mut mitred = |work: &mut Model,
+                          k: usize,
+                          curve: &prism_geom::Nurbs,
+                          a: VertexId,
+                          b: VertexId|
+         -> Option<Vec<(VertexId, EdgeId)>> {
+            if let Some(e) = mitres.get(&k) {
+                let x = work.edge(*e)?;
+                return (x.has(a) && x.has(b) && a != b).then_some(vec![(a, *e)]);
+            }
+            let e = work.add_curve_edge(
+                a,
+                b,
+                prism_geom::Curve::Spline(prism_geom::Spline::whole(curve.clone())),
+                None,
+            )?;
+            mitres.insert(k, e);
+            Some(vec![(a, e)])
+        };
+        let a0 = match (&round.cuts[0], &round.ends[0], round.mitre[0]) {
+            (Cut::Face { curve, .. }, Some(end), _) => {
                 end_pieces(&mut work, curve, corners[0], corners[3], end, &tol)?
+            }
+            (Cut::Face { curve, .. }, None, Some(k)) => {
+                mitred(&mut work, k, curve, corners[0], corners[3])?
             }
             _ => return None,
         };
@@ -1051,7 +1323,9 @@ fn put(model: &Model, rounds: &[Round], corner: Option<&Corner>) -> Option<(Mode
             (Cut::Face { curve, .. }, Some(end)) => {
                 end_pieces(&mut work, curve, corners[1], corners[2], end, &tol)?
             }
-            (Cut::Face { .. }, None) => return None,
+            (Cut::Face { curve, .. }, None) => {
+                mitred(&mut work, round.mitre[1]?, curve, corners[1], corners[2])?
+            }
             (Cut::Ball(_), _) => {
                 // The great circle of the corner ball between the two
                 // points it touches this round's faces at, the short way.
@@ -1082,7 +1356,14 @@ fn put(model: &Model, rounds: &[Round], corner: Option<&Corner>) -> Option<(Mode
                     at_corner.push((*face, *a));
                     continue;
                 }
-                cut_corner(&mut work, *face, *a, *b, None, &inner)?;
+                // At a mitre, on the face both rounds share: the line ends
+                // inside that face, where the other round's line goes on.
+                let on = |v: VertexId| work.face(*face).is_some_and(|f| f.uses_vertex(v));
+                if round.mitre.iter().any(Option::is_some) && !(on(*a) && on(*b)) {
+                    at_mitre.push((*face, *a, *b));
+                    continue;
+                }
+                cut_corner(&mut work, *face, *a, *b, &[], &inner)?;
             }
         }
         for (end, pieces, to) in [
@@ -1098,7 +1379,7 @@ fn put(model: &Model, rounds: &[Round], corner: Option<&Corner>) -> Option<(Mode
                     work.face(*f)
                         .is_some_and(|x| x.uses_vertex(*a) && x.uses_vertex(b))
                 })?;
-                cut_corner(&mut work, face, *a, b, None, &through)?;
+                cut_corner(&mut work, face, *a, b, &[], &through)?;
             }
         }
         // The round's loop: along side 1, across the far end, back along
@@ -1135,6 +1416,65 @@ fn put(model: &Model, rounds: &[Round], corner: Option<&Corner>) -> Option<(Mode
             .collect();
         loops.push((outer, loop_edges, soft));
     }
+    // Each face rounds share at mitres: their lines on it join at the
+    // mitres' points, into a path from the face's loop back to it, or a
+    // whole new loop (a box's top inside four mitred rounds).
+    let faces: BTreeSet<FaceId> = at_mitre.iter().map(|(f, ..)| *f).collect();
+    for f in faces {
+        let mut parts: Vec<(VertexId, VertexId)> = at_mitre
+            .iter()
+            .filter(|(g, ..)| *g == f)
+            .map(|(_, a, b)| (*a, *b))
+            .collect();
+        let on = |w: &Model, v: VertexId| w.face(f).is_some_and(|x| x.uses_vertex(v));
+        // Walk the parts end to end from one on the loop, else from any.
+        let start = parts
+            .iter()
+            .flat_map(|(a, b)| [*a, *b])
+            .find(|v| on(&work, *v))
+            .or(parts.first().map(|p| p.0))?;
+        let mut path = vec![start];
+        while !parts.is_empty() {
+            let at = *path.last()?;
+            let k = parts.iter().position(|(a, b)| *a == at || *b == at)?;
+            let (a, b) = parts.remove(k);
+            path.push(if a == at { b } else { a });
+        }
+        if path.first() == path.last() && !on(&work, start) {
+            // A whole new loop: in place of the loop round the runs, turning
+            // the same way about the face's normal.
+            path.pop();
+            let x = work.face(f)?.clone();
+            let n = x.surface.normal_at(work.vertex(path[0]));
+            let turn = |vs: &[VertexId]| {
+                let p: Vec<DVec3> = vs.iter().map(|v| work.vertex(*v)).collect();
+                (0..p.len())
+                    .map(|i| p[i].cross(p[(i + 1) % p.len()]))
+                    .fold(DVec3::ZERO, |a, b| a + b)
+                    .dot(n)
+            };
+            let loops: Vec<Vec<VertexId>> = x.loops().cloned().collect();
+            let k = loops
+                .iter()
+                .position(|l| l.iter().any(|v| inner.contains(v)))?;
+            if (turn(&path) > 0.0) != (turn(&loops[k]) > 0.0) {
+                path.reverse();
+            }
+            work.edit_face(f, |g| {
+                if k == 0 {
+                    g.outer = path;
+                } else {
+                    g.holes[k - 1] = path;
+                }
+            });
+        } else {
+            let (a, b) = (*path.first()?, *path.last()?);
+            if !(on(&work, a) && on(&work, b)) {
+                return None;
+            }
+            cut_corner(&mut work, f, a, b, &path[1..path.len() - 1], &inner)?;
+        }
+    }
     // Each face at the corner: the two rounds' lines on it meet where the
     // ball touches it.
     if let Some(c) = corner {
@@ -1146,7 +1486,7 @@ fn put(model: &Model, rounds: &[Round], corner: Option<&Corner>) -> Option<(Mode
                 .collect();
             let [a, b] = ends[..] else { return None };
             let through: BTreeSet<VertexId> = inner.iter().copied().chain([c.vertex]).collect();
-            cut_corner(&mut work, *f, a, b, Some(*t), &through)?;
+            cut_corner(&mut work, *f, a, b, &[*t], &through)?;
         }
     }
     // What no face uses now goes: the runs, the short pieces at their ends
@@ -1331,14 +1671,14 @@ fn end_pieces(
 type Part = (FaceId, VertexId, VertexId, f64, f64);
 
 /// In face `face`, the stretch of a loop between `a` and `b` that passes
-/// a point of `through` replaced by the new edge joining them (or by two,
-/// through `mid`). The face finds its sides' edges by their ends.
+/// a point of `through` replaced by the new edge joining them (or by a
+/// path through the points `mid`, in order from `a` to `b`). The face finds its sides' edges by their ends.
 fn cut_corner(
     work: &mut Model,
     face: FaceId,
     a: VertexId,
     b: VertexId,
-    mid: Option<VertexId>,
+    mid: &[VertexId],
     through: &BTreeSet<VertexId>,
 ) -> Option<()> {
     let f = work.face(face)?.clone();
@@ -1368,15 +1708,21 @@ fn cut_corner(
         };
         let (ab, ba) = (stretch(ia, ib), stretch(ib, ia));
         // Keep the stretch that does not pass the corner, and close it.
-        let keep = if passes(&ab) && !passes(&ba) {
-            ba
+        // The stretch kept, and whether it runs from `a` to `b` (the new
+        // points then close it from `b` back to `a`).
+        let (keep, forward) = if passes(&ab) && !passes(&ba) {
+            (ba, false)
         } else if passes(&ba) && !passes(&ab) {
-            ab
+            (ab, true)
         } else {
             return None;
         };
         let mut verts: Vec<VertexId> = keep.iter().map(|i| vs[*i]).collect();
-        verts.extend(mid);
+        if forward {
+            verts.extend(mid.iter().rev().copied());
+        } else {
+            verts.extend(mid.iter().copied());
+        }
         work.edit_face(face, |g| {
             if k == 0 {
                 g.outer = verts;
@@ -1977,6 +2323,30 @@ mod tests {
         // The line now starts on the round's end, not at the old corner.
         assert!(crate::vertex_at(&w, v(1.0, 0.0, 1.0)).is_none());
         assert!(crate::vertex_at(&w, v(1.0, 1.0, 0.0)).is_some());
+    }
+
+    #[test]
+    fn a_boxs_top_edges_round_with_mitred_corners() {
+        // The four top edges, a closed chain turning square at each corner
+        // (its upright edges left sharp): four rounds mitred at the
+        // corners. The fillet's removed area slides along the square its
+        // middle traces, (10 - 3 pi) / (12 - 3 pi) r in from each side.
+        let m = cube();
+        let top: BTreeSet<EdgeId> = [
+            edge(&m, v(0.0, 0.0, 1.0), v(1.0, 0.0, 1.0)),
+            edge(&m, v(1.0, 0.0, 1.0), v(1.0, 1.0, 1.0)),
+            edge(&m, v(1.0, 1.0, 1.0), v(0.0, 1.0, 1.0)),
+            edge(&m, v(0.0, 1.0, 1.0), v(0.0, 0.0, 1.0)),
+        ]
+        .into();
+        let r = 0.1;
+        let (w, faces) = rolled_chain(&m, &top, r, false).expect("rounded");
+        assert_eq!(faces.len(), 4);
+        clean(&w);
+        let d = (10.0 - 3.0 * PI) / (12.0 - 3.0 * PI) * r;
+        let want = (1.0 - PI / 4.0) * r * r * 4.0 * (1.0 - 2.0 * d);
+        let got = volume(&m) - volume(&w);
+        assert!((got - want).abs() < 1e-3 * want, "{got} {want}");
     }
 
     /// The share of the corner a fillet takes, and how far its middle
