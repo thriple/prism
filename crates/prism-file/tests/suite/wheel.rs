@@ -243,6 +243,15 @@ fn a_flat_tread_bakes_to_a_flat_map_the_same_every_time() {
         "flat, straight out"
     );
     assert_eq!(a.overhangs, 0);
+    // A long pitch gets the size on its long side, not a tall map.
+    let long = Primitive::Box {
+        w: 0.05,
+        d: 0.4,
+        h: 0.008,
+    }
+    .build();
+    let l = bake(&long, 64, DVec3::ONE).expect("bakes");
+    assert_eq!((l.w, l.h), ((64.0_f64 * 0.05 / 0.4).round() as u32, 64));
     let b = bake(&block, 64, DVec3::ONE).unwrap();
     assert_eq!(
         prism_file::mesh::wheel::png(&a),

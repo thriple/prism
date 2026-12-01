@@ -255,7 +255,7 @@ impl Detail {
             Detail::High => 12,
         }
     }
-    /// The normal map's width, across the tread (pixels).
+    /// The normal map's longer side (pixels).
     pub fn map(self) -> u32 {
         match self {
             Detail::Low => 512,

@@ -38,18 +38,24 @@ pub struct NormalMap {
     pub overhangs: usize,
 }
 
-/// One pitch of `tread` (flat, in its own axes) baked from above, `w`
-/// pixels across; `stretch` is how much the tire stretches it across,
-/// along and up, so the normals lean as they do on the tire.
-pub fn bake(tread: &Model, w: u32, stretch: DVec3) -> Option<NormalMap> {
+/// One pitch of `tread` (flat, in its own axes) baked from above, `side`
+/// pixels on its longer side (a long pitch is not given a tall map);
+/// `stretch` is how much the tire stretches it across, along and up, so the
+/// normals lean as they do on the tire.
+pub fn bake(tread: &Model, side: u32, stretch: DVec3) -> Option<NormalMap> {
     let scene = crate::Scene::build(tread);
     let mesh = &scene.mesh;
     let (lo, hi) = tread.bbox()?;
     let size = hi - lo;
-    if size.x <= 0.0 || size.y <= 0.0 || w == 0 {
+    if size.x <= 0.0 || size.y <= 0.0 || side == 0 {
         return None;
     }
-    let h = ((f64::from(w) * size.y / size.x).round() as u32).clamp(4, 8192);
+    let n = f64::from(side);
+    let (w, h) = if size.x >= size.y {
+        (n as u32, ((n * size.y / size.x).round() as u32).max(4))
+    } else {
+        (((n * size.x / size.y).round() as u32).max(4), n as u32)
+    };
     let mut top = vec![f64::NEG_INFINITY; (w * h) as usize];
     let mut normal = vec![DVec3::Z; (w * h) as usize];
     let mut down = vec![f64::NEG_INFINITY; (w * h) as usize];
