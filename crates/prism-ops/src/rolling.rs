@@ -698,7 +698,23 @@ fn rolled(
         return Some((work, first?));
     }
     let edges = carried_on(model, edges);
-    if parted(model, &edges).is_some_and(|(runs, _)| runs.len() > 1) {
+    // A closed run of one or two pieces is halved first, so that no two
+    // pieces share both their ends (a cylinder's rim of two half circles).
+    if let Some((_, pieces, true)) = crate::follow::chain(model, &edges)
+        && pieces.len() < 3
+    {
+        let mut work = model.clone();
+        let mut halves = BTreeSet::new();
+        for e in pieces {
+            let x = work.edge(e)?.clone();
+            let p = x.curve.point_past(work.vertex(x.a), work.vertex(x.b), 0.5);
+            let v = work.add_vertex(p);
+            let (h1, h2) = work.split_edge(e, v)?;
+            halves.extend([h1, h2]);
+        }
+        return rolled(&work, &halves, r, chamfer);
+    }
+    if parted(model, &edges).is_some_and(|(runs, ..)| runs.len() > 1) {
         let (m, faces) = rolled_chain(model, &edges, r, chamfer)?;
         return Some((m, *faces.first()?));
     }
@@ -817,10 +833,14 @@ fn apart(model: &Model, edges: &BTreeSet<EdgeId>) -> Vec<BTreeSet<EdgeId>> {
 }
 
 /// `edges` (one chain, open or closed) parted at its sharp turns: the runs
-/// in order, each run's edges, and whether the chain closes (the last run
-/// then turns into the first). None unless every turn is at a point of
-/// three edges (the two runs' and one more).
-fn parted(model: &Model, edges: &BTreeSet<EdgeId>) -> Option<(Vec<BTreeSet<EdgeId>>, bool)> {
+/// in order, each run's edges, whether the chain closes (the last run then
+/// turns into the first), and the point each run ends at. None unless
+/// every turn is at a point of three edges (the two runs' and one more).
+#[allow(clippy::type_complexity)]
+fn parted(
+    model: &Model,
+    edges: &BTreeSet<EdgeId>,
+) -> Option<(Vec<BTreeSet<EdgeId>>, bool, Vec<VertexId>)> {
     let (points, pieces, closed) = crate::follow::chain(model, edges)?;
     let tol = model.tol();
     let n = pieces.len();
@@ -850,22 +870,36 @@ fn parted(model: &Model, edges: &BTreeSet<EdgeId>) -> Option<(Vec<BTreeSet<EdgeI
             return None;
         }
     }
+    // A closed smooth chain is parted at every point: each join is a
+    // mitre square to the chain, where both rounds meet edge to edge.
+    let turns = if turns.is_empty() && closed {
+        (0..n).collect()
+    } else {
+        turns
+    };
     if turns.is_empty() {
-        return (!closed).then(|| (vec![edges.clone()], false));
+        return Some((vec![edges.clone()], false, vec![*points.last()?]));
     }
     // Runs between turns (a closed chain starts at its first turn).
     let start = if closed { turns[0] } else { 0 };
     let mut runs = Vec::new();
+    let mut ends = Vec::new();
     let mut run = BTreeSet::new();
     for j in 0..n {
         let k = (start + j) % n;
         if j > 0 && turns.contains(&k) {
             runs.push(std::mem::take(&mut run));
+            ends.push(points[k]);
         }
         run.insert(pieces[k]);
     }
     runs.push(run);
-    Some((runs, closed))
+    ends.push(if closed {
+        points[start]
+    } else {
+        *points.last()?
+    });
+    Some((runs, closed, ends))
 }
 
 /// Round a chain with sharp turns by `r` (brief 58 rule 2): a round per
@@ -878,41 +912,20 @@ fn rolled_chain(
     r: f64,
     chamfer: bool,
 ) -> Option<(Model, Vec<FaceId>)> {
-    let (runs, closed) = parted(model, edges)?;
+    let (runs, closed, ends) = parted(model, edges)?;
     if runs.len() < 2 {
         return None;
     }
-    let (points, ..) = crate::follow::chain(model, edges)?;
-    // Each run walked the chain's way: it ends where the next begins.
-    let shared_point = |a: &BTreeSet<EdgeId>, b: &BTreeSet<EdgeId>| -> Option<VertexId> {
-        let ends = |s: &BTreeSet<EdgeId>| -> Vec<VertexId> {
-            s.iter()
-                .filter_map(|e| model.edge(*e))
-                .flat_map(|x| [x.a, x.b])
-                .collect()
-        };
-        let (ea, eb) = (ends(a), ends(b));
-        ea.into_iter()
-            .find(|v| eb.contains(v) && points.contains(v))
-    };
     let m = runs.len();
-    let turn_after = |i: usize| -> Option<VertexId> {
-        if i + 1 < m {
-            shared_point(&runs[i], &runs[i + 1])
-        } else if closed {
-            shared_point(&runs[i], &runs[0])
-        } else {
-            None
-        }
-    };
+    // Each run walked the chain's way: it ends where the next begins.
     let rollers: Vec<Roller> = (0..m)
-        .map(|i| match turn_after(i) {
-            Some(v) => Roller::new(model, &runs[i], r, chamfer, Some(v)),
-            None => {
+        .map(|i| {
+            if i + 1 < m || closed {
+                Roller::new(model, &runs[i], r, chamfer, Some(ends[i]))
+            } else {
                 // The open chain's last run: it starts at the turn before.
-                let before = shared_point(&runs[i - 1], &runs[i])?;
-                let ro = Roller::new(model, &runs[i], r, chamfer, None)?;
-                (ro.run.points[0] == before).then_some(ro)
+                let ro = Roller::new(model, &runs[i], r, chamfer, Some(ends[i]))?;
+                (ro.run.points[0] == ends[i - 1]).then_some(ro)
             }
         })
         .collect::<Option<_>>()?;
@@ -1543,6 +1556,16 @@ fn put(model: &Model, rounds: &[Round], corner: Option<&Corner>) -> Option<(Mode
             work.set_soft(e, true, true);
         }
         made.push(id);
+    }
+    // A mitre where the chain carries on smoothly (a closed smooth run's
+    // joins) is a seam inside one surface: soft.
+    for (k, e) in &mitres {
+        let (a, b) = (&rounds[*k].roller, &rounds[(*k + 1) % rounds.len()].roller);
+        let (_, ta) = a.run.at(model, a.n())?;
+        let (_, tb) = b.run.at(model, 0.0)?;
+        if tol.parallel(ta, tb) && ta.dot(tb) > 0.0 {
+            work.set_soft(*e, true, true);
+        }
     }
     // The piece of the corner ball between the three rounds' ends.
     if let Some(c) = corner {
@@ -2345,6 +2368,33 @@ mod tests {
         clean(&w);
         let d = (10.0 - 3.0 * PI) / (12.0 - 3.0 * PI) * r;
         let want = (1.0 - PI / 4.0) * r * r * 4.0 * (1.0 - 2.0 * d);
+        let got = volume(&m) - volume(&w);
+        assert!((got - want).abs() < 1e-3 * want, "{got} {want}");
+    }
+
+    #[test]
+    fn a_cylinders_rim_rounds_all_the_way_round() {
+        // The rim (two half circles) is a closed smooth run: halved into
+        // four pieces, rounded as one ring with soft seams. Pappus: the
+        // corner's cross-section turned about the axis.
+        let (big, h) = (1.0, 2.0);
+        let mut m = Model::new();
+        crate::add_circle(&mut m, DVec3::ZERO, DVec3::Z, big);
+        let f = crate::face_at(&m, DVec3::ZERO).unwrap();
+        let up = m.face(f).unwrap().plane().unwrap().normal.z;
+        crate::push_pull(&mut m, f, h * up, false);
+        let top = crate::face_at(&m, v(0.0, 0.0, h)).unwrap();
+        let rim: BTreeSet<EdgeId> = m.face(top).unwrap().edge_ids().collect();
+        let r = 0.2;
+        let (w, _) = fillet(&m, &rim, r).expect("filleted");
+        clean(&w);
+        let d = (10.0 - 3.0 * PI) / (12.0 - 3.0 * PI) * r;
+        let want = 2.0 * PI * (big - d) * (1.0 - PI / 4.0) * r * r;
+        let got = volume(&m) - volume(&w);
+        assert!((got - want).abs() < 1e-3 * want, "{got} {want}");
+        let (w, _) = chamfer(&m, &rim, r).expect("chamfered");
+        clean(&w);
+        let want = 2.0 * PI * (big - r / 3.0) * r * r / 2.0;
         let got = volume(&m) - volume(&w);
         assert!((got - want).abs() < 1e-3 * want, "{got} {want}");
     }
