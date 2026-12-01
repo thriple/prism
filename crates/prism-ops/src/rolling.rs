@@ -230,6 +230,7 @@ fn end_faces(model: &Model, v: VertexId, f1: FaceId, f2: FaceId, run: EdgeId) ->
     let ef = model.edge_faces();
     let mut faces: BTreeSet<FaceId> = BTreeSet::new();
     let mut lines = Vec::new();
+    let mut borders = Vec::new();
     for (id, _) in model.edges().filter(|(id, x)| x.has(v) && *id != run) {
         let fs = ef.get(&id)?;
         let others: Vec<FaceId> = fs
@@ -242,12 +243,17 @@ fn end_faces(model: &Model, v: VertexId, f1: FaceId, f2: FaceId, run: EdgeId) ->
             1 if fs.len() == 2 => {}
             // A line between two end faces.
             2 if fs.len() == 2 => lines.push(id),
+            // A side face's border (an open model).
+            0 if fs.len() == 1 => borders.push(id),
             _ => return None,
         }
         faces.extend(others);
     }
     let faces: Vec<FaceId> = faces.into_iter().collect();
-    if faces.is_empty() || lines.len() + 1 != faces.len() {
+    if faces.is_empty() {
+        return open_end(model, v, f1, f2, &borders);
+    }
+    if !borders.is_empty() || lines.len() + 1 != faces.len() {
         return None;
     }
     let surface = model.face(faces[0])?.surface.clone();
@@ -266,6 +272,45 @@ fn end_faces(model: &Model, v: VertexId, f1: FaceId, f2: FaceId, run: EdgeId) ->
         vertex: v,
         faces,
         lines,
+        surface,
+    })
+}
+
+/// The end of a run at `v` where both side faces stop at a border (an open
+/// model): the round stops on the plane through the two borders, with no
+/// face across it.
+fn open_end(model: &Model, v: VertexId, f1: FaceId, f2: FaceId, borders: &[EdgeId]) -> Option<End> {
+    let [a, b] = borders[..] else { return None };
+    let ef = model.edge_faces();
+    let (fa, fb) = (ef.get(&a)?.first()?, ef.get(&b)?.first()?);
+    if !((*fa == f1 && *fb == f2) || (*fa == f2 && *fb == f1)) {
+        return None;
+    }
+    let leaving = |e: EdgeId| -> Option<DVec3> {
+        let x = model.edge(e)?;
+        let (p, q) = (model.vertex(x.a), model.vertex(x.b));
+        let t = x
+            .curve
+            .tangent_at(p, q, model.vertex(v))
+            .normalize_or_zero();
+        Some(if x.a == v { t } else { -t })
+    };
+    let normal = leaving(a)?.cross(leaving(b)?).normalize_or_zero();
+    if normal == DVec3::ZERO {
+        return None;
+    }
+    let surface = Surface::Plane(prism_math::Plane::new(model.vertex(v), normal));
+    let tol = model.tol();
+    for e in [a, b] {
+        let x = model.edge(e)?;
+        if !surface.holds(&x.curve, model.vertex(x.a), model.vertex(x.b), tol.dist) {
+            return None;
+        }
+    }
+    Some(End {
+        vertex: v,
+        faces: Vec::new(),
+        lines: Vec::new(),
         surface,
     })
 }
@@ -1384,6 +1429,10 @@ fn put(model: &Model, rounds: &[Round], corner: Option<&Corner>) -> Option<(Mode
             (&round.ends[1], &a1, corners[2]),
         ] {
             let Some(end) = end else { continue };
+            // An open end has no face across it: the round's end is a border.
+            if end.faces.is_empty() {
+                continue;
+            }
             let through: BTreeSet<VertexId> = [end.vertex].into();
             for (k, (a, _)) in pieces.iter().enumerate() {
                 let b = pieces.get(k + 1).map_or(to, |(b, _)| *b);
@@ -2370,6 +2419,30 @@ mod tests {
         let want = (1.0 - PI / 4.0) * r * r * 4.0 * (1.0 - 2.0 * d);
         let got = volume(&m) - volume(&w);
         assert!((got - want).abs() < 1e-3 * want, "{got} {want}");
+    }
+
+    #[test]
+    fn a_round_on_an_open_box_stops_flush_with_its_rim() {
+        // The box's top taken off: an upright edge's round stops on the
+        // plane of the open rim, its top end a border like the rim's.
+        let mut m = cube();
+        let top = crate::face_at(&m, v(0.5, 0.5, 1.0)).unwrap();
+        m.remove_face(top);
+        let e = edge(&m, v(1.0, 0.0, 0.0), v(1.0, 0.0, 1.0));
+        let r = 0.2;
+        let (w, _) = fillet(&m, &[e].into(), r).expect("filleted");
+        assert_eq!(crate::check::problems(&w), Vec::<String>::new());
+        // The round's top border lies in the rim's plane.
+        let up = w
+            .edges()
+            .filter(|(_, x)| x.curve.is_spline())
+            .filter(|(_, x)| {
+                (w.vertex(x.a).z - 1.0).abs() < 1e-9 && (w.vertex(x.b).z - 1.0).abs() < 1e-9
+            })
+            .count();
+        assert_eq!(up, 1);
+        let (w, _) = chamfer(&m, &[e].into(), r).expect("chamfered");
+        assert_eq!(crate::check::problems(&w), Vec::<String>::new());
     }
 
     #[test]
