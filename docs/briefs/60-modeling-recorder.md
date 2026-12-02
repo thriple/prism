@@ -1,6 +1,6 @@
 # Brief 60: the modeling recorder (timelapse)
 
-Status: **plan, waiting for the owner's go-ahead** (2026-12-02).
+Status: **go-ahead given** (owner, 2026-12-02 evening), with the answers below. Work starts with the layout change and the animation timeline, then Part 1.
 
 Owner: "a recorder for modeling that was independent of the main camera and time, so it would just record edits (without stuff like going into/out of groups, or opening menus, no lighting edits, or really anything unrelated to the model's geometry and materials). Basically the same info as the undo/redo system, but designed to hold thousands of steps instead, then allow playback of edits at an adjustable speed and with camera pathing options (and extra credit for allowing the sun/shadows to be keyframed so it looks like a timelapse)... Maybe as a separate file from undo/redo?"
 
@@ -28,7 +28,7 @@ Thousands of steps then cost a few megabytes, not gigabytes, and the undo histor
 ### Part 1: the recorder (`prism-doc`, no UI)
 
 - A `Recorder` beside `Document`: `run`, `undo` and `redo` report each change to it; it keeps steps and makes keyframes.
-- Off by default per document (see open question 2); on, it records until turned off.
+- Off until Start is pressed; records until Stop.
 - Edits made while it was off, or in another copy of the file, start a new **segment** with its own first keyframe, so the recording stays truthful.
 - Pure: no clock (times come with the events), no threads.
 - **Tests:** replaying any recording gives the document exactly, at every keyframe and at the end; 10,000 steps on the large scene stay under a size and time budget; silent steps change no geometry; undo and redo steps replay.
@@ -65,7 +65,7 @@ All independent of the camera you modeled with:
 
 ### Part 6: the window (`prism-app`)
 
-- File > Record Modeling (on and off, with a red dot in the status bar while it records).
+- The Record toggle in the top right corner of the menu bar (Start/Stop, red while recording), with the Effects toggle beside it.
 - Window > Timelapse: the timeline with steps, camera keys and sun keys; play controls; speed; camera path; sun. Motion Kit look.
 - Playback shows in its own view, so the document is never changed by watching it.
 
@@ -79,13 +79,26 @@ All independent of the camera you modeled with:
 
 Parts 1 and 2 first: once those are in, every session is being recorded even before playback exists. Then 3 and 6 (playback you can watch), then 4, 5 and 7. Roughly seven working sessions, each ending with tests, CI and a release note.
 
-## Open questions for the owner (defaults to assume)
+## The owner's answers (2026-12-02)
 
-1. **Separate file?** Default: yes, `name.prismrec` beside `name.prism`, so models stay small and a recording can be deleted on its own. (Alternative: inside the `.prism` file.)
-2. **Record by default?** Default: off; File > Record Modeling turns it on for that document and it stays on for it.
-3. **Undone work in playback?** Default: left out (playback shows the path that stayed); a checkbox shows it.
-4. **Video export.** No GPL/LGPL code, so no FFmpeg. Default: PNG sequence and animated WebP/GIF first; MP4 later through OpenH264 (BSD licence; its own question when we get there).
-5. **The camera you modeled with.** Default: not recorded, as asked. It would be cheap to keep as an optional track ("show it as I saw it").
-6. **Materials:** painting and material edits are recorded as steps, as asked. Default: changes to the material library alone (a new colour not yet used) are silent.
+1. **Separate file:** yes, `name.prismrec` beside `name.prism`.
+2. **Recording is a Start/Stop toggle**, never on by default ("no need to balloon the save files each time"). Nothing is recorded until Start; Stop ends it. Starting again on a model with a recording adds a new segment to it.
+3. **Undone work in playback:** left out, with a checkbox to show it (default taken; not answered).
+4. **Export:** PNG sequence and animated GIF/WebP first; MP4 later through OpenH264.
+5. **The camera you modeled with:** not recorded ("it would jump around too much").
+6. **Materials:** painting and material edits are steps; adding an unused material is silent (default taken; not answered).
 
-Recorded later as DECISIONS #55 once answered.
+**Layout** (owner's marked-up screenshot, `60-owner-layout.webp`): the **Record** toggle goes in the **top right corner** of the menu bar, and the **Effects** toggle moves from beside the Help menu to sit **next to it**. Playback and camera paths go in a side **Timelapse** window.
+
+**Keyframes:** "we have to build the animation timeline sometime, may as well be now." So the timeline under Parts 4 and 5 is built as Prism's general **animation timeline** (keys on tracks, each track a value that changes over time: camera, sun, later anything else), not a one-off for timelapses. The timelapse uses it with its time measured in steps.
+
+Recorded as DECISIONS #55.
+
+## Order (revised)
+
+0. Move the Effects toggle to the top right and add the Record toggle beside it (Start/Stop, red while recording).
+1. Part 1, the recorder; Part 2, the file.
+2. The animation timeline (tracks, keys, smooth in-betweens), pure and tested.
+3. Part 3, playback; Part 6, the Timelapse window.
+4. Part 4, camera paths, and Part 5, sun keys, on the timeline.
+5. Part 7, export.
