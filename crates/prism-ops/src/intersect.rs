@@ -229,13 +229,37 @@ pub fn crossings(a: &Flat, b: &Flat, tol: &Tol) -> Vec<(DVec3, DVec3)> {
 
 /// Every crossing in the model, or only those involving `only`.
 pub fn all_crossings(m: &Model, only: Option<&BTreeSet<FaceId>>) -> Vec<(DVec3, DVec3)> {
-    crossings_where(m, |a, b| {
-        only.is_none_or(|s| s.contains(&a) || s.contains(&b))
-    })
+    crossings_where(
+        m,
+        |a, b| only.is_none_or(|s| s.contains(&a) || s.contains(&b)),
+        only,
+    )
 }
 
-/// The crossings of the face pairs `keep` accepts.
-fn crossings_where(m: &Model, keep: impl Fn(FaceId, FaceId) -> bool) -> Vec<(DVec3, DVec3)> {
+/// The pairs `(i, j)`, `i < j`, of `ids` with a face in `around`, in
+/// order: the faces round an edit, among thousands (owner's large scene,
+/// 2026-12-02, where trying every pair was most of a Push/Pull).
+pub(crate) fn pairs_in(ids: &[FaceId], around: &BTreeSet<FaceId>) -> Vec<(usize, usize)> {
+    let mut out: BTreeSet<(usize, usize)> = BTreeSet::new();
+    for (i, id) in ids.iter().enumerate() {
+        if around.contains(id) {
+            out.extend(
+                (0..ids.len())
+                    .filter(|j| *j != i)
+                    .map(|j| (i.min(j), i.max(j))),
+            );
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// The crossings of the face pairs `keep` accepts. With `around`, every
+/// pair `keep` accepts has a face in it.
+fn crossings_where(
+    m: &Model,
+    keep: impl Fn(FaceId, FaceId) -> bool,
+    around: Option<&BTreeSet<FaceId>>,
+) -> Vec<(DVec3, DVec3)> {
     let tol = m.tol();
     // Faces with arcs are clipped by their drawn outline, and the ends
     // then put exactly on the arcs (Exact Curves 6b).
@@ -261,22 +285,36 @@ fn crossings_where(m: &Model, keep: impl Fn(FaceId, FaceId) -> bool) -> Vec<(DVe
         (Some(a), Some(b)) => (a.1 + pad).cmplt(b.0).any() || (b.1 + pad).cmplt(a.0).any(),
         _ => false,
     };
+    let ids: Vec<FaceId> = faces.iter().map(|(id, _)| *id).collect();
     let mut out = Vec::new();
-    for i in 0..faces.len() {
-        for j in i + 1..faces.len() {
-            if !keep(faces[i].0, faces[j].0) || apart(i, j) {
-                continue;
+    let mut each = |i: usize, j: usize| {
+        if !keep(faces[i].0, faces[j].0) || apart(i, j) {
+            return;
+        }
+        let segs = crossings(&faces[i].1, &faces[j].1, &tol);
+        let (fi, fj) = (faces[i].0, faces[j].0);
+        if m.face_has_arcs(fi) || m.face_has_arcs(fj) {
+            out.extend(
+                segs.into_iter()
+                    .map(|(a, b)| onto_arcs(m, &[fi, fj], a, b, &tol))
+                    .filter(|(a, b)| a.distance(*b) > tol.dist * 10.0),
+            );
+        } else {
+            out.extend(segs);
+        }
+    };
+    match around {
+        // Every pair, without making the list of them.
+        None => {
+            for i in 0..faces.len() {
+                for j in i + 1..faces.len() {
+                    each(i, j);
+                }
             }
-            let segs = crossings(&faces[i].1, &faces[j].1, &tol);
-            let (fi, fj) = (faces[i].0, faces[j].0);
-            if m.face_has_arcs(fi) || m.face_has_arcs(fj) {
-                out.extend(
-                    segs.into_iter()
-                        .map(|(a, b)| onto_arcs(m, &[fi, fj], a, b, &tol))
-                        .filter(|(a, b)| a.distance(*b) > tol.dist * 10.0),
-                );
-            } else {
-                out.extend(segs);
+        }
+        Some(set) => {
+            for (i, j) in pairs_in(&ids, set) {
+                each(i, j);
             }
         }
     }
@@ -383,8 +421,8 @@ fn crossings_between(
     let mut both = m.clone();
     let theirs: BTreeSet<FaceId> = both.append(others).into_iter().collect();
     let keep = |a: FaceId, b: FaceId| theirs.contains(&a) != theirs.contains(&b);
-    let segs = crossings_where(&both, keep);
-    let pieces = crate::crossing::curved_crossings_where(&both, keep);
+    let segs = crossings_where(&both, keep, Some(&theirs));
+    let pieces = crate::crossing::curved_crossings_where(&both, keep, Some(&theirs));
     (segs, pieces)
 }
 

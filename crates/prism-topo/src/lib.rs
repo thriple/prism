@@ -487,6 +487,14 @@ impl Model {
         self.vertices.iter().map(|(k, v)| (*k, *v))
     }
 
+    /// The vertices made since the vertex counter was `first` (ids only
+    /// grow), without walking the rest.
+    pub fn vertices_since(&self, first: u32) -> impl Iterator<Item = (VertexId, DVec3)> + '_ {
+        self.vertices
+            .range(VertexId(first)..)
+            .map(|(k, v)| (*k, *v))
+    }
+
     pub fn vertex_count(&self) -> usize {
         self.vertices.len()
     }
@@ -679,6 +687,12 @@ impl Model {
 
     pub fn edges(&self) -> impl Iterator<Item = (EdgeId, &Edge)> + '_ {
         self.edges.iter().map(|(k, v)| (*k, v))
+    }
+
+    /// The edges made since the edge counter was `first` (ids only grow),
+    /// without walking the rest.
+    pub fn edges_since(&self, first: u32) -> impl Iterator<Item = (EdgeId, &Edge)> + '_ {
+        self.edges.range(EdgeId(first)..).map(|(k, v)| (*k, v))
     }
 
     pub fn edge_count(&self) -> usize {

@@ -204,11 +204,18 @@ fn fillet_drag() {
 #[test]
 #[ignore = "prints timings"]
 fn push_pull_breakdown() {
-    for (name, doc) in [
-        ("large scene (50)", prism_tools::scenes::large(50)),
-        ("circles", circles(20)),
-    ] {
-        let m = doc.model().clone();
+    type Make = fn() -> prism_doc::Document;
+    let scenes: [(&str, Make); 2] = [
+        ("large scene (50)", || prism_tools::scenes::large(50)),
+        ("circles", || circles(20)),
+    ];
+    for (name, make) in scenes {
+        // PRISM_BREAKDOWN=circles (or "large") times one scene only, for a
+        // profiler.
+        if std::env::var("PRISM_BREAKDOWN").is_ok_and(|only| !name.starts_with(&only)) {
+            continue;
+        }
+        let m = make().model().clone();
         let (top, _) = m
             .faces()
             .filter(|(_, f)| !f.surface.is_curved())

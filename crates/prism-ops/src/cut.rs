@@ -1035,17 +1035,27 @@ pub fn split_along(model: &mut Model, edges: &[EdgeId]) -> Vec<FaceId> {
         .faces()
         .filter(|(_, f)| f.is_curved())
         .filter(|(_, f)| {
+            // The edges with both ends on the surface first: the face's
+            // box is slow to make, and most faces have none (owner's large
+            // scene, 2026-12-02).
+            let on: Vec<_> = edges
+                .iter()
+                .filter_map(|e| model.edge(*e))
+                .filter(|e| {
+                    f.surface.distance(model.vertex(e.a)).abs() <= eps
+                        && f.surface.distance(model.vertex(e.b)).abs() <= eps
+                })
+                .collect();
+            if on.is_empty() {
+                return false;
+            }
             let Some((lo, hi)) = face_box(model, f) else {
                 return false;
             };
-            edges.iter().filter_map(|e| model.edge(*e)).any(|e| {
+            on.iter().any(|e| {
                 let (pa, pb) = (model.vertex(e.a), model.vertex(e.b));
                 let boxed = |p: prism_math::DVec3| p.cmpge(lo).all() && p.cmple(hi).all();
-                boxed(pa)
-                    && boxed(pb)
-                    && f.surface.distance(pa).abs() <= eps
-                    && f.surface.distance(pb).abs() <= eps
-                    && (e.approx || f.surface.holds(&e.curve, pa, pb, eps))
+                boxed(pa) && boxed(pb) && (e.approx || f.surface.holds(&e.curve, pa, pb, eps))
             })
         })
         .map(|(id, _)| id)

@@ -152,7 +152,6 @@ pub fn push_pull(model: &mut Model, face: FaceId, distance: f64, new_loop: bool)
                 .and_then(|s| s.was_inside(centre + shift * 0.5))
                 .unwrap_or(false)
     };
-    let face_edges_before = edges_with_faces(model);
     // The planes around the face, before the edit: a face there may shrink
     // to nothing, and its plane may still need a face (a post left on top).
     let around_planes: Vec<Plane> = {
@@ -163,8 +162,15 @@ pub fn push_pull(model: &mut Model, face: FaceId, distance: f64, new_loop: bool)
             .filter_map(|(_, g)| g.plane().copied())
             .collect()
     };
-    let before_ids: BTreeSet<prism_topo::EdgeId> = model.edges().map(|(id, _)| id).collect();
+    // Edges made by the pull have ids from here on (ids only grow).
+    let first_edge = model.counters().edge;
+    let made = |id: &EdgeId| id.0 >= first_edge;
     let edge_faces = model.edge_faces();
+    let face_edges_before: BTreeSet<EdgeId> = edge_faces
+        .iter()
+        .filter(|(_, f)| !f.is_empty())
+        .map(|(e, _)| *e)
+        .collect();
     let others = |e: prism_topo::EdgeId| -> Vec<FaceId> {
         edge_faces
             .get(&e)
@@ -620,11 +626,7 @@ pub fn push_pull(model: &mut Model, face: FaceId, distance: f64, new_loop: bool)
     }
     // New edges lying on a curved face beside it (a wall on a cylinder's
     // own surface) split it, so the solid rule can take its pieces.
-    let added: Vec<EdgeId> = model
-        .edges()
-        .map(|(id, _)| id)
-        .filter(|id| !before_ids.contains(id))
-        .collect();
+    let added: Vec<EdgeId> = model.edges_since(first_edge).map(|(id, _)| id).collect();
     crate::cut::split_along(model, &added);
     // Alt keeps the original face on purpose, inside or not.
     if !new_loop {
@@ -640,9 +642,7 @@ pub fn push_pull(model: &mut Model, face: FaceId, distance: f64, new_loop: bool)
     let now = edges_with_faces(model);
     let left: Vec<prism_topo::EdgeId> = model
         .edges()
-        .filter(|(id, _)| {
-            !now.contains(id) && (face_edges_before.contains(id) || !before_ids.contains(id))
-        })
+        .filter(|(id, _)| !now.contains(id) && (face_edges_before.contains(id) || made(id)))
         .map(|(id, _)| id)
         .collect();
     let mut ends = BTreeSet::new();
@@ -662,13 +662,13 @@ pub fn push_pull(model: &mut Model, face: FaceId, distance: f64, new_loop: bool)
     // The walls' seams, and any edge the pull made in their place (a weld
     // or a cut can replace a seam with an edge of its own).
 
-    let edge_faces = model.edge_faces();
-    seams.extend(model.edges().map(|(id, _)| id).filter(|id| {
-        !before_ids.contains(id)
-            && edge_faces.get(id).is_some_and(|fs| {
-                fs.iter()
-                    .any(|f| model.face(*f).is_some_and(|x| x.is_curved()))
-            })
+    let new_edges: BTreeSet<EdgeId> = model.edges_since(first_edge).map(|(id, _)| id).collect();
+    let edge_faces = faces_of(model, &new_edges);
+    seams.extend(new_edges.iter().copied().filter(|id| {
+        edge_faces.get(id).is_some_and(|fs| {
+            fs.iter()
+                .any(|f| model.face(*f).is_some_and(|x| x.is_curved()))
+        })
     }));
     soften_seams(model, &seams);
 
@@ -692,7 +692,7 @@ pub fn push_pull(model: &mut Model, face: FaceId, distance: f64, new_loop: bool)
 /// outline on purpose. (The flat case, a pocket's floor pushed deeper,
 /// still leaves its line between the walls: NOTES.)
 fn join_left_behind(model: &mut Model, edges: &[EdgeId]) {
-    let edge_faces = model.edge_faces();
+    let edge_faces = faces_of(model, &edges.iter().copied().collect());
     for e in edges {
         let (Some(edge), Some(fs)) = (model.edge(*e), edge_faces.get(e)) else {
             continue;
@@ -721,7 +721,7 @@ fn join_left_behind(model: &mut Model, edges: &[EdgeId]) {
 /// faces on both sides meet without a crease (two halves of a circle, a
 /// rounded corner's arc and its straight neighbours).
 fn soften_seams(model: &mut Model, seams: &[EdgeId]) {
-    let edge_faces = model.edge_faces();
+    let edge_faces = faces_of(model, &seams.iter().copied().collect());
     for e in seams {
         let (Some(edge), Some(fs)) = (model.edge(*e), edge_faces.get(e)) else {
             continue;
@@ -742,10 +742,21 @@ fn soften_seams(model: &mut Model, seams: &[EdgeId]) {
 
 /// Edges that at least one face runs along.
 fn edges_with_faces(model: &Model) -> BTreeSet<prism_topo::EdgeId> {
-    model
-        .edge_faces()
-        .into_iter()
-        .filter(|(_, f)| !f.is_empty())
-        .map(|(e, _)| e)
-        .collect()
+    model.faces().flat_map(|(_, f)| f.edge_ids()).collect()
+}
+
+/// [`Model::edge_faces`] for only `edges` (the faces in id order).
+fn faces_of(model: &Model, edges: &BTreeSet<EdgeId>) -> BTreeMap<EdgeId, Vec<FaceId>> {
+    let mut map: BTreeMap<EdgeId, Vec<FaceId>> = BTreeMap::new();
+    if edges.is_empty() {
+        return map;
+    }
+    for (id, f) in model.faces() {
+        for e in f.edge_ids() {
+            if edges.contains(&e) {
+                map.entry(e).or_default().push(id);
+            }
+        }
+    }
+    map
 }

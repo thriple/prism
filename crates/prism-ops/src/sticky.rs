@@ -965,10 +965,16 @@ pub fn break_curves(model: &mut Model, at: &[VertexId], fresh: u32, new: &[EdgeI
         .copied()
         .filter(|v| v.0 >= fresh || through(*v))
         .collect();
+    if at.is_empty() {
+        return;
+    }
+    // Only the points drawn at are looked up.
     let mut by_vertex: BTreeMap<VertexId, Vec<EdgeId>> = BTreeMap::new();
     for (id, e) in model.edges() {
         for v in [e.a, e.b] {
-            by_vertex.entry(v).or_default().push(id);
+            if at.contains(&v) {
+                by_vertex.entry(v).or_default().push(id);
+            }
         }
     }
     // The curves through the points drawn at.

@@ -291,7 +291,7 @@ fn run(
     }
 
     for (plane, points) in work {
-        let before: BTreeSet<EdgeId> = model.edges().map(|(id, _)| id).collect();
+        let first_edge = model.counters().edge;
         let fresh = model.counters().vertex;
         for p in points {
             split_at(model, p, &tol);
@@ -301,17 +301,9 @@ fn run(
         // line is drawn across it (owner's session 27: erasing the inside
         // piece of an arc crossed by another, after an Explode, took the
         // whole arc with it, outline and all).
-        let made: Vec<VertexId> = model
-            .vertices()
-            .map(|(id, _)| id)
-            .filter(|v| v.0 >= fresh)
-            .collect();
+        let made: Vec<VertexId> = model.vertices_since(fresh).map(|(id, _)| id).collect();
         crate::sticky::break_curves(model, &made, fresh, &[]);
-        let new: BTreeSet<EdgeId> = model
-            .edges()
-            .map(|(id, _)| id)
-            .filter(|id| !before.contains(id))
-            .collect();
+        let new: BTreeSet<EdgeId> = model.edges_since(first_edge).map(|(id, _)| id).collect();
         rebuild_plane(
             model,
             &plane,

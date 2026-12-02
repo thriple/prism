@@ -1108,23 +1108,58 @@ pub(crate) fn crossings_in(m: &Model, a: FaceId, b: FaceId, cache: &mut Layouts)
 /// Every crossing that involves a curved face (or only those with a face
 /// in `only`).
 pub fn curved_crossings(m: &Model, only: Option<&BTreeSet<FaceId>>) -> Vec<Piece> {
-    curved_crossings_where(m, |a, b| {
-        only.is_none_or(|s| s.contains(&a) || s.contains(&b))
-    })
+    curved_crossings_where(
+        m,
+        |a, b| only.is_none_or(|s| s.contains(&a) || s.contains(&b)),
+        only,
+    )
 }
 
 /// The crossings of curved faces with other faces, for the pairs `keep`
-/// accepts.
-pub fn curved_crossings_where(m: &Model, keep: impl Fn(FaceId, FaceId) -> bool) -> Vec<Piece> {
+/// accepts. With `around`, every pair `keep` accepts has a face in it, and
+/// only those pairs are tried (the faces round an edit, among thousands).
+pub fn curved_crossings_where(
+    m: &Model,
+    keep: impl Fn(FaceId, FaceId) -> bool,
+    around: Option<&BTreeSet<FaceId>>,
+) -> Vec<Piece> {
     let curved: Vec<FaceId> = m
         .faces()
         .filter(|(_, f)| f.is_curved())
         .map(|(id, _)| id)
         .collect();
     let all: Vec<FaceId> = m.faces().map(|(id, _)| id).collect();
+    // The pairs to try, as places in `curved` and `all`, in that order,
+    // and the faces whose boxes they need.
+    let (pairs, needed): (Box<dyn Iterator<Item = (usize, usize)>>, Vec<FaceId>) = match around {
+        None => {
+            let n = all.len();
+            (
+                Box::new((0..curved.len()).flat_map(move |i| (0..n).map(move |j| (i, j)))),
+                all.clone(),
+            )
+        }
+        Some(set) => {
+            let mut out: BTreeSet<(usize, usize)> = BTreeSet::new();
+            let at: BTreeMap<FaceId, usize> =
+                all.iter().enumerate().map(|(j, f)| (*f, j)).collect();
+            for (i, a) in curved.iter().enumerate() {
+                if set.contains(a) {
+                    out.extend((0..all.len()).map(|j| (i, j)));
+                } else {
+                    out.extend(set.iter().filter_map(|b| at.get(b)).map(|j| (i, *j)));
+                }
+            }
+            let needed: BTreeSet<FaceId> = out
+                .iter()
+                .flat_map(|(i, j)| [curved[*i], all[*j]])
+                .collect();
+            (Box::new(out.into_iter()), needed.into_iter().collect())
+        }
+    };
     // Each face's box once (a curved face's is sampled, which is slow to
     // repeat for every pair); pairs whose boxes do not meet are skipped.
-    let boxes: BTreeMap<FaceId, (DVec3, DVec3)> = all
+    let boxes: BTreeMap<FaceId, (DVec3, DVec3)> = needed
         .iter()
         .filter_map(|f| Some((*f, face_box(m, *f)?)))
         .collect();
@@ -1135,18 +1170,17 @@ pub fn curved_crossings_where(m: &Model, keep: impl Fn(FaceId, FaceId) -> bool) 
     };
     let mut out = Vec::new();
     let mut cache = Layouts::new();
-    for &a in &curved {
-        for &b in &all {
-            let b_curved = m.face(b).is_some_and(|f| f.is_curved());
-            // Each pair of curved faces once.
-            if b == a || (b_curved && b < a) {
-                continue;
-            }
-            if !keep(a, b) || apart(a, b) {
-                continue;
-            }
-            out.extend(crossings_in(m, a, b, &mut cache));
+    for (i, j) in pairs {
+        let (a, b) = (curved[i], all[j]);
+        let b_curved = m.face(b).is_some_and(|f| f.is_curved());
+        // Each pair of curved faces once.
+        if b == a || (b_curved && b < a) {
+            continue;
         }
+        if !keep(a, b) || apart(a, b) {
+            continue;
+        }
+        out.extend(crossings_in(m, a, b, &mut cache));
     }
     out
 }
