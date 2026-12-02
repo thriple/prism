@@ -461,3 +461,25 @@ fn a_loop_closed_back_onto_its_start_names_no_empty_edge() {
         }
     }
 }
+
+/// The sequence CI's random run found on 2026-12-02 (macOS): a circle
+/// pushed into a cylinder, then copied twice turned half a radian about
+/// (-2, 0, 0); the second copy overlaps the first, their walls cross, and
+/// two curved faces are left using straight edges not on their surface.
+/// It fails on the code from before that day too (not a new fault); kept
+/// here to fix it against (NOTES, "Known: rotated copies of a cylinder").
+#[test]
+#[ignore = "known fault, not yet fixed: NOTES, rotated copies of a cylinder"]
+fn ci_sequence_23_8_12_12() {
+    let mut d = setup();
+    for p in [23usize, 8, 12, 12] {
+        let options = every_kind(&d);
+        if let Some(c) = options.get(p % options.len()) {
+            let name = c.name();
+            if d.run(c.clone()) {
+                let p = d.model().bookkeeping_problems();
+                assert!(p.is_empty(), "{name}: {p:?}");
+            }
+        }
+    }
+}
