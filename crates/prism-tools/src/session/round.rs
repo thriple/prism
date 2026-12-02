@@ -83,8 +83,11 @@ pub(super) struct Down {
 
 /// The largest size that works for a target: (document revision,
 /// target, fillet, size, model).
-pub(super) type LimitCache =
-    std::cell::RefCell<Option<(u64, Target, bool, f64, prism_topo::Model)>>;
+pub(super) type LimitCache = std::cell::RefCell<Option<LimitEntry>>;
+
+/// The largest size found for some edges: the document's revision, the
+/// target, the kind, the size and the model rounded at it.
+pub(super) type LimitEntry = (u64, Target, bool, f64, prism_topo::Model);
 
 /// What a click would round.
 #[derive(Clone, Debug, PartialEq)]
@@ -158,49 +161,7 @@ impl Session {
 
     /// The command a click on `t` would run, or why there is none.
     fn round_command(&self, t: &Target, fillet: bool) -> Result<Command, &'static str> {
-        let m = self.work_model();
-        let c = match t.clone() {
-            Target::Edges(edges) => {
-                let size = self
-                    .round_size
-                    .or_else(|| prism_ops::rounds::fit(m, &edges))
-                    .ok_or(NEED_SIZE)?;
-                Command::RoundEdges {
-                    edges,
-                    size,
-                    fillet,
-                }
-            }
-            Target::Corner(corner) => {
-                let r = self
-                    .round_size
-                    .or_else(|| prism_ops::fillet::default_radius(m, corner))
-                    .ok_or(prism_ops::fillet::NOT_A_CORNER)?;
-                Command::Fillet { corner, radius: r }
-            }
-            Target::Edge(edge) => {
-                let size = self
-                    .round_size
-                    .or_else(|| prism_ops::round::default_size(m, edge))
-                    .ok_or(prism_ops::round::NOT_AN_EDGE)?;
-                // Through the kernel when the edge is on a closed solid
-                // (DECISIONS #37: its one-edge result matches the old
-                // round); the old round still serves an open shell.
-                let kernel = Command::RoundEdges {
-                    edges: std::collections::BTreeSet::from([edge]),
-                    size,
-                    fillet,
-                };
-                if kernel.refusal(m).is_none() {
-                    return Ok(kernel);
-                }
-                Command::RoundEdge { edge, size, fillet }
-            }
-        };
-        match c.refusal(m) {
-            Some(why) => Err(why),
-            None => Ok(c),
-        }
+        command_for(self.work_model(), t, fillet, self.round_size)
     }
 
     pub(super) fn round_hover(&mut self, s: DVec2, view: &View) {
@@ -230,37 +191,38 @@ impl Session {
             return;
         }
         self.round_shown = key;
+        // Worked out from a copy, beside the window in the app (brief 59
+        // Part B); the texts are set when it lands.
         let collected = !self.round_selected().is_empty();
+        let m = self.work_model().clone();
+        let size = self.round_size;
+        let floor = self.scene.tol.dist * 10.0;
+        let revision = self.doc.revision();
+        let cache = self.round_limit.borrow().clone();
+        self.request_round(move || {
+            Outcome::work_out(
+                &m,
+                target,
+                fillet,
+                size,
+                (floor, revision),
+                cache,
+                collected,
+            )
+        });
+    }
+
+    /// The Fillet preview worked out: show it, with what to say.
+    pub(super) fn round_landed(&mut self, o: Outcome, scene: Option<prism_view::Scene>) {
+        *self.round_limit.borrow_mut() = o.cache;
+        self.round_clamped = o.clamped;
+        self.round_note = o.note;
         // While a size is being dragged, a size that cannot be made keeps
         // the last one that could on screen, and the reason shows at the
         // cursor (owner, 2026-11-26: the preview blanked mid-drag with
         // only small text in the window to say why).
         let dragging = self.round_down.as_ref().is_some_and(|d| d.dragging);
-        self.round_clamped = None;
-        self.round_note = None;
-        let built = target.clone().map(|t| self.round_command(&t, fillet));
-        // Past what the edges take: the largest size that works is built
-        // and shown, and says so (DECISIONS #45, kind 2).
-        let clamped = match (&built, &target, self.round_size) {
-            (Some(Err(why)), Some(t), Some(asked)) if clampable(why) => self
-                .round_largest(t, fillet, asked)
-                .map(|(made, m)| (*why, asked, made, m)),
-            _ => None,
-        };
-        let built = match clamped {
-            Some((why, asked, made, m)) => {
-                self.round_clamped = Some((asked, made, why));
-                Some(Ok((CLAMPED, m)))
-            }
-            None => built.map(|b| {
-                b.map(|c| {
-                    let (m, note) = self.applied_noted(&c);
-                    self.round_note = note;
-                    ("", m)
-                })
-            }),
-        };
-        let (why, preview) = match built {
+        let (why, preview) = match o.built {
             None => (None, None),
             Some(Ok((why, m))) => ((!why.is_empty()).then_some(why), Some(m)),
             Some(Err(why)) if dragging && self.preview.is_some() => {
@@ -274,7 +236,7 @@ impl Session {
         // The collected edges' round is not made yet: what it would make
         // (the faces the model does not have, and their lines) shows
         // selected until Enter. A hovered edge's preview is not marked.
-        self.round_pending = match (&preview, collected) {
+        self.round_pending = match (&preview, o.collected) {
             (Some(m), true) => {
                 let have = self.work_model();
                 let faces: BTreeSet<_> = m
@@ -297,91 +259,10 @@ impl Session {
         };
         self.round_warning = why.is_some() && preview.is_some();
         self.round_refused = why;
-        self.set_preview(preview);
+        let scene = scene.filter(|_| preview.is_some()).map(|s| self.compose(s));
+        self.show_preview_scene(scene);
         self.overlay_dirty = true;
         self.dirty = true;
-    }
-
-    /// The work model with `c` applied, and what a round of many edges
-    /// did that the user is told.
-    fn applied_noted(&self, c: &Command) -> (prism_topo::Model, Option<&'static str>) {
-        if let Command::RoundEdges {
-            edges,
-            size,
-            fillet,
-        } = c
-        {
-            let mut m = self.work_model().clone();
-            let note = prism_ops::rounds::round_edges_noted(&mut m, edges, *size, *fillet)
-                .ok()
-                .and_then(|(_, note)| note);
-            return (m, note);
-        }
-        (self.applied(c), None)
-    }
-
-    /// The work model with `c` applied.
-    fn applied(&self, c: &Command) -> prism_topo::Model {
-        let mut m = self.work_model().clone();
-        c.apply(&mut m);
-        m
-    }
-
-    /// The largest size up to `asked` that `t`'s edges take, and the model
-    /// rounded at it: halving from `asked` until one works, then halving
-    /// the gap. None if not even a small one works. Kept while the size
-    /// asked stays past it, so a drag past the limit stays quick.
-    fn round_largest(
-        &self,
-        t: &Target,
-        fillet: bool,
-        asked: f64,
-    ) -> Option<(f64, prism_topo::Model)> {
-        let edges = match t {
-            Target::Edge(e) => BTreeSet::from([*e]),
-            Target::Edges(set) => set.clone(),
-            Target::Corner(_) => return None,
-        };
-        let revision = self.doc.revision();
-        if let Some((r, kt, kf, made, m)) = &*self.round_limit.borrow()
-            && *r == revision
-            && kt == t
-            && *kf == fillet
-            && asked >= *made
-        {
-            return Some((*made, m.clone()));
-        }
-        let work = self.work_model();
-        let build = |size: f64| {
-            let mut m = work.clone();
-            prism_ops::rounds::round_edges(&mut m, &edges, size, fillet)
-                .ok()
-                .map(|_| m)
-        };
-        let floor = self.scene.tol.dist * 10.0;
-        let (mut hi, mut size) = (asked, asked / 2.0);
-        let mut good = None;
-        while size > floor {
-            if let Some(m) = build(size) {
-                good = Some((size, m));
-                break;
-            }
-            hi = size;
-            size /= 2.0;
-        }
-        let (mut made, mut model) = good?;
-        for _ in 0..7 {
-            let mid = (made + hi) / 2.0;
-            match build(mid) {
-                Some(m) => {
-                    made = mid;
-                    model = m;
-                }
-                None => hi = mid,
-            }
-        }
-        *self.round_limit.borrow_mut() = Some((revision, t.clone(), fillet, made, model.clone()));
-        Some((made, model))
     }
 
     /// What to draw as selected: the round waiting for Enter while there
@@ -401,6 +282,8 @@ impl Session {
         self.round_refused = None;
         self.round_clamped = None;
         self.round_at = None;
+        // A preview still being worked out is not wanted either.
+        self.forget_preview_jobs();
         if (self.round_shown.take().is_some() || self.tool == FILLET) && self.preview.is_some() {
             self.set_preview(None);
         }
@@ -1010,4 +893,200 @@ pub(super) fn refusal_text(why: &str) -> String {
         None => String::new(),
     };
     format!("{} Showing the last size that worked.", why.trim_end())
+}
+
+/// The command a click on `t` would run at `size` (None fits the edges),
+/// or why there is none.
+fn command_for(
+    m: &prism_topo::Model,
+    t: &Target,
+    fillet: bool,
+    round_size: Option<f64>,
+) -> Result<Command, &'static str> {
+    let c = match t.clone() {
+        Target::Edges(edges) => {
+            let size = round_size
+                .or_else(|| prism_ops::rounds::fit(m, &edges))
+                .ok_or(NEED_SIZE)?;
+            Command::RoundEdges {
+                edges,
+                size,
+                fillet,
+            }
+        }
+        Target::Corner(corner) => {
+            let r = round_size
+                .or_else(|| prism_ops::fillet::default_radius(m, corner))
+                .ok_or(prism_ops::fillet::NOT_A_CORNER)?;
+            Command::Fillet { corner, radius: r }
+        }
+        Target::Edge(edge) => {
+            let size = round_size
+                .or_else(|| prism_ops::round::default_size(m, edge))
+                .ok_or(prism_ops::round::NOT_AN_EDGE)?;
+            // Through the kernel when the edge is on a closed solid
+            // (DECISIONS #37: its one-edge result matches the old
+            // round); the old round still serves an open shell.
+            let kernel = Command::RoundEdges {
+                edges: std::collections::BTreeSet::from([edge]),
+                size,
+                fillet,
+            };
+            if kernel.refusal(m).is_none() {
+                return Ok(kernel);
+            }
+            Command::RoundEdge { edge, size, fillet }
+        }
+    };
+    match c.refusal(m) {
+        Some(why) => Err(why),
+        None => Ok(c),
+    }
+}
+
+/// The Fillet tool's preview, worked out from a copy of the model (beside
+/// the window in the app, brief 59 Part B), with what to say about it.
+pub(super) struct Outcome {
+    /// None: nothing hovered. Else the model to show and the warning that
+    /// goes with it (empty for none), or why there is nothing to show.
+    built: Option<Result<(&'static str, prism_topo::Model), &'static str>>,
+    /// A size past what the edges take: asked, made, and why.
+    clamped: Option<(f64, f64, &'static str)>,
+    /// What a round of many edges did that the user is told.
+    note: Option<&'static str>,
+    /// The largest-size cache, as it is after this.
+    cache: Option<LimitEntry>,
+    /// The edges were the collected ones (their round shows selected).
+    collected: bool,
+}
+
+impl Outcome {
+    /// The model to show, if any.
+    pub(super) fn shown(&self) -> Option<&prism_topo::Model> {
+        match &self.built {
+            Some(Ok((_, m))) => Some(m),
+            _ => None,
+        }
+    }
+
+    /// Round `target` of `m` at `size` (None fits it). Past what the edges
+    /// take, the largest size that works is built and shown, and says so
+    /// (DECISIONS #45, kind 2). `at` is the smallest size tried and the
+    /// document's revision.
+    fn work_out(
+        m: &prism_topo::Model,
+        target: Option<Target>,
+        fillet: bool,
+        size: Option<f64>,
+        at: (f64, u64),
+        mut cache: Option<LimitEntry>,
+        collected: bool,
+    ) -> Outcome {
+        let built = target.as_ref().map(|t| command_for(m, t, fillet, size));
+        let clamped = match (&built, &target, size) {
+            (Some(Err(why)), Some(t), Some(asked)) if clampable(why) => {
+                largest_in(m, t, fillet, asked, at, &mut cache)
+                    .map(|(made, rounded)| (*why, asked, made, rounded))
+            }
+            _ => None,
+        };
+        let mut note = None;
+        let mut clamp = None;
+        let built = match clamped {
+            Some((why, asked, made, rounded)) => {
+                clamp = Some((asked, made, why));
+                Some(Ok((CLAMPED, rounded)))
+            }
+            None => built.map(|b| {
+                b.map(|c| {
+                    let (rounded, n) = applied_noted(m, &c);
+                    note = n;
+                    ("", rounded)
+                })
+            }),
+        };
+        Outcome {
+            built,
+            clamped: clamp,
+            note,
+            cache,
+            collected,
+        }
+    }
+}
+
+/// `m` with `c` applied, and what a round of many edges did that the user
+/// is told.
+fn applied_noted(m: &prism_topo::Model, c: &Command) -> (prism_topo::Model, Option<&'static str>) {
+    let mut m = m.clone();
+    if let Command::RoundEdges {
+        edges,
+        size,
+        fillet,
+    } = c
+    {
+        let note = prism_ops::rounds::round_edges_noted(&mut m, edges, *size, *fillet)
+            .ok()
+            .and_then(|(_, note)| note);
+        return (m, note);
+    }
+    c.apply(&mut m);
+    (m, None)
+}
+
+/// The largest size up to `asked` that `t`'s edges take, and `work`
+/// rounded at it: halving from `asked` until one works, then halving the
+/// gap. None if not even a small one works. Kept in `cache` while the
+/// size asked stays past it, so a drag past the limit stays quick. `at`
+/// is the smallest size tried and the document's revision.
+fn largest_in(
+    work: &prism_topo::Model,
+    t: &Target,
+    fillet: bool,
+    asked: f64,
+    (floor, revision): (f64, u64),
+    cache: &mut Option<LimitEntry>,
+) -> Option<(f64, prism_topo::Model)> {
+    let edges = match t {
+        Target::Edge(e) => BTreeSet::from([*e]),
+        Target::Edges(set) => set.clone(),
+        Target::Corner(_) => return None,
+    };
+    if let Some((r, kt, kf, made, m)) = &*cache
+        && *r == revision
+        && kt == t
+        && *kf == fillet
+        && asked >= *made
+    {
+        return Some((*made, m.clone()));
+    }
+    let build = |size: f64| {
+        let mut m = work.clone();
+        prism_ops::rounds::round_edges(&mut m, &edges, size, fillet)
+            .ok()
+            .map(|_| m)
+    };
+    let (mut hi, mut size) = (asked, asked / 2.0);
+    let mut good = None;
+    while size > floor {
+        if let Some(m) = build(size) {
+            good = Some((size, m));
+            break;
+        }
+        hi = size;
+        size /= 2.0;
+    }
+    let (mut made, mut model) = good?;
+    for _ in 0..7 {
+        let mid = (made + hi) / 2.0;
+        match build(mid) {
+            Some(m) => {
+                made = mid;
+                model = m;
+            }
+            None => hi = mid,
+        }
+    }
+    *cache = Some((revision, t.clone(), fillet, made, model.clone()));
+    Some((made, model))
 }

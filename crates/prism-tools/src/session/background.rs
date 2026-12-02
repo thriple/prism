@@ -23,16 +23,25 @@ use super::Session;
 /// A preview to build: run it anywhere, and hand its result back.
 pub struct PreviewJob {
     seq: u64,
-    build: Box<dyn FnOnce() -> Option<(Model, Scene)> + Send>,
+    build: Box<dyn FnOnce() -> (Landed, Option<Scene>) + Send>,
+}
+
+/// What a job made, by the kind of tool that asked.
+pub(super) enum Landed {
+    /// A model to show (Push/Pull, Offset, Move...), or none.
+    Model(Option<Model>),
+    /// The Fillet tool's preview, with its texts.
+    Round(Box<super::round::Outcome>),
 }
 
 impl PreviewJob {
     /// Build the preview (slow: run it off the frame).
     pub fn run(self) -> PreviewResult {
-        let built = (self.build)();
+        let (landed, scene) = (self.build)();
         PreviewResult {
             seq: self.seq,
-            built,
+            landed,
+            scene,
         }
     }
 
@@ -51,10 +60,18 @@ impl std::fmt::Debug for PreviewJob {
 }
 
 /// A built preview, to hand back to the session that asked for it.
-#[derive(Debug)]
 pub struct PreviewResult {
     seq: u64,
-    built: Option<(Model, Scene)>,
+    landed: Landed,
+    scene: Option<Scene>,
+}
+
+impl std::fmt::Debug for PreviewResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreviewResult")
+            .field("seq", &self.seq)
+            .finish()
+    }
 }
 
 impl PreviewResult {
@@ -116,13 +133,17 @@ impl Session {
         // Requests older than this one will never be shown.
         let asked = self.previews.asked.remove(&result.seq);
         self.previews.asked.retain(|k, _| *k > result.seq);
-        let (model, scene) = match result.built {
-            Some((m, s)) => (Some(m), Some(s)),
-            None => (None, None),
-        };
-        self.previews.built = asked.zip(model).map(|((c, rev), m)| (c, rev, m));
-        let scene = scene.map(|s| self.compose(s));
-        self.show_preview_scene(scene);
+        match result.landed {
+            Landed::Model(model) => {
+                self.previews.built = asked.zip(model).map(|((c, rev), m)| (c, rev, m));
+                let scene = result.scene.map(|s| self.compose(s));
+                self.show_preview_scene(scene);
+            }
+            Landed::Round(outcome) => {
+                self.previews.built = None;
+                self.round_landed(*outcome, result.scene);
+            }
+        }
         true
     }
 
@@ -162,12 +183,34 @@ impl Session {
         let job = PreviewJob {
             seq: self.previews.seq,
             build: Box::new(move || {
-                make().map(|m| {
-                    let scene = Scene::build_with(&m, guides);
-                    (m, scene)
-                })
+                let m = make();
+                let scene = m.as_ref().map(|m| Scene::build_with(m, guides));
+                (Landed::Model(m), scene)
             }),
         };
+        self.send_job(job);
+    }
+
+    /// Ask for the Fillet tool's preview, which `make` works out (the
+    /// rounded model and what to say about it).
+    pub(super) fn request_round(
+        &mut self,
+        make: impl FnOnce() -> super::round::Outcome + Send + 'static,
+    ) {
+        let guides = self.view.guides;
+        self.previews.seq += 1;
+        let job = PreviewJob {
+            seq: self.previews.seq,
+            build: Box::new(move || {
+                let o = make();
+                let scene = o.shown().map(|m| Scene::build_with(m, guides));
+                (Landed::Round(Box::new(o)), scene)
+            }),
+        };
+        self.send_job(job);
+    }
+
+    fn send_job(&mut self, job: PreviewJob) {
         if self.previews.background {
             // Replaces any request still waiting.
             self.previews.waiting = Some(job);

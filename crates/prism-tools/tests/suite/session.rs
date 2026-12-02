@@ -2958,6 +2958,41 @@ fn the_fillet_tool_rounds_an_edge_and_ctrl_chamfers_one() {
     assert_eq!(d.faces(), faces, "one undo each");
 }
 
+/// Brief 59 Part B: the Fillet preview is a job too. Until it lands the
+/// model on screen stays as it was; when it lands the round shows, with
+/// its texts; one landing after the tool was left is dropped.
+#[test]
+fn the_fillet_preview_is_built_beside_the_window() {
+    use prism_tools::session::{FILLET, RoundOp};
+    let mut d = Driver::empty();
+    rect_on_ground(&mut d, 0.0, 0.0, 2.0, 2.0);
+    d.tool(PUSH);
+    d.click(DVec3::new(1.0, 1.0, 0.0));
+    d.hover(DVec3::new(1.0, 1.0, 0.5));
+    d.typed("2");
+    d.tool(FILLET);
+    d.s.set_background_previews(true);
+    let shown = |d: &Driver| d.s.display_scene().faces.len();
+    let real = shown(&d);
+    d.hover(DVec3::new(2.0, 0.0, 1.0));
+    assert_eq!(shown(&d), real, "nothing yet");
+    let job = d.s.take_preview_job().expect("a job");
+    assert!(d.s.preview_done(job.run()));
+    assert_eq!(shown(&d), real + 1, "the round shows when it lands");
+    // Too big: the largest that works shows, with its text, when it lands.
+    d.s.round_text("5");
+    let job = d.s.take_preview_job().expect("a job");
+    assert!(d.s.preview_done(job.run()));
+    assert!(d.s.hint().contains("largest that works"), "{}", d.s.hint());
+    assert!(d.s.round_panel().unwrap().refused.is_some());
+    // Leaving the tool while one is being built: it never shows.
+    d.s.round_input(RoundOp::Fillet(false));
+    let job = d.s.take_preview_job().expect("a job");
+    d.tool(PUSH);
+    assert!(!d.s.preview_done(job.run()), "dropped");
+    assert_eq!(shown(&d), real, "no preview left behind");
+}
+
 /// The Fillet window (brief 29): hovering an edge previews the round at
 /// the window's kind and size without changing the model; Ctrl and the
 /// window's kind swap it; a refused edge says why and shows nothing; the
