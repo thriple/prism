@@ -528,6 +528,66 @@ fn push_pull_a_rectangle_into_a_box_by_typing() {
     assert_eq!(d.faces(), 1, "one undo removes the pull");
 }
 
+/// Brief 59 Part B: a pull's preview is a job the app runs beside the
+/// window. A newer request replaces the waiting one, a result older than
+/// the one on screen is dropped, and Esc while one is building changes
+/// nothing.
+#[test]
+fn push_pull_previews_are_jobs_built_beside_the_window() {
+    let mut d = Driver::empty();
+    rect_on_ground(&mut d, 0.0, 0.0, 2.0, 2.0);
+    d.s.set_background_previews(true);
+    d.tool(PUSH);
+    d.click(DVec3::new(1.0, 1.0, 0.0));
+    d.hover(DVec3::new(1.0, 1.0, 0.5));
+    let first = d.s.take_preview_job().expect("a job waits");
+    assert!(!d.s.preview_job_waiting(), "taken");
+    d.hover(DVec3::new(1.0, 1.0, 0.7));
+    d.hover(DVec3::new(1.0, 1.0, 0.9));
+    let last = d.s.take_preview_job().expect("the newest waits");
+    assert!(d.s.take_preview_job().is_none(), "one waits at most");
+    assert!(last.seq() > first.seq() + 1, "the middle one was replaced");
+    // The newer one finishes first; the older arrives late and is dropped.
+    let (early, late) = (first.run(), last.run());
+    let v = d.s.version();
+    assert!(d.s.preview_done(late), "the newest is shown");
+    assert!(d.s.version() > v, "and drawn");
+    assert!(!d.s.preview_done(early), "an older result is dropped");
+    // Esc while a job builds: its result is not shown, and the model is
+    // as it was.
+    d.hover(DVec3::new(1.0, 1.0, 1.1));
+    let job = d.s.take_preview_job().expect("a job");
+    let before = d.s.model().clone();
+    d.send(Input::Key { key: Key::Escape });
+    assert!(!d.s.preview_done(job.run()), "dropped after Esc");
+    assert_eq!(d.s.model(), &before, "Esc changed nothing");
+    assert_eq!(d.faces(), 1);
+}
+
+/// The committed model is the same whether the preview was built beside
+/// the window (and never finished) or at once.
+#[test]
+fn push_pull_commits_the_same_with_previews_beside_the_window() {
+    let run = |background: bool| {
+        let mut d = Driver::empty();
+        rect_on_ground(&mut d, 0.0, 0.0, 2.0, 2.0);
+        d.s.set_background_previews(background);
+        d.tool(PUSH);
+        d.click(DVec3::new(1.0, 1.0, 0.0));
+        d.hover(DVec3::new(1.0, 1.0, 0.6));
+        d.click(DVec3::new(1.0, 1.0, 0.8));
+        // A job that finishes after the commit is not shown.
+        if let Some(job) = d.s.take_preview_job() {
+            assert!(!d.s.preview_done(job.run()), "stale after the commit");
+        }
+        valid(&d);
+        d.s.model().clone()
+    };
+    let (inline, beside) = (run(false), run(true));
+    assert_eq!(inline.face_count(), 6, "a box");
+    assert_eq!(inline, beside);
+}
+
 #[test]
 fn push_pull_takes_a_hundredth_of_a_centimetre_typed_in_any_unit() {
     // 3D printing: tiny adjustments, typed (owner, 2026-11-21).

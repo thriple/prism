@@ -1,3 +1,5 @@
+**Faster: the window keeps up during Push/Pull, Offset and Move.** The preview of these tools is now built beside the window (in the Windows and Mac apps). The cursor, the snap marker and the measurement box follow the pointer at once, and the shape catches up as soon as it is ready, instead of the whole window waiting for each step. The finished edit is the same.
+
 **Faster: Push/Pull in large models.** Each preview of a pull now looks only at the faces near the one you pull when it works out where faces cross, instead of trying every pair of faces in the model. A pull on a 15,000-face scene takes about 120 ms, down from 530; on a scene of 400 cylinders, about 100 ms, down from 160. The result is the same.
 
 **Changed: Fillet / Chamfer messages in plain English.** The messages no longer start with "Refused:" or talk about the kernel, solids or approximations; they say what is in the way and, where it helps, what to try (a smaller size, fewer edges at once). No message starts with "Refused:" any more, in any tool; the ones that spoke of kernels, solids or tolerances are reworded.

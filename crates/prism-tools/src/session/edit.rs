@@ -690,34 +690,44 @@ impl Session {
             }
             _ => None,
         };
-        let preview: Option<Model> = match &self.edit {
+        // Built from a copy, beside the window in the app (brief 59 Part B).
+        let job: Option<Box<dyn FnOnce() -> Option<Model> + Send>> = match &self.edit {
             Some(EditOp::Push {
                 face, d, new_loop, ..
             }) => {
-                let mut m = base.clone();
-                if d.abs() > 0.0 {
-                    prism_ops::push_pull(&mut m, *face, *d, *new_loop);
-                }
-                Some(m)
+                let (mut m, face, d, new_loop) = (base.clone(), *face, *d, *new_loop);
+                Some(Box::new(move || {
+                    if d.abs() > 0.0 {
+                        prism_ops::push_pull(&mut m, face, d, new_loop);
+                    }
+                    Some(m)
+                }))
             }
             Some(EditOp::Offset { face, d, .. }) => {
-                let mut m = base.clone();
-                if d.abs() > 0.0 {
-                    prism_ops::offset::offset(&mut m, *face, *d);
-                }
-                Some(m)
+                let (mut m, face, d) = (base.clone(), *face, *d);
+                Some(Box::new(move || {
+                    if d.abs() > 0.0 {
+                        prism_ops::offset::offset(&mut m, face, d);
+                    }
+                    Some(m)
+                }))
             }
             Some(e @ (EditOp::Move { .. } | EditOp::Rotate { .. } | EditOp::Scale { .. })) => {
                 self.transform_command(e).map(|c| {
                     let mut m = base.clone();
-                    c.apply(&mut m);
-                    m
+                    Box::new(move || {
+                        c.apply(&mut m);
+                        Some(m)
+                    }) as Box<dyn FnOnce() -> Option<Model> + Send>
                 })
             }
             _ => None,
         };
         self.refused = refused;
-        self.set_preview(preview);
+        match job {
+            Some(job) => self.request_preview(job),
+            None => self.set_preview(None),
+        }
         self.overlay_dirty = true;
         self.dirty = true;
     }

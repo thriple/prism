@@ -29,6 +29,7 @@ mod annotations;
 mod arcs;
 mod arraying;
 mod axes;
+mod background;
 mod booleans;
 mod cage;
 mod clip;
@@ -78,6 +79,7 @@ pub use arraying::{
     ARRAY_NOTHING, ARRAY_TOOL, ArrayKind, ArrayPanel, ArraySet, ArraySettings, MAX_COPIES,
 };
 pub use axes::{AXES_TOOL, axes_from};
+pub use background::{PreviewJob, PreviewResult};
 pub use booleans::SOLID_TOOLS;
 pub use cage::PICK_FIRST;
 pub use clip::{ISECT_FIRST, LOCKED};
@@ -718,6 +720,8 @@ pub struct Session {
     /// An edit tool's step in progress, and the model it previews.
     edit: Option<EditOp>,
     preview: Option<Scene>,
+    /// Preview jobs asked for and shown (brief 59 Part B).
+    previews: background::Previews,
     /// Rotate's protractor plane, once locked (DECISIONS #18).
     rot_lock: Option<DVec3>,
     shift_held: bool,
@@ -859,6 +863,7 @@ impl Session {
         let mut s = Self {
             edit: None,
             preview: None,
+            previews: background::Previews::default(),
             rot_lock: None,
             shift_held: false,
             curve: None,
@@ -1065,7 +1070,13 @@ impl Session {
     }
 
     /// Show a scene made another way (a rigid move of the drawn scene).
+    /// Any preview job asked for before is dropped.
     fn set_preview_scene(&mut self, scene: Option<Scene>) {
+        self.forget_preview_jobs();
+        self.show_preview_scene(scene);
+    }
+
+    fn show_preview_scene(&mut self, scene: Option<Scene>) {
         let had = self.preview.is_some();
         self.preview = scene;
         if had || self.preview.is_some() {
@@ -1968,6 +1979,8 @@ impl Session {
 
     fn model_changed(&mut self) {
         self.version += 1;
+        // A preview still being built is of the old model.
+        self.forget_preview_jobs();
         // The Fillet preview was of the old model.
         if self.round_shown.take().is_some() && self.tool == FILLET {
             self.preview = None;

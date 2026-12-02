@@ -638,6 +638,7 @@ impl App {
             if let Some(resp) = &layout.response {
                 viewport.input(ctx, resp, layout.viewport, chrome);
             }
+            viewport.pump_previews(ctx);
             // The session can change tool on its own (Draw > Surface's
             // commands wait in Select): the dock follows it.
             if let Some(id) = chrome.tool_id(viewport.session.tool()) {

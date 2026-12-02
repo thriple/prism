@@ -30,6 +30,49 @@ pub struct Viewport {
     /// Ctrl, Alt and Cmd (Meta) keys down now, from key events: a
     /// modifier tapped while another is down is not a tap.
     mods_down: [bool; 3],
+    /// The preview being built beside the window (brief 59 Part B).
+    worker: PreviewWorker,
+}
+
+/// Builds the session's preview jobs on a thread beside the window, one at
+/// a time (native only; the web build runs them at once, in the session).
+#[derive(Default)]
+struct PreviewWorker {
+    running: Option<std::sync::mpsc::Receiver<prism_tools::session::PreviewResult>>,
+}
+
+impl PreviewWorker {
+    /// Hand back a finished preview, and start the one waiting, if any.
+    fn pump(&mut self, session: &mut Session, ctx: &Context) {
+        use std::sync::mpsc::TryRecvError;
+        if let Some(rx) = &self.running {
+            match rx.try_recv() {
+                Ok(result) => {
+                    session.preview_done(result);
+                    self.running = None;
+                }
+                Err(TryRecvError::Empty) => {}
+                // The job panicked: nothing to show, and the next one may
+                // run (a bad preview never freezes the window).
+                Err(TryRecvError::Disconnected) => self.running = None,
+            }
+        }
+        if self.running.is_none()
+            && let Some(job) = session.take_preview_job()
+        {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let ctx = ctx.clone();
+            let spawned = std::thread::Builder::new()
+                .name("preview".into())
+                .spawn(move || {
+                    let _ = tx.send(job.run());
+                    ctx.request_repaint();
+                });
+            if spawned.is_ok() {
+                self.running = Some(rx);
+            }
+        }
+    }
 }
 
 /// A modifier that toggles a tool's mode when tapped on its own.
@@ -160,6 +203,9 @@ impl Viewport {
     /// A viewport on a document (a new tab).
     pub fn with_document(doc: prism_doc::Document) -> Self {
         let mut session = Session::new(doc);
+        // Previews are built on a thread beside the window (brief 59 Part
+        // B); the web build has no threads yet, so it builds them at once.
+        session.set_background_previews(cfg!(not(target_arch = "wasm32")));
         session.measure = Some(|| {
             web_time::Instant::now()
                 .duration_since(start())
@@ -175,7 +221,14 @@ impl Viewport {
             tap: None,
             held_keys: (false, false),
             mods_down: [false; 3],
+            worker: PreviewWorker::default(),
         }
+    }
+
+    /// Run previews beside the window, and hand back the finished one
+    /// (native; called once a frame).
+    pub fn pump_previews(&mut self, ctx: &Context) {
+        self.worker.pump(&mut self.session, ctx);
     }
 
     /// Send an input as if it came from the mouse or keys (the MCP

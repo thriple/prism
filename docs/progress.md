@@ -148,6 +148,12 @@ What they say:
 - A lock to an axis through the start keeps its direction and rounds its length.
 - Snaps, typed values and the grid stay exact.
 
+**Part B, step 1 built (2026-12-02):** previews built beside the window.
+- A tool asks for its preview as a job (a copy of the model and the tool's values, numbered); the session never runs a thread. Tests, replays and the web build run each job at once, as before.
+- The native app runs jobs on a thread of their own, one at a time; a newer request replaces the waiting one, and a result older than the one on screen, or from before the tool moved on (Esc, a commit, any model change), is dropped.
+- Moved first: Push/Pull, Offset, and Move / Rotate / Scale of loose geometry (the timing pass's slowest is Push/Pull).
+- Not yet: on release the final edit is still built in the frame (about 120 ms on the large scene now), without reusing a matching preview or a busy cursor; Fillet, Shell, Follow Me and the other tools' previews still build in the frame.
+
 ## Fit & Mechanisms
 
 **Moved up ahead of Shapes & Placement's last two parts** (owner, 2026-11-24; needs doors, wheels and shock absorbers for Beverly vehicles). Brief 53, part 1 (Hinge and Slide) **built**: the data layer (a `Joint` document object in `prism-doc`, undoable, pruned when either part it names is gone; `joints.json`, file schema 19); the Hinge and Slide tools (click two parts, then an edge, a hole/cylinder axis, or a face to set the axis, with a live preview; Esc starts over); Rotate and Move picking up a joint on the one part selected (Rotate about a Hinge's own axis, Move kept along a Slide's), clamped to its limit, dragged or typed; the gizmo (every joint draws its own circle or rail with a diamond handle at each bound, hollow until set; Alt + click a handle to drag it to a limit or type one exactly; Alt + click the body to select it; Stop/Unstop/Remove Joint from Edit > Joint or the right-click menu); the bottom-centre island (diegetic design per the owner, 2026-11-24: a small Motion Kit `DynamicIsland`-style pill, shown only while a Hinge/Slide tool is active or a joint is selected, with each set bound as a typed field to correct exactly and a Remove Joint button — nothing else); and MCP (`list_joints`, `add_joint`, `remove_joint`). Shapes & Placement resumes now that this part is done. Tolerance modifier/profiles, Fit Helper/Check Fit, Ball/Fixed and Sweep Motion Range are later parts, in PLAN 1.15's own order
