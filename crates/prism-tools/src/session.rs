@@ -1093,6 +1093,29 @@ impl Session {
             self.dirty = true;
         }
     }
+    /// Start or stop the modeling recorder (brief 60): never on unless
+    /// asked.
+    pub fn record_modeling(&mut self, on: bool) {
+        if on {
+            self.doc.start_recording();
+        } else {
+            self.doc.stop_recording();
+        }
+        self.dirty = true;
+    }
+
+    /// Whether the modeling recorder is on.
+    pub fn modeling_recording_on(&self) -> bool {
+        self.doc.is_recording()
+    }
+
+    /// How many steps the modeling recorder holds.
+    pub fn modeling_steps(&self) -> usize {
+        self.doc
+            .recording()
+            .map_or(0, prism_doc::recorder::Recording::len)
+    }
+
     /// Changes whenever the model does.
     pub fn version(&self) -> u64 {
         self.version
@@ -1567,6 +1590,8 @@ impl Session {
         if let Some(r) = &mut self.recording {
             r.events.push(e.clone());
         }
+        // Steps the modeling recorder keeps carry this event's time.
+        self.doc.set_time(e.t);
         let resp = self.handle_input(e);
         self.detail_after(e.t);
         if self.recording.is_some() {

@@ -292,6 +292,18 @@ impl Viewport {
 
     /// An action from the menus, dock, keys or search.
     pub fn action(&mut self, id: &str, chrome: &mut Chrome) {
+        if id == "rec.model" {
+            // The modeling recorder (brief 60): Start/Stop.
+            let on = !self.session.modeling_recording_on();
+            self.session.record_modeling(on);
+            chrome.status_note(if on {
+                "Recording modeling: every edit is kept until you press Record again.".into()
+            } else {
+                let n = self.session.modeling_steps();
+                format!("Stopped recording modeling ({n} steps so far).")
+            });
+            return;
+        }
         if id == "help.record" {
             if self.session.is_recording() {
                 if let Some(json) = self.session.stop_recording() {

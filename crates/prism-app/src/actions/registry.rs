@@ -171,7 +171,9 @@ const EVENTS: [&str; 8] = [
     "cmd:shadow",
 ];
 /// Settings that show a check mark while on.
-const TOGGLES: [&str; 28] = [
+const TOGGLES: [&str; 29] = [
+    // The modeling recorder (brief 60): ticked while recording.
+    "rec.model",
     "view.effects",
     "view.smart",
     "view.hidden",
@@ -209,6 +211,7 @@ fn run_of(id: &str, proto_run: &str) -> Run {
         Run::Command
     } else if id.starts_with("help.scene.")
         || id == "help.record"
+        || id == "rec.model"
         || id == "view.guides"
         // View Settings: the toggles are handled by the session.
         || prism_view::view_style::TOGGLES.contains(&id)

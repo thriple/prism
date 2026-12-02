@@ -14,6 +14,7 @@ mod joints;
 mod live_features;
 mod materials;
 mod model_axes;
+mod recorder;
 mod round_edges;
 mod sections;
 mod shell;

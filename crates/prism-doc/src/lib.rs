@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 pub mod assembly;
 pub mod image;
 pub mod material;
+pub mod recorder;
 pub mod stack;
 
 pub use assembly::{
@@ -2059,6 +2060,10 @@ pub struct Document {
     /// the document changed since it was saved.
     #[serde(default)]
     revision: u64,
+    /// The modeling recorder, while it is on or holds a recording (brief
+    /// 60): never saved with the document, never compared.
+    #[serde(skip)]
+    recorder: recorder::Slot,
 }
 
 impl Document {
@@ -2139,6 +2144,9 @@ impl Document {
             self.asm = before;
             return false;
         }
+        if self.is_recording() {
+            self.record_run(&command);
+        }
         self.done.push(Step {
             command,
             before,
@@ -2216,6 +2224,7 @@ impl Document {
         self.asm.keep_counters_from(&now);
         self.undone.push(step);
         self.revision += 1;
+        self.record_jump(true);
         true
     }
 
@@ -2227,6 +2236,7 @@ impl Document {
         self.asm.keep_counters_from(&now);
         self.done.push(step);
         self.revision += 1;
+        self.record_jump(false);
         true
     }
 

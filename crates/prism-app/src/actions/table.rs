@@ -1716,6 +1716,13 @@ pub const ACTIONS: &[RawAction] = &[
         when: "",
     },
     RawAction {
+        id: "rec.model",
+        name: "Record Modeling",
+        key: "",
+        proto_run: "",
+        when: "",
+    },
+    RawAction {
         id: "help.record",
         name: "Record Session",
         key: "",
@@ -1816,6 +1823,8 @@ pub const MENUBAR: &[(&str, &[Item])] = &[
             Item::Action("file.open"),
             Item::Action("file.save"),
             Item::Action("file.saveas"),
+            Item::Separator,
+            Item::Action("rec.model"),
             Item::Separator,
             Item::Action("file.import"),
             Item::Sub(

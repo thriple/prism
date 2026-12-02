@@ -158,6 +158,8 @@ pub mod size {
     pub const BUTTON_HEIGHT: f32 = 44.0;
     pub const BUTTON_PAD_X: f32 = 26.0;
     pub const TOGGLE: [f32; 2] = [64.0, 34.0];
+    /// The red dot by Record while it records (brief 60).
+    pub const RECORD_DOT: f32 = 5.0;
     pub const TOGGLE_PAD: f32 = 4.0;
     pub const TOGGLE_DOT: f32 = 6.0;
     pub const SLIDER_WIDTH: f32 = 256.0;

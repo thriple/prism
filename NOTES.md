@@ -5630,3 +5630,9 @@ Left / to watch:
 ## Modeling recorder (brief 60), planned 2026-12-02
 
 The owner asked for a recorder of edits only (geometry and materials), thousands of steps, played back at any speed with camera paths and a keyframed sun. Plan in `docs/briefs/60-modeling-recorder.md`: a separate `name.prismrec` file of commands plus keyframes every ~200 steps (checked on replay, so recordings never drift), seven parts. Waiting for the owner's go-ahead and answers to its six open questions.
+
+### Brief 60 progress (2026-12-02, evening)
+
+- **Step 0 built:** the top right corner of the menu bar holds the Record toggle (action `rec.model`, "Record Modeling", also in the File menu; a red dot beside it while recording) and the Effects toggle beside it. The old "Greyed items are not built yet" note there is gone. Checked in the app under Xvfb: both toggles show, Record turns on and shows its dot.
+- **Part 1 built:** `prism-doc/src/recorder.rs`. The document carries a recorder slot (not saved, not compared). `run`/`run_built`, `undo` and `redo` report to it while it records. Steps are `Run` (command, silent flag, time), `Jump` (undo/redo to an earlier state) and `Whole` (undo back past Start: the document as it became). A copy of the document every 200 steps. `Segment::at(n)` gives any state; `check()` replays and compares with the copies. The session stamps each event's time on the document.
+- Not yet: the `.prismrec` file (Part 2): until then a recording lives in memory and is lost when the document closes.

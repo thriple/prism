@@ -604,6 +604,7 @@ impl App {
                 .session
                 .set_effects_length(chrome.prefs.effects_length);
             chrome.set_on("view.effects", chrome.prefs.effects);
+            chrome.set_on("rec.model", viewport.session.modeling_recording_on());
             chrome.tolerance = crate::prefs::tolerance_text(viewport.session.scene().tol.dist);
             let status = viewport.status();
             chrome.set_hint(status.hint, status.warn);

@@ -358,13 +358,7 @@ fn top_bar(chrome: &mut Chrome, ctx: &Context, rect: Rect) {
                 color::INK,
             );
             x = title.right() + size::TOP_BAR_PAD;
-            ui.painter().text(
-                pos2(bar.right() - size::TOP_BAR_PAD, bar.center().y),
-                Align2::RIGHT_CENTER,
-                "Greyed items are not built yet",
-                theme::body(),
-                color::MUTED,
-            );
+            corner_toggles(chrome, ui, bar);
 
             let open_bar = match &chrome.menu {
                 Some(OpenMenu {
@@ -418,28 +412,70 @@ fn top_bar(chrome: &mut Chrome, ctx: &Context, rect: Rect) {
                 }
                 titles.push(BarTitle { rect: r });
             }
-            effects_toggle(chrome, ui, x, bar.center().y);
             ctx.data_mut(|d| d.insert_temp(Id::unique("menu-bar-titles"), titles));
         });
 }
 
-/// View > Effects in the menu bar, after Help (brief 47): the kit's switch.
-/// It runs the same action as the menu.
-fn effects_toggle(chrome: &mut Chrome, ui: &mut egui::Ui, x: f32, y: f32) {
-    let mut on = chrome.is_on("view.effects");
-    let label = ui
+/// The top right corner of the menu bar (brief 60, the owner's layout):
+/// Record Modeling in the corner, red while it records, and View > Effects
+/// beside it. Each runs the same action as its menu.
+fn corner_toggles(chrome: &mut Chrome, ui: &mut egui::Ui, bar: Rect) {
+    let y = bar.center().y;
+    let right = bar.right() - size::TOP_BAR_PAD;
+    let recording = chrome.is_on("rec.model");
+    let r = soft_switch(
+        chrome,
+        ui,
+        right,
+        y,
+        "rec.model",
+        "Record",
+        "Record Modeling: keeps every edit you make, to play back as a timelapse. \
+         Off until you press it; press again to stop.",
+    );
+    // A red dot before it while recording.
+    let dot = r.left() - size::ROW_GAP;
+    if recording {
+        ui.painter()
+            .circle_filled(pos2(dot, y), size::RECORD_DOT, color::WARN);
+    }
+    soft_switch(
+        chrome,
+        ui,
+        dot - size::RECORD_DOT - size::TOP_BAR_PAD,
+        y,
+        "view.effects",
+        "Effects",
+        "Effects: a short line animation when an edit finishes",
+    );
+}
+
+/// The kit's switch for action `id`, its right end at `right`: returns
+/// where it went.
+fn soft_switch(
+    chrome: &mut Chrome,
+    ui: &mut egui::Ui,
+    right: f32,
+    y: f32,
+    id: &'static str,
+    label: &str,
+    hover: &str,
+) -> Rect {
+    let mut on = chrome.is_on(id);
+    let galley = ui
         .painter()
-        .layout_no_wrap("Effects".to_owned(), theme::body(), color::INK);
+        .layout_no_wrap(label.to_owned(), theme::body(), color::INK);
     let [w, h] = size::TOGGLE;
-    let width = label.size().x + size::ROW_GAP * 1.6 + w;
-    let r = Rect::from_min_size(pos2(x, y - h * 0.5), vec2(width, h));
+    let width = galley.size().x + size::ROW_GAP * 1.6 + w;
+    let r = Rect::from_min_size(pos2(right - width, y - h * 0.5), vec2(width, h));
     let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(r));
     let resp = inner
-        .add(SoftToggle::new(&mut on, "Effects"))
-        .on_hover_text("Effects: a short line animation when an edit finishes");
+        .add(SoftToggle::new(&mut on, label))
+        .on_hover_text(hover);
     if resp.changed() {
-        chrome.run("view.effects", super::Source::Menu);
+        chrome.run(id, super::Source::Menu);
     }
+    r
 }
 
 /// A dark pill with white text (feel test `pill(`): its left middle at `at`.
