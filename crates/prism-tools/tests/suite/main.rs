@@ -13,6 +13,7 @@ mod owner_session_7;
 mod probe30;
 mod replay_time;
 mod session;
+mod slow_cases;
 mod solids;
 mod timing;
 mod turned;

@@ -447,6 +447,7 @@ impl Session {
 
     fn push_drag(&mut self, s: DVec2, view: &View) {
         let inferred = self.push_inferred();
+        let units = self.number.units;
         let Some(EditOp::Push {
             face,
             p0,
@@ -534,6 +535,14 @@ impl Session {
             && a.distance(b) < PUSH_ZERO
         {
             t = 0.0;
+        }
+        // Nothing snapped: the distance rounds to the step the zoom gives
+        // there (DECISIONS #51).
+        if snap.is_none()
+            && let Some((_, depth)) = view.to_screen(*p0 + *n * t)
+        {
+            let step = crate::units::nice_step(view.units_per_px(depth), units);
+            t = crate::units::round_to(t, step);
         }
         *d = t;
         self.stop_at_faces();

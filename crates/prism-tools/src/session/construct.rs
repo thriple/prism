@@ -101,6 +101,7 @@ impl Session {
     // ---------- Offset ----------
 
     pub(super) fn offset_hover(&mut self, s: DVec2, view: &View) {
+        let units = self.number.units;
         if let Some(EditOp::Offset {
             face,
             origin,
@@ -138,6 +139,10 @@ impl Session {
             let px = view.to_screen(p).map_or(0.0, |(_, z)| view.units_per_px(z));
             if dd.abs() < OFFSET_ZERO * px {
                 dd = 0.0;
+            }
+            // A free cursor rounds to the step the zoom gives (DECISIONS #51).
+            if snapped.is_none() {
+                dd = crate::units::round_to(dd, crate::units::nice_step(px, units));
             }
             *d = dd;
             *at = p;

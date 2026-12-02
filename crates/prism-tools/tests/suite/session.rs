@@ -11464,3 +11464,108 @@ fn unfold_lays_the_net_beside_the_part_and_leaves_the_part() {
     let pm = &asm.def(asm.root().instances[&part].def).unwrap().model;
     assert_eq!(pm.face_count(), 6);
 }
+
+// ---------- Freehand steps that follow the zoom (DECISIONS #51) ----------
+
+/// The step the session rounds to at `p` in the driver's view.
+fn step_at(d: &Driver, p: DVec3) -> f64 {
+    let view = d.s.view();
+    let (_, depth) = view.to_screen(p).expect("in front");
+    prism_tools::units::nice_step(view.units_per_px(depth), d.s.number.units)
+}
+
+fn whole(v: f64, step: f64) -> bool {
+    let k = v / step;
+    (k - k.round()).abs() < 1e-6
+}
+
+#[test]
+fn a_freehand_line_rounds_to_a_step_that_follows_the_zoom() {
+    let mut steps = Vec::new();
+    for eye in [DVec3::new(3.0, -40.0, 45.0), DVec3::new(2.0, 1.0, 2.0)] {
+        let mut d = Driver::empty();
+        d.look(Camera {
+            eye,
+            target: DVec3::new(1.5, 2.5, 0.0),
+        });
+        let a = DVec3::new(1.1234, 2.2345, 0.0);
+        let b = DVec3::new(1.8765, 2.7654, 0.0);
+        let step = step_at(&d, a);
+        d.tool(LINE);
+        d.click(a);
+        d.click(b);
+        let m = d.s.model();
+        let (_, e) = m.edges().next().expect("a line");
+        let (p, q) = (m.vertex(e.a), m.vertex(e.b));
+        assert!(
+            whole(p.x, step) && whole(p.y, step),
+            "the first point lands on the step {step}: {p:?}"
+        );
+        assert!(
+            whole(p.distance(q), step),
+            "the length is whole steps of {step}: {}",
+            p.distance(q)
+        );
+        steps.push(step);
+    }
+    assert!(
+        steps[0] > steps[1] * 10.0,
+        "zoomed out, bigger steps: {steps:?}"
+    );
+}
+
+#[test]
+fn a_freehand_rectangle_rounds_each_side() {
+    let mut d = Driver::empty();
+    let step = step_at(&d, DVec3::new(1.0, 1.0, 0.0));
+    rect_on_ground(&mut d, 0.3137, 0.4242, 2.0771, 1.6123);
+    let (lo, hi) = d.s.model().bbox().expect("a rectangle");
+    assert!(
+        whole(hi.x - lo.x, step) && whole(hi.y - lo.y, step),
+        "{lo:?} {hi:?} {step}"
+    );
+}
+
+#[test]
+fn typed_and_snapped_lengths_stay_exact() {
+    let mut d = Driver::empty();
+    d.tool(LINE);
+    d.click(DVec3::new(1.0, 1.0, 0.0));
+    d.hover(DVec3::new(2.0, 1.3, 0.0));
+    d.typed("1.2345");
+    let m = d.s.model();
+    let (_, e) = m.edges().next().expect("a line");
+    let (a, b) = (m.vertex(e.a), m.vertex(e.b));
+    assert!((a.distance(b) - 1.2345).abs() < 1e-9, "typed stays exact");
+    // A new line from the typed line's free end starts exactly there.
+    let end = if a.distance(DVec3::new(1.0, 1.0, 0.0)) < 1e-9 {
+        b
+    } else {
+        a
+    };
+    d.send(Input::Key { key: Key::Escape });
+    d.click(end);
+    d.click(DVec3::new(3.0, 3.0, 0.0));
+    let m = d.s.model();
+    assert!(
+        m.vertices().any(|(_, p)| p == end) && m.edge_count() == 2,
+        "the snapped end is shared exactly"
+    );
+}
+
+#[test]
+fn a_freehand_push_pull_rounds_its_distance() {
+    let mut d = Driver::empty();
+    rect_on_ground(&mut d, 0.0, 0.0, 2.0, 2.0);
+    d.tool(PUSH);
+    d.click(DVec3::new(1.0, 1.0, 0.0));
+    let top = DVec3::new(1.0, 1.0, 0.7311);
+    let step = step_at(&d, top);
+    d.click(top);
+    let (lo, hi) = d.s.model().bbox().expect("a box");
+    assert!(
+        whole(hi.z - lo.z, step) && hi.z > lo.z,
+        "{} {step}",
+        hi.z - lo.z
+    );
+}

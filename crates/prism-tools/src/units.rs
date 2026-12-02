@@ -303,6 +303,49 @@ impl NumberFormat {
     }
 }
 
+/// The fewest pixels a freehand step covers (DECISIONS #51).
+pub const STEP_PX: f64 = 3.0;
+
+/// The step a freehand length rounds to where one pixel is `per_px`
+/// metres (DECISIONS #51): the smallest 1, 2 or 5 times a power of ten of
+/// the display unit that covers [`STEP_PX`] pixels, never finer than the
+/// display decimals show. Feet and inches count in inches below 10 inches
+/// and in feet from there.
+pub fn nice_step(per_px: f64, units: DisplayUnits) -> f64 {
+    let unit = units.length.metres();
+    let finest = 10f64.powi(-i32::from(
+        units.decimals.min(prism_math::units::MAX_DECIMALS),
+    ));
+    let want = (per_px * STEP_PX / unit).max(finest);
+    if !want.is_finite() {
+        return finest * unit;
+    }
+    let mut step = nice_at_least(want);
+    if units.length == LengthUnit::FeetInches && step >= 10.0 {
+        step = 12.0 * nice_at_least(want / 12.0);
+    }
+    step * unit
+}
+
+/// The smallest of 1, 2 and 5 times a power of ten that is at least `x`.
+fn nice_at_least(x: f64) -> f64 {
+    let p = 10f64.powf(x.log10().floor());
+    [1.0, 2.0, 5.0, 10.0]
+        .into_iter()
+        .map(|m| m * p)
+        .find(|s| *s >= x * (1.0 - 1e-9))
+        .unwrap_or(10.0 * p)
+}
+
+/// `v` rounded to a whole number of `step`s.
+pub fn round_to(v: f64, step: f64) -> f64 {
+    if step > 0.0 {
+        (v / step).round() * step
+    } else {
+        v
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -433,5 +476,34 @@ mod tests {
         assert!(close(DOT.length("1/2in"), 0.0127));
         assert!(close(DOT.length("-1' 1/2"), -(12.5 * 0.0254)));
         assert_eq!(DOT.length("1/0\""), None);
+    }
+    #[test]
+    fn a_freehand_step_covers_three_pixels_in_nice_numbers() {
+        let m = DisplayUnits {
+            length: LengthUnit::Metres,
+            decimals: 3,
+        };
+        // Zoomed out, 0.1 m a pixel: 0.3 m wanted, 0.5 m given.
+        assert!((nice_step(0.1, m) - 0.5).abs() < 1e-12);
+        // 0.06 m a pixel: 0.18 m wanted, 0.2 m given.
+        assert!((nice_step(0.06, m) - 0.2).abs() < 1e-12);
+        // Zoomed far in: never finer than the three decimals show.
+        assert!((nice_step(1e-6, m) - 0.001).abs() < 1e-12);
+        let mm = DisplayUnits {
+            length: LengthUnit::Millimetres,
+            decimals: 1,
+        };
+        assert!((nice_step(1e-6, mm) - 1e-4).abs() < 1e-15, "0.1 mm");
+        let ft = DisplayUnits {
+            length: LengthUnit::FeetInches,
+            decimals: 2,
+        };
+        // 1 inch a pixel: 3 inches wanted, 5 inches given.
+        assert!((nice_step(0.0254, ft) - 5.0 * 0.0254).abs() < 1e-12);
+        // 3 inches a pixel: 9 inches wanted, one foot given.
+        assert!((nice_step(3.0 * 0.0254, ft) - 0.3048).abs() < 1e-12);
+        // 3 feet a pixel: 9 feet wanted, ten feet given.
+        assert!((nice_step(0.9144, ft) - 3.048).abs() < 1e-9);
+        assert!((round_to(1.26, 0.5) - 1.5).abs() < 1e-12);
     }
 }

@@ -5593,3 +5593,7 @@ Asked how Fusion 360 and Onshape stay smooth in a browser. What they do that Pri
 Planned in `docs/briefs/59-view-scaled-drawing.md` (2026-12-02), with two speed items folded in: previews built beside the window, and drawing detail that follows the view. Brief 58 pauses at step 3 until it is done.
 
 Owner: "a rectangle being drawn doesn't need draw precision to a thousandth of an inch if the view is showing in tens of feet... If I want actual precision, I'll type it in." Prism today places freehand points exactly where the cursor ray lands, at any zoom, and draws curves with a fixed 128 segments per turn whatever the distance. Proposed (not started; the owner will say when to plan it): freehand points and lengths round to a "nice" step (1, 2 or 5 × a power of ten in the document's unit) a few pixels wide at the current zoom; snaps to geometry stay exact; typed values stay exact; the measurement box shows the rounded value. Record the rule in DECISIONS when planned. The on-screen side (looser triangles far away) is the later performance chunk above.
+
+## Next speed chunk: Push/Pull that looks only near its face (2026-12-02)
+
+Brief 59's timings: one Push/Pull on the 15,000-face Large Scene takes 716 ms, and the preview runs it on every pointer move. It copies the whole model (to back out of a rare bad case) and walks every face and edge more than once (`edges_with_faces`, `edge_faces`, the ids before, `Swept::of`). Most of that could look only at faces whose boxes touch the swept block. Not started; outside brief 59.

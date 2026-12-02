@@ -63,6 +63,7 @@ mod shapes;
 mod shelling;
 mod smart;
 mod solids;
+mod steps;
 mod surfacing;
 mod texpos;
 mod texting;
@@ -2482,6 +2483,13 @@ impl Session {
                 self.timings.infer_ms = (f() - t0) * 1e3;
             }
             self.snap_to_grid(&mut i, s, &view);
+            // A rectangle rounds its sides, not its diagonal (below).
+            let rect_step = if self.rect.is_some() {
+                self.step_at(&view, i.point).filter(|_| steps::freehand(&i))
+            } else {
+                self.round_freehand(&mut i, &view, ctx.start);
+                None
+            };
             if let Some(r) = &mut self.rect {
                 // A snapped point is used where it is: off the first plane,
                 // the rectangle stands up toward it; back on it otherwise.
@@ -2497,6 +2505,10 @@ impl Session {
                 let d = q - r.start;
                 r.du = d.dot(r.u);
                 r.dv = d.dot(r.v);
+                if let Some(step) = rect_step {
+                    r.du = crate::units::round_to(r.du, step);
+                    r.dv = crate::units::round_to(r.dv, step);
+                }
             }
             if self.inference.as_ref() != Some(&i) {
                 self.inference = Some(i);

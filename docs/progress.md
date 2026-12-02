@@ -126,6 +126,28 @@ Step 2 started (2026-12-01): a round follows its corner line on through tangent 
 
 **Planned, brief 58.** 5 steps: one cross-section curve; groups solved at once with run-on past edges (DECISIONS #49); corners by the rolling ball or a fitted patch; the tool (too-big sizes refused while the tool stays live, #45); switch over after the owner looks at the new pictures
 
+## Drawing that follows the view (brief 59, side quest)
+
+**Part 0, timings (2026-12-02),** native release build, the session's own time per pointer move (`prism-tools` test `slow_cases`, run by hand; the GPU's time is not counted):
+
+| Case | Per move |
+|---|---|
+| Orbit, any scene | under 0.1 ms |
+| Push/Pull drag, Large Scene (15,000 faces) | 1,200 ms: the pull itself 716, the scene drawn again 55, its limit 8, the copy 12 |
+| Push/Pull drag, 400 cylinders (1,600 faces, 203,000 triangles) | 400 ms: the pull 206, the scene 145 |
+| Fillet drag, owner's session 22 | median under 0.1 ms, slowest 359 ms |
+
+What they say:
+- **The pull itself grows with the whole model, not with the face.** It copies the model and walks every face and edge more than once. Making it look only near the face is the biggest single win. It is outside this brief, so it is noted in NOTES as the next speed chunk.
+- **Previews beside the window (Part B)** take the 1.2 s off the frame. The pointer, snap marker and measurement box stay live while the pull catches up.
+- **Drawing detail (Part C)** is most of the scene time with many curves: 508 triangles per cylinder, whatever its size on screen.
+
+**Part A built (2026-12-02):** freehand points and lengths round to a step that follows the zoom (DECISIONS #51).
+- What rounds: lines, the sides of rectangles, radii, and Push/Pull, Move and Offset distances.
+- A first point rounds in its plane.
+- A lock to an axis through the start keeps its direction and rounds its length.
+- Snaps, typed values and the grid stay exact.
+
 ## Fit & Mechanisms
 
 **Moved up ahead of Shapes & Placement's last two parts** (owner, 2026-11-24; needs doors, wheels and shock absorbers for Beverly vehicles). Brief 53, part 1 (Hinge and Slide) **built**: the data layer (a `Joint` document object in `prism-doc`, undoable, pruned when either part it names is gone; `joints.json`, file schema 19); the Hinge and Slide tools (click two parts, then an edge, a hole/cylinder axis, or a face to set the axis, with a live preview; Esc starts over); Rotate and Move picking up a joint on the one part selected (Rotate about a Hinge's own axis, Move kept along a Slide's), clamped to its limit, dragged or typed; the gizmo (every joint draws its own circle or rail with a diamond handle at each bound, hollow until set; Alt + click a handle to drag it to a limit or type one exactly; Alt + click the body to select it; Stop/Unstop/Remove Joint from Edit > Joint or the right-click menu); the bottom-centre island (diegetic design per the owner, 2026-11-24: a small Motion Kit `DynamicIsland`-style pill, shown only while a Hinge/Slide tool is active or a joint is selected, with each set bound as a typed field to correct exactly and a Remove Joint button — nothing else); and MCP (`list_joints`, `add_joint`, `remove_joint`). Shapes & Placement resumes now that this part is done. Tolerance modifier/profiles, Fit Helper/Check Fit, Ball/Fixed and Sweep Motion Range are later parts, in PLAN 1.15's own order
