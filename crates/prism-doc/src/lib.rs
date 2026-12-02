@@ -2095,6 +2095,38 @@ impl Document {
     pub fn run(&mut self, command: Command) -> bool {
         let before = self.asm.clone();
         command.apply_in(&mut self.asm, ROOT);
+        self.finish_run(command, before)
+    }
+
+    /// [`Document::run`] for a command already run on a copy of the top
+    /// level's model, `built` being that copy afterwards (a preview built
+    /// beside the window, brief 59 Part B): the step is recorded as if run
+    /// here, without running it again. Only for Push/Pull, Offset, Move,
+    /// Rotate and Scale of the top level's own geometry, on a body with no
+    /// live features (then running it is exactly `command.apply` on that
+    /// model); anything else is run as usual.
+    pub fn run_built(&mut self, command: Command, built: Model) -> bool {
+        let plain = matches!(
+            command,
+            Command::PushPull { .. }
+                | Command::Offset { .. }
+                | Command::Translate { .. }
+                | Command::Rotate { .. }
+                | Command::Scale { .. }
+        ) && !command.locked_in(&self.asm)
+            && self.asm.def(ROOT).is_some_and(|d| d.stack.is_none());
+        if !plain {
+            return self.run(command);
+        }
+        let before = self.asm.clone();
+        if let Some(d) = self.asm.def_mut_live(ROOT) {
+            d.model = built;
+        }
+        self.finish_run(command, before)
+    }
+
+    /// The rest of a run, after the command changed the geometry.
+    fn finish_run(&mut self, command: Command, before: Assembly) -> bool {
         self.asm.refresh_wheels(&before);
         self.asm.part_crossed_curves(&before);
         self.asm.follow_dimensions();

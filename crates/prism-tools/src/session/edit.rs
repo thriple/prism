@@ -690,42 +690,60 @@ impl Session {
             }
             _ => None,
         };
-        // Built from a copy, beside the window in the app (brief 59 Part B).
-        let job: Option<Box<dyn FnOnce() -> Option<Model> + Send>> = match &self.edit {
+        // Built from a copy, beside the window in the app (brief 59 Part B),
+        // with the command letting go would run when it is exactly that.
+        type Job = Box<dyn FnOnce() -> Option<Model> + Send>;
+        let job: Option<(Option<Command>, Job)> = match &self.edit {
             Some(EditOp::Push {
                 face, d, new_loop, ..
             }) => {
                 let (mut m, face, d, new_loop) = (base.clone(), *face, *d, *new_loop);
-                Some(Box::new(move || {
-                    if d.abs() > 0.0 {
-                        prism_ops::push_pull(&mut m, face, d, new_loop);
-                    }
-                    Some(m)
-                }))
+                let c = (d.abs() > 0.0).then_some(Command::PushPull {
+                    face,
+                    distance: d,
+                    new_loop,
+                });
+                Some((
+                    c,
+                    Box::new(move || {
+                        if d.abs() > 0.0 {
+                            prism_ops::push_pull(&mut m, face, d, new_loop);
+                        }
+                        Some(m)
+                    }) as Job,
+                ))
             }
             Some(EditOp::Offset { face, d, .. }) => {
                 let (mut m, face, d) = (base.clone(), *face, *d);
-                Some(Box::new(move || {
-                    if d.abs() > 0.0 {
-                        prism_ops::offset::offset(&mut m, face, d);
-                    }
-                    Some(m)
-                }))
+                let c = (d.abs() > 0.0).then_some(Command::Offset { face, distance: d });
+                Some((
+                    c,
+                    Box::new(move || {
+                        if d.abs() > 0.0 {
+                            prism_ops::offset::offset(&mut m, face, d);
+                        }
+                        Some(m)
+                    }) as Job,
+                ))
             }
             Some(e @ (EditOp::Move { .. } | EditOp::Rotate { .. } | EditOp::Scale { .. })) => {
                 self.transform_command(e).map(|c| {
                     let mut m = base.clone();
-                    Box::new(move || {
-                        c.apply(&mut m);
-                        Some(m)
-                    }) as Box<dyn FnOnce() -> Option<Model> + Send>
+                    let key = c.clone();
+                    (
+                        Some(key),
+                        Box::new(move || {
+                            c.apply(&mut m);
+                            Some(m)
+                        }) as Job,
+                    )
                 })
             }
             _ => None,
         };
         self.refused = refused;
         match job {
-            Some(job) => self.request_preview(job),
+            Some((commits_as, job)) => self.request_preview(commits_as, job),
             None => self.set_preview(None),
         }
         self.overlay_dirty = true;
@@ -1053,7 +1071,7 @@ impl Session {
         // A new loop is for one pull (owner, 2026-11-11: it stayed on
         // unseen and left faces behind).
         self.alt_loop = false;
-        if self.run(Command::PushPull {
+        if self.run_reusing(Command::PushPull {
             face,
             distance: d,
             new_loop,

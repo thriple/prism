@@ -152,7 +152,8 @@ What they say:
 - A tool asks for its preview as a job (a copy of the model and the tool's values, numbered); the session never runs a thread. Tests, replays and the web build run each job at once, as before.
 - The native app runs jobs on a thread of their own, one at a time; a newer request replaces the waiting one, and a result older than the one on screen, or from before the tool moved on (Esc, a commit, any model change), is dropped.
 - Moved first: Push/Pull, Offset, and Move / Rotate / Scale of loose geometry (the timing pass's slowest is Push/Pull).
-- Not yet: on release the final edit is still built in the frame (about 120 ms on the large scene now), without reusing a matching preview or a busy cursor; Fillet, Shell, Follow Me and the other tools' previews still build in the frame.
+- Step 2 (2026-12-02): letting go of a Push/Pull or Offset takes the model its preview on screen already built, when it is the same command on the same model (top level, no live features); otherwise it is built once. On the large scene that saves the pull's ~120 ms on release.
+- Not yet (before step 2): on release the final edit was still built in the frame (about 120 ms on the large scene now), without reusing a matching preview or a busy cursor; Fillet, Shell, Follow Me and the other tools' previews still build in the frame.
 
 ## Fit & Mechanisms
 

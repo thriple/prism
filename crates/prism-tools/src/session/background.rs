@@ -14,6 +14,7 @@
 //! and a result is shown only if it is newer than the one on screen and
 //! than anything the tool did since (a step ended, a preview cleared).
 
+use prism_doc::Command;
 use prism_topo::Model;
 use prism_view::Scene;
 
@@ -22,15 +23,16 @@ use super::Session;
 /// A preview to build: run it anywhere, and hand its result back.
 pub struct PreviewJob {
     seq: u64,
-    build: Box<dyn FnOnce() -> Option<Scene> + Send>,
+    build: Box<dyn FnOnce() -> Option<(Model, Scene)> + Send>,
 }
 
 impl PreviewJob {
     /// Build the preview (slow: run it off the frame).
     pub fn run(self) -> PreviewResult {
+        let built = (self.build)();
         PreviewResult {
             seq: self.seq,
-            scene: (self.build)(),
+            built,
         }
     }
 
@@ -52,7 +54,7 @@ impl std::fmt::Debug for PreviewJob {
 #[derive(Debug)]
 pub struct PreviewResult {
     seq: u64,
-    scene: Option<Scene>,
+    built: Option<(Model, Scene)>,
 }
 
 impl PreviewResult {
@@ -74,6 +76,13 @@ pub(super) struct Previews {
     shown: u64,
     /// The request waiting for the app to take it.
     waiting: Option<PreviewJob>,
+    /// What each request would commit as, by number, with the document's
+    /// revision it was made from (kept until its result comes back).
+    asked: std::collections::BTreeMap<u64, (Command, u64)>,
+    /// The preview on screen as a model, with the command it is the result
+    /// of and the revision it was made from: letting go of that same
+    /// command takes it instead of building it again.
+    built: Option<(Command, u64, Model)>,
 }
 
 impl Session {
@@ -100,26 +109,64 @@ impl Session {
     pub fn preview_done(&mut self, result: PreviewResult) -> bool {
         let p = &self.previews;
         if result.seq <= p.floor || result.seq <= p.shown {
+            self.previews.asked.remove(&result.seq);
             return false;
         }
         self.previews.shown = result.seq;
-        let scene = result.scene.map(|s| self.compose(s));
+        // Requests older than this one will never be shown.
+        let asked = self.previews.asked.remove(&result.seq);
+        self.previews.asked.retain(|k, _| *k > result.seq);
+        let (model, scene) = match result.built {
+            Some((m, s)) => (Some(m), Some(s)),
+            None => (None, None),
+        };
+        self.previews.built = asked.zip(model).map(|((c, rev), m)| (c, rev, m));
+        let scene = scene.map(|s| self.compose(s));
         self.show_preview_scene(scene);
         true
+    }
+
+    /// The model the preview on screen built for `c`, if it was made from
+    /// the document as it is now, at the top level: committing `c` can take
+    /// it instead of building it again.
+    pub(super) fn take_built(&mut self, c: &Command) -> Option<Model> {
+        let fresh = self.ctx.is_empty()
+            && self.work.is_none()
+            && self
+                .previews
+                .built
+                .as_ref()
+                .is_some_and(|(k, rev, _)| k == c && *rev == self.doc.revision());
+        if !fresh {
+            return None;
+        }
+        self.previews.built.take().map(|(_, _, m)| m)
     }
 
     /// Ask for the preview `make` builds from its own copy of the model
     /// (a tool's step in progress). Run at once unless previews run beside
     /// the window.
+    /// `commits_as` is the command letting go would run, when the preview
+    /// is exactly that command run on the document's model.
     pub(super) fn request_preview(
         &mut self,
+        commits_as: Option<Command>,
         make: impl FnOnce() -> Option<Model> + Send + 'static,
     ) {
         let guides = self.view.guides;
         self.previews.seq += 1;
+        if let Some(c) = commits_as {
+            let rev = self.doc.revision();
+            self.previews.asked.insert(self.previews.seq, (c, rev));
+        }
         let job = PreviewJob {
             seq: self.previews.seq,
-            build: Box::new(move || make().map(|m| Scene::build_with(&m, guides))),
+            build: Box::new(move || {
+                make().map(|m| {
+                    let scene = Scene::build_with(&m, guides);
+                    (m, scene)
+                })
+            }),
         };
         if self.previews.background {
             // Replaces any request still waiting.
@@ -135,5 +182,7 @@ impl Session {
     pub(super) fn forget_preview_jobs(&mut self) {
         self.previews.waiting = None;
         self.previews.floor = self.previews.seq;
+        self.previews.asked.clear();
+        self.previews.built = None;
     }
 }

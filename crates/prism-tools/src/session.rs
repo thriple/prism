@@ -1953,6 +1953,18 @@ impl Session {
     // ---------- the model ----------
 
     fn run(&mut self, c: Command) -> bool {
+        self.run_with(c, None)
+    }
+
+    /// [`Session::run`], taking the model the preview on screen already
+    /// built for `c` when it has one (letting go after a pull: brief 59
+    /// Part B), instead of building it again.
+    fn run_reusing(&mut self, c: Command) -> bool {
+        let built = self.take_built(&c);
+        self.run_with(c, built)
+    }
+
+    fn run_with(&mut self, c: Command, built: Option<Model>) -> bool {
         // Nothing changes a locked group: say so instead.
         if c.locked_in(self.doc.assembly()) {
             self.notice = Some(LOCKED);
@@ -1964,7 +1976,11 @@ impl Session {
         let kind = self.effect_kind(&c);
         let live = self.live_features();
         let asked = inspector::takes_features_off(&c);
-        if self.run_here(c) {
+        let changed = match built {
+            Some(m) => self.doc.run_built(c, m),
+            None => self.run_here(c),
+        };
+        if changed {
             // An edit of what a live feature made bakes it (said so).
             if !asked && self.live_features() < live {
                 self.notice = Some(inspector::FEATURE_BAKED);

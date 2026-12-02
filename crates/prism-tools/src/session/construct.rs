@@ -225,7 +225,7 @@ impl Session {
     }
 
     pub(super) fn commit_offset(&mut self, face: prism_topo::FaceId, d: f64) {
-        if self.run(Command::Offset { face, distance: d }) {
+        if self.run_reusing(Command::Offset { face, distance: d }) {
             self.last_offset = Some(d);
             self.last_op = Some(LastOp::Offset { face, d });
         }
