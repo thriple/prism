@@ -22,7 +22,19 @@ impl Session {
     /// The step a freehand length at `p` rounds to.
     pub(super) fn step_at(&self, view: &View, p: DVec3) -> Option<f64> {
         let (_, depth) = view.to_screen(p)?;
-        Some(nice_step(view.units_per_px(depth), self.number.units))
+        Some(nice_step(view.units_per_px(depth), self.step_units()?))
+    }
+
+    /// Turn the rounding of freehand input off or on (tests about other
+    /// things place exact points by clicking).
+    pub fn set_view_steps(&mut self, on: bool) {
+        self.view_steps = on;
+    }
+
+    /// The units steps are counted in, or None where input is not rounded
+    /// (a replay of a recording made before it).
+    pub(super) fn step_units(&self) -> Option<prism_math::DisplayUnits> {
+        self.view_steps.then_some(self.number.units)
     }
 
     /// Round a freehand point: its length from `start` when there is one

@@ -417,6 +417,11 @@ pub struct Recording {
     /// make them at once.
     #[serde(default)]
     pub jobs: bool,
+    /// Recorded since freehand input rounds to a step that follows the
+    /// zoom (DECISIONS #51): a replay rounds the same way. Older
+    /// recordings place points where the cursor was.
+    #[serde(default)]
+    pub steps: bool,
 }
 
 /// What a session holds besides the model that changes how inputs are
@@ -631,6 +636,9 @@ pub struct Session {
     /// Make a long edit all at once (replaying a recording made before
     /// edits could be made a piece at a time).
     sync_jobs: bool,
+    /// Whether freehand input rounds to the zoom's step (off only to
+    /// replay recordings made before it).
+    view_steps: bool,
     rim_cache: rims::RimCell,
     rim_drag: Option<rims::RimDrag>,
     /// A component just made, waiting for its name (brief 50 part 1).
@@ -970,6 +978,7 @@ impl Session {
             shell_handle: None,
             job: None,
             sync_jobs: false,
+            view_steps: true,
             rim_cache: std::cell::RefCell::new(None),
             rim_drag: None,
             naming: None,
@@ -1396,6 +1405,7 @@ impl Session {
                 clipboard: self.clipboard.as_deref().cloned(),
             }),
             jobs: true,
+            steps: self.view_steps,
         });
         self.rec_seen = (self.doc.revision(), self.doc.log().count());
         self.rec_view = Some(self.view_state());
@@ -1451,6 +1461,7 @@ impl Session {
         s.shell_size = r.shell_size;
         s.shell_outside = r.shell_outside;
         s.sync_jobs = !r.jobs;
+        s.view_steps = r.steps;
         if let Some(st) = &r.start {
             s.number = NumberFormat {
                 decimal: st.decimal,
@@ -2491,7 +2502,10 @@ impl Session {
                 // first point does: their lengths from each other mean
                 // nothing.
                 let start = ctx.start.filter(|_| self.tool != CURVE);
-                self.round_freehand(&mut i, &view, start);
+                // Angles and ratios keep their own steps.
+                if !matches!(self.tool.as_str(), ROTATE | SCALE | PROTRACTOR) {
+                    self.round_freehand(&mut i, &view, start);
+                }
                 None
             };
             if let Some(r) = &mut self.rect {

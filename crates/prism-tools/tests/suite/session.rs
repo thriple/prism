@@ -64,6 +64,7 @@ impl Driver {
             result_assembly: None,
             start: None,
             jobs: true,
+            steps: true,
         };
         let old = std::mem::replace(&mut self.s, Session::replay(&r));
         self.s.ease = false;
@@ -5002,6 +5003,7 @@ fn standard_views_and_parallel_projection_and_drawing_in_them() {
     // inference work in a parallel view).
     d.tool(LINE);
     act(&mut d, "edit.desel");
+    d.s.set_view_steps(false);
     d.click(DVec3::new(0.5, 0.0, 0.7));
     d.click(DVec3::new(1.5, 0.0, 1.3));
     key(&mut d, Key::Escape);
@@ -5109,6 +5111,7 @@ fn walk_steps_with_the_arrow_keys_and_takes_a_typed_eye_height() {
 fn a_rotated_rectangle_from_three_clicks_on_a_slant() {
     use prism_tools::session::RRECT;
     let mut d = Driver::empty();
+    d.s.set_view_steps(false);
     d.tool(RRECT);
     d.click(DVec3::ZERO);
     d.click(DVec3::new(2.0, 2.0, 0.0));
@@ -5539,6 +5542,7 @@ fn a_turned_group_faces_the_way_its_neighbour_does() {
 #[test]
 fn a_turned_group_matches_the_angle_of_a_neighbours_edge() {
     let (mut d, c) = row_of_groups(10.0);
+    d.s.set_view_steps(false);
     let deg = |a: f64| a.to_radians();
     // A triangle on the ground, away from the boxes: its longest side
     // along x, another at 37°.
@@ -5609,6 +5613,7 @@ fn a_moved_group_lines_up_with_a_neighbour_and_ctrl_u_turns_it_off() {
 
     // Off (View > Smart Guides): the cursor's point is kept.
     d.s.set_smart_guides(false);
+    d.s.set_view_steps(false);
     d.tool(SELECT);
     act(&mut d, "edit.desel");
     d.tool(MOVE);
@@ -7561,6 +7566,7 @@ fn snap_to_grid_lands_on_the_grid_only_when_on_and_near() {
     let mut d = Driver::empty();
     d.tool(LINE);
     // Off (the default): the point is where the cursor is.
+    d.s.set_view_steps(false);
     let near = DVec3::new(1.03, 2.04, 0.0);
     d.hover(near);
     let p = d.s.inference().expect("a point").point;
