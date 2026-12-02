@@ -14,7 +14,7 @@ Newest first. The older "Start here" below is history; its rules still hold unle
 
 **In progress: brief 59, "Drawing that follows the view"** (`docs/briefs/59-view-scaled-drawing.md`). A side quest the owner asked for; brief 58 is paused for it.
 - **Part 0 (timings):** done. The numbers are in `docs/progress.md` under "Drawing that follows the view". The by-hand test is `cargo test --release -p prism-tools --test suite slow_cases -- --ignored --nocapture`; set `PRISM_SLOW_FILE=<path>` to time a .prism file too.
-  - The owner's tread file was not in the timed run: it first opened as empty, because its geometry is all in groups. The harness is fixed but has not been run on it again. The file was only in the old session's scratchpad, so ask the owner for it.
+  - The owner's tread file was not in the timed run: it first opened as empty, because its geometry is all in groups. The harness is fixed but has not been run on it again. The owner sent the file again (2026-12-02): it is kept at `crates/prism-tools/tests/data/owner-tread-test.prism` (run with `PRISM_SLOW_FILE=crates/prism-tools/tests/data/owner-tread-test.prism`).
 - **Part A:** built and on `main`. Freehand points and lengths round to a 1/2/5 step covering 3 pixels, never finer than the display decimals (DECISIONS #51, decided).
   - Code: `prism-tools/src/units.rs` (`nice_step`, `round_to`) and `session/steps.rs` (`round_freehand`). It is called in `update_hover`; the rectangle rounds its sides; Push/Pull and Offset round in `push_drag` and `offset_hover`.
   - Exact: snaps, typed values, the grid snap, curved faces, and Rotate, Scale and Protractor.
