@@ -11670,3 +11670,111 @@ fn a_freehand_push_pull_rounds_its_distance() {
         hi.z - lo.z
     );
 }
+
+// ---------- drawing detail that follows the view (brief 59 Part C) ----------
+
+/// A cylinder of radius 1 standing on the origin, 1 tall.
+fn cylinder_doc() -> Document {
+    let mut m = prism_topo::Model::new();
+    let added = prism_ops::sticky::add_circle(&mut m, DVec3::ZERO, DVec3::Z, 1.0);
+    prism_ops::push_pull(&mut m, added.faces[0], 1.0, false);
+    Document::with_model(m)
+}
+
+fn detail_driver(eye: DVec3) -> Driver {
+    let mut d = Driver::new(cylinder_doc());
+    d.look(Camera {
+        eye,
+        target: DVec3::new(0.0, 0.0, 0.5),
+    });
+    d.s.set_view_detail(true);
+    d
+}
+
+fn root_detail(d: &Driver) -> usize {
+    d.s.drawn_detail()
+        .get(&prism_doc::ROOT)
+        .copied()
+        .expect("the cylinder has curves")
+}
+
+#[test]
+fn curves_are_drawn_finer_close_up_and_coarser_far_away() {
+    let near = root_detail(&detail_driver(DVec3::new(0.0, -4.0, 2.0)));
+    let far = root_detail(&detail_driver(DVec3::new(0.0, -400.0, 200.0)));
+    assert!(far >= 8 && near <= 1024, "{far} {near}");
+    assert!(near >= 4 * far, "close {near}, far {far}");
+    // The model is the same, whatever the view.
+    let m1 = detail_driver(DVec3::new(0.0, -4.0, 2.0)).s.model().clone();
+    let m2 = detail_driver(DVec3::new(0.0, -400.0, 200.0))
+        .s
+        .model()
+        .clone();
+    assert_eq!(m1, m2);
+    // Fewer drawn points far away.
+    let segs = |d: &Driver| d.s.scene().edges.iter().map(|e| e.mid.len()).sum::<usize>();
+    let (dn, df) = (
+        detail_driver(DVec3::new(0.0, -4.0, 2.0)),
+        detail_driver(DVec3::new(0.0, -400.0, 200.0)),
+    );
+    assert!(segs(&df) * 4 <= segs(&dn), "{} {}", segs(&df), segs(&dn));
+}
+
+#[test]
+fn detail_is_redrawn_only_once_the_view_is_still() {
+    let mut d = detail_driver(DVec3::new(0.0, -4.0, 2.0));
+    d.wait(0.5);
+    let close = root_detail(&d);
+    let dist = |d: &Driver| d.s.camera().eye.length();
+    let start = dist(&d);
+    // Zoom far out, a notch at a time.
+    let mut sign = -1.0;
+    for k in 0..40 {
+        d.send(Input::Wheel {
+            x: 500.0,
+            y: 350.0,
+            notches: sign,
+        });
+        if k == 0 && dist(&d) < start {
+            sign = 1.0;
+        }
+    }
+    assert!(
+        dist(&d) > 20.0 * start,
+        "zoomed out: {} from {start}, eye {:?}",
+        dist(&d),
+        d.s.camera()
+    );
+    assert_eq!(root_detail(&d), close, "nothing redrawn while zooming");
+    d.wait(0.05);
+    assert_eq!(root_detail(&d), close, "not still long enough yet");
+    d.wait(0.2);
+    assert!(
+        root_detail(&d) * 2 <= close,
+        "{} from {close}",
+        root_detail(&d)
+    );
+}
+
+#[test]
+fn snaps_on_a_coarsely_drawn_circle_stay_on_the_exact_circle() {
+    let mut d = detail_driver(DVec3::new(0.0, -60.0, 30.0));
+    assert!(root_detail(&d) <= 32, "coarse: {}", root_detail(&d));
+    d.tool(LINE);
+    // Just off the top rim, between drawn points.
+    for k in 0..12 {
+        let a = 0.1 + k as f64 * 0.5;
+        let p = DVec3::new(a.cos(), a.sin(), 1.0);
+        d.hover(p);
+        let Some(i) = d.s.inference() else { continue };
+        if matches!(
+            i.kind,
+            Kind::OnArc | Kind::Endpoint | Kind::Midpoint | Kind::Quadrant
+        ) {
+            let q = i.point;
+            let r = (q.x * q.x + q.y * q.y).sqrt();
+            assert!((r - 1.0).abs() < 1e-9, "{:?} at radius {r}", i.kind);
+            assert!((q.z - 1.0).abs() < 1e-9);
+        }
+    }
+}

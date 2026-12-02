@@ -206,6 +206,8 @@ impl Viewport {
         // Previews are built on a thread beside the window (brief 59 Part
         // B); the web build has no threads yet, so it builds them at once.
         session.set_background_previews(cfg!(not(target_arch = "wasm32")));
+        // Curves drawn as finely as their distance needs (brief 59 Part C).
+        session.set_view_detail(true);
         session.measure = Some(|| {
             web_time::Instant::now()
                 .duration_since(start())

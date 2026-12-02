@@ -251,3 +251,20 @@ fn push_pull_breakdown() {
         );
     }
 }
+
+/// Brief 59 Part C: the 400 cylinders' scene drawn at the fixed fineness
+/// and at what a far and a middle view need.
+#[test]
+#[ignore = "timing, run by hand"]
+fn scene_detail_breakdown() {
+    let m = circles(20).model().clone();
+    for n in [128, 64, 32, 16, 8] {
+        let t = Instant::now();
+        let s = prism_geom::with_per_turn(n, || Scene::build(&m));
+        let ms = t.elapsed().as_secs_f64() * 1e3;
+        println!(
+            "{n} per turn: scene {ms:.0} ms, {} triangles",
+            s.mesh.indices.len() / 3
+        );
+    }
+}

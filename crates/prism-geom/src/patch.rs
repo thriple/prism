@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex};
 use prism_math::{DAffine3, DVec2, DVec3};
 use serde::{Deserialize, Serialize};
 
-use crate::SEGMENTS_PER_TURN;
 use crate::nurbs::{H, Nurbs, basis, de_boor, knots_ok, span};
 
 /// A NURBS surface: a net of control points, `count[0]` along u by
@@ -576,7 +575,7 @@ impl NurbsSurface {
                     }
                     most = most.max(sum);
                 }
-                n = ((most / std::f64::consts::TAU * SEGMENTS_PER_TURN as f64).ceil() as usize)
+                n = ((most / std::f64::consts::TAU * crate::per_turn() as f64).ceil() as usize)
                     .clamp(2, 96);
             }
             for k in 1..=n {

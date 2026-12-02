@@ -37,6 +37,9 @@ struct Built {
     to_world: DAffine3,
     /// Wheels drawn as their game version (Show Game Version).
     game: Vec<prism_view::wheel::GameDraw>,
+    /// The segments per turn each object was drawn with, and the boxes
+    /// to look at again once the view settles (brief 59 Part C).
+    detail: super::detail::Needs,
 }
 
 /// A merged piece of the scene, kept for previews.
@@ -161,6 +164,7 @@ impl Session {
         self.pieces = b.pieces;
         self.scene = b.scene;
         self.game_draws = b.game;
+        (self.detail.used, self.detail.placed) = b.detail;
         self.set_pick_flags();
     }
 
@@ -185,12 +189,39 @@ impl Session {
             prism_ops::transform::affine(&mut m, &to_world);
             Some(m)
         };
+        let placed_all = if self.view.hidden {
+            asm.placed()
+        } else {
+            asm.placed_visible()
+        };
+        // Each object drawn as finely as its distance needs (brief 59 Part
+        // C): the top level, the open group, and each definition placed.
+        let own = work.as_ref().unwrap_or(&asm.root().model);
+        let mut objects: Vec<(prism_doc::DefId, &Model, DAffine3)> =
+            vec![(def, own, DAffine3::IDENTITY)];
+        if !self.ctx.is_empty() {
+            objects.push((ROOT, &asm.root().model, DAffine3::IDENTITY));
+        }
+        objects.extend(
+            placed_all
+                .iter()
+                .filter_map(|p| asm.def(p.def).map(|d| (p.def, &d.model, p.world))),
+        );
+        let (needs, boxes) = self.detail_needs(&objects);
+        let mut used = std::collections::BTreeMap::new();
+        let mut draw = |d: prism_doc::DefId, m: &Model, guides: bool| {
+            let n = self.detail_for(d, needs.get(&d).copied());
+            if needs.contains_key(&d) {
+                used.insert(d, n);
+            }
+            prism_geom::with_per_turn(n, || Scene::build_with(m, guides))
+        };
         let mut owners = Vec::new();
         let mut pieces = Vec::new();
         if !self.ctx.is_empty() {
             owners.push(Owner::Outside);
             pieces.push(Piece {
-                scene: Scene::build_with(&asm.root().model, false),
+                scene: draw(ROOT, &asm.root().model, false),
                 owner: 0,
                 faded: true,
             });
@@ -201,11 +232,6 @@ impl Session {
         // Hidden must be free (PLAN 1.14): hidden instances, and those on
         // hidden tags, are not built, so nothing draws, picks or snaps to
         // them, unless View > Hidden Geometry shows them as ghosts.
-        let placed_all = if self.view.hidden {
-            asm.placed()
-        } else {
-            asm.placed_visible()
-        };
         let mut game = Vec::new();
         for placed in placed_all {
             if placed.path == self.ctx {
@@ -253,11 +279,11 @@ impl Session {
             }
             let base = local
                 .entry(placed.def)
-                .or_insert_with(|| Scene::build_with(&d.model, false));
+                .or_insert_with(|| draw(placed.def, &d.model, false));
             let mut scene = base.placed(&placed.world).unwrap_or_else(|| {
                 let mut m = d.model.clone();
                 prism_ops::transform::affine(&mut m, &placed.world);
-                Scene::build_with(&m, false)
+                draw(placed.def, &m, false)
             });
             scene.set_inherited(group_paint(asm, &placed.path));
             pieces.push(Piece {
@@ -266,8 +292,12 @@ impl Session {
                 faded: hidden || (!inside && !sibling),
             });
         }
-        let mut scene =
-            Scene::build_with(work.as_ref().unwrap_or(&asm.root().model), self.view.guides);
+        let mut scene = draw(
+            def,
+            work.as_ref().unwrap_or(&asm.root().model),
+            self.view.guides,
+        );
+        drop(draw);
         dress(asm, &self.ctx, &mut scene);
         for p in &pieces {
             scene.merge(p.scene.clone(), p.owner, p.faded);
@@ -286,6 +316,7 @@ impl Session {
             work,
             to_world,
             game,
+            detail: (used, boxes),
         }
     }
 

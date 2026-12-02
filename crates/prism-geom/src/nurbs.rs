@@ -11,8 +11,6 @@ use std::sync::Arc;
 use prism_math::{DAffine3, DVec3, Plane, newell};
 use serde::{Deserialize, Serialize};
 
-use crate::SEGMENTS_PER_TURN;
-
 /// The highest degree a curve or surface may have.
 pub const MAX_DEGREE: usize = 7;
 
@@ -1045,7 +1043,7 @@ impl Nurbs {
         if self.degree == 1 {
             return spans.max(1);
         }
-        let by_turn = (self.turning(t0, t1) / std::f64::consts::TAU * SEGMENTS_PER_TURN as f64)
+        let by_turn = (self.turning(t0, t1) / std::f64::consts::TAU * crate::per_turn() as f64)
             .ceil() as usize;
         by_turn.clamp((spans * 2).max(2), 1024)
     }

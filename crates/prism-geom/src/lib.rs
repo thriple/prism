@@ -19,9 +19,63 @@ pub use nurbs::{MAX_DEGREE, Nurbs, Spline, knots_over, knots_over_corners};
 pub use patch::{NurbsSurface, Patch};
 pub use revolved::{Cone, Profile, Revolution, Sphere, Torus, axis_frame};
 
-/// Segments per full turn when an arc is drawn or used as a polygon. Fine
-/// enough for now; adaptive tessellation by screen error is part 4.
+/// Segments per full turn when an arc is drawn or used as a polygon: the
+/// fixed fineness every geometry step uses.
 pub const SEGMENTS_PER_TURN: usize = 128;
+
+/// The fewest and most segments per turn drawing may use (brief 59 Part C).
+pub const PER_TURN_RANGE: (usize, usize) = (8, 1024);
+
+thread_local! {
+    /// The segments per turn in use on this thread: [`SEGMENTS_PER_TURN`]
+    /// except inside [`with_per_turn`].
+    static PER_TURN: std::cell::Cell<usize> = const { std::cell::Cell::new(SEGMENTS_PER_TURN) };
+}
+
+/// The segments per turn arcs, circles and curves are cut into here and
+/// now: [`SEGMENTS_PER_TURN`] for geometry, another inside
+/// [`with_per_turn`] (drawing an object at the fineness its distance
+/// needs, brief 59 Part C).
+pub fn per_turn() -> usize {
+    PER_TURN.with(std::cell::Cell::get)
+}
+
+/// Run `f` with curves cut into `n` segments per turn (clamped to
+/// [`PER_TURN_RANGE`]), then put the fineness back. Only for drawing: the
+/// model is never built inside it, so geometry always uses the fixed
+/// fineness, and everything drawn inside uses the same one (shared edges
+/// stay shared, no cracks).
+pub fn with_per_turn<R>(n: usize, f: impl FnOnce() -> R) -> R {
+    struct Back(usize);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            PER_TURN.with(|c| c.set(self.0));
+        }
+    }
+    let _back = Back(per_turn());
+    PER_TURN.with(|c| c.set(n.clamp(PER_TURN_RANGE.0, PER_TURN_RANGE.1)));
+    f()
+}
+
+/// The segments per turn that keep a circle of `radius` within `chord` of
+/// its drawn polygon (the sag of each segment), clamped to
+/// [`PER_TURN_RANGE`].
+pub fn per_turn_for(chord: f64, radius: f64) -> usize {
+    let (lo, hi) = PER_TURN_RANGE;
+    let usable = |x: f64| x.is_finite() && x > 0.0;
+    if !usable(chord) || !usable(radius) {
+        return if chord > 0.0 { lo } else { hi };
+    }
+    if chord >= radius {
+        return lo;
+    }
+    // Each segment spans 2·acos(1 − chord/radius) of the turn.
+    let half = (1.0 - chord / radius).clamp(-1.0, 1.0).acos();
+    if half <= 0.0 {
+        return hi;
+    }
+    ((std::f64::consts::PI / half).ceil() as usize).clamp(lo, hi)
+}
 
 /// The curve an edge follows between its two vertices.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -298,7 +352,8 @@ impl Curve {
 
 /// How many even steps an arc of `sweep` radians is drawn with.
 pub fn segments(sweep: f64) -> usize {
-    ((sweep / TAU * SEGMENTS_PER_TURN as f64).ceil() as usize).clamp(2, SEGMENTS_PER_TURN)
+    let n = per_turn();
+    ((sweep / TAU * n as f64).ceil() as usize).clamp(2, n)
 }
 
 /// The scale of `m` if it scales evenly in every direction (a rigid motion
@@ -791,6 +846,26 @@ impl Surface {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn drawing_fineness_follows_the_chord_and_comes_back() {
+        // A circle of radius 1 within a hundredth: about 23 per turn.
+        let n = per_turn_for(0.01, 1.0);
+        assert!((20..=24).contains(&n), "{n}");
+        // The sag of each segment is within the chord asked.
+        let sag = 1.0 - (std::f64::consts::PI / n as f64).cos();
+        assert!(sag <= 0.01 + 1e-12, "{sag}");
+        // Clamped both ways.
+        assert_eq!(per_turn_for(10.0, 1.0), PER_TURN_RANGE.0);
+        assert_eq!(per_turn_for(1e-12, 1.0), PER_TURN_RANGE.1);
+        // Inside, everything is cut at that fineness; outside, the fixed one.
+        assert_eq!(segments(TAU), SEGMENTS_PER_TURN);
+        let inside = with_per_turn(16, || segments(TAU));
+        assert_eq!(inside, 16);
+        assert_eq!(per_turn(), SEGMENTS_PER_TURN, "put back");
+        let caught = std::panic::catch_unwind(|| with_per_turn(16, || panic!("x")));
+        assert!(caught.is_err());
+        assert_eq!(per_turn(), SEGMENTS_PER_TURN, "put back after a panic too");
+    }
 
     #[test]
     fn rays_meet_a_cylinder_exactly() {

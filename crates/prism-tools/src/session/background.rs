@@ -175,6 +175,7 @@ impl Session {
         make: impl FnOnce() -> Option<Model> + Send + 'static,
     ) {
         let guides = self.view.guides;
+        let detail = self.own_detail();
         self.previews.seq += 1;
         if let Some(c) = commits_as {
             let rev = self.doc.revision();
@@ -184,7 +185,9 @@ impl Session {
             seq: self.previews.seq,
             build: Box::new(move || {
                 let m = make();
-                let scene = m.as_ref().map(|m| Scene::build_with(m, guides));
+                let scene = m
+                    .as_ref()
+                    .map(|m| prism_geom::with_per_turn(detail, || Scene::build_with(m, guides)));
                 (Landed::Model(m), scene)
             }),
         };
@@ -198,12 +201,15 @@ impl Session {
         make: impl FnOnce() -> super::round::Outcome + Send + 'static,
     ) {
         let guides = self.view.guides;
+        let detail = self.own_detail();
         self.previews.seq += 1;
         let job = PreviewJob {
             seq: self.previews.seq,
             build: Box::new(move || {
                 let o = make();
-                let scene = o.shown().map(|m| Scene::build_with(m, guides));
+                let scene = o
+                    .shown()
+                    .map(|m| prism_geom::with_per_turn(detail, || Scene::build_with(m, guides)));
                 (Landed::Round(Box::new(o)), scene)
             }),
         };

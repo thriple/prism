@@ -5617,3 +5617,12 @@ Left for the next steps:
 - Other previews still built in the frame: Follow Me, rims, features, the Inspector, cage editing, Loft. Each is a small change on the same pattern (`request_preview`), slowest first if the owner finds one stalls.
 - The other tools' previews (Fillet, Shell, Follow Me, rims, features, the Inspector) still build in the frame; move them one at a time, slowest first.
 - Not checked in the app by hand yet: the pointer staying live during a slow pull on the large scene.
+
+## Brief 59 Part C: drawing detail follows the view (2026-12-02)
+
+Built: `prism_geom::{per_turn, with_per_turn, per_turn_for}` (a fineness scoped to one drawing call, thread-local, put back on exit or panic); `session/detail.rs` (each object's need from its world box and largest curve radius, kept unless 2× off; looked at again 150 ms after the view last moved, through the session's wake-up, so the session reads no clock); `groups.rs` `built()` draws each object inside its fineness; previews use their object's. The app turns it on (`set_view_detail`); tests and replays keep 128 unless a test turns it on. DECISIONS #54.
+
+Left / to watch:
+- One fineness per object: loose geometry at the top level is one object, so a big top-level model is drawn at what its nearest point needs everywhere (the 400 cylinders are one object). Splitting the top level by area would help big flat-out scenes; not in the brief.
+- Picking near a coarsely drawn arc on a flat face uses the drawn outline (within half a pixel), as the brief allows.
+- Not checked by eye in the app yet: no visible cracks between faces, and the redraw a moment after orbiting stops.

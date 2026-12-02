@@ -36,6 +36,7 @@ mod clip;
 mod construct;
 mod curve;
 mod deforming;
+mod detail;
 mod dimensions;
 mod drafting;
 mod draw;
@@ -722,6 +723,8 @@ pub struct Session {
     preview: Option<Scene>,
     /// Preview jobs asked for and shown (brief 59 Part B).
     previews: background::Previews,
+    /// Drawing detail that follows the view (brief 59 Part C).
+    detail: detail::Detail,
     /// Rotate's protractor plane, once locked (DECISIONS #18).
     rot_lock: Option<DVec3>,
     shift_held: bool,
@@ -864,6 +867,7 @@ impl Session {
             edit: None,
             preview: None,
             previews: background::Previews::default(),
+            detail: detail::Detail::default(),
             rot_lock: None,
             shift_held: false,
             curve: None,
@@ -1065,7 +1069,11 @@ impl Session {
     }
 
     fn set_preview(&mut self, m: Option<Model>) {
-        let scene = m.map(|m| self.compose(Scene::build_with(&m, self.view.guides)));
+        let detail = self.own_detail();
+        let scene = m.map(|m| {
+            let own = prism_geom::with_per_turn(detail, || Scene::build_with(&m, self.view.guides));
+            self.compose(own)
+        });
         self.set_preview_scene(scene);
     }
 
@@ -1181,10 +1189,15 @@ impl Session {
     }
     /// When a hovered point will wake, so the app can wake the session then.
     pub fn next_wake(&self) -> Option<f64> {
-        if self.wants_inference() {
+        let infer = if self.wants_inference() {
             self.mem.wakes_at(&self.settings)
         } else {
             None
+        };
+        // The view still for a moment: detail is looked at again.
+        match (infer, self.detail_wake()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
         }
     }
 
@@ -1555,6 +1568,7 @@ impl Session {
             r.events.push(e.clone());
         }
         let resp = self.handle_input(e);
+        self.detail_after(e.t);
         if self.recording.is_some() {
             self.rec_seen = (self.doc.revision(), self.doc.log().count());
             self.rec_view = Some(self.view_state());
