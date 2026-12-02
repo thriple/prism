@@ -1,8 +1,58 @@
 # Handoff for the next Claude Code session
 
-Written 2026-11-06, updated 2026-11-09 and 2026-11-10 (Guam). Read `CLAUDE.md` first, as always. This file is the short version of where things stand and how the owner likes to work.
+Written 2026-11-06, updated through 2026-12-02 (Guam). Read `CLAUDE.md` first, as always. This file is the short version of where things stand and how the owner likes to work.
 
-## Start here (2026-11-12, Guam)
+## Start here (2026-12-02, Guam)
+
+Newest first. The older "Start here" below is history; its rules still hold unless this section says otherwise.
+
+**State**
+- `main` = session branch `claude/youthful-cray-bhisnc` at `01dce30`, clean.
+- Tests, clippy (native and wasm32) and fmt pass locally. CI for `01dce30` was still running when this was written, so check it first: `gh api repos/thriple/prism/commits/01dce30/check-runs`.
+- GitHub: the MCP tools are retired. Use `gh api` REST only; `gh pr`, `gh issue` and the like fail.
+- Releases: dispatch the workflow by hand, `gh api -X POST repos/thriple/prism/actions/workflows/release.yml/dispatches -f ref=main`. The last release (2026-12-02) has the wheel designer fixes and the export progress bar. Part A below is not released yet.
+
+**In progress: brief 59, "Drawing that follows the view"** (`docs/briefs/59-view-scaled-drawing.md`). A side quest the owner asked for; brief 58 is paused for it.
+- **Part 0 (timings):** done. The numbers are in `docs/progress.md` under "Drawing that follows the view". The by-hand test is `cargo test --release -p prism-tools --test suite slow_cases -- --ignored --nocapture`; set `PRISM_SLOW_FILE=<path>` to time a .prism file too.
+  - The owner's tread file was not in the timed run: it first opened as empty, because its geometry is all in groups. The harness is fixed but has not been run on it again. The file was only in the old session's scratchpad, so ask the owner for it.
+- **Part A:** built and on `main`. Freehand points and lengths round to a 1/2/5 step covering 3 pixels, never finer than the display decimals (DECISIONS #51, decided).
+  - Code: `prism-tools/src/units.rs` (`nice_step`, `round_to`) and `session/steps.rs` (`round_freehand`). It is called in `update_hover`; the rectangle rounds its sides; Push/Pull and Offset round in `push_drag` and `offset_hover`.
+  - Exact: snaps, typed values, the grid snap, curved faces, and Rotate, Scale and Protractor.
+  - A lock to an axis through the start still rounds its length. Curve control points round in their plane.
+  - Recordings carry `steps`: older ones replay without rounding. Tests about other things call `set_view_steps(false)`.
+  - The owner has not tried it on screen yet.
+- **Waiting on the owner:** what to do next.
+  - Option 1, **a local Push/Pull** (NOTES, "Next speed chunk"): one pull on the 15,000-face scene takes 716 ms, because it copies the model and walks every face more than once. This is my recommendation, to be done first.
+  - Option 2, **Part B** (previews built beside the window, native): keeps the cursor and measurement box live, but the preview itself still lags. Shell already has a "piece per frame" job (`session/shelling.rs`, `JobRun`) and the export runs beside the window (`prism-app/src/transfer.rs`): reuse those patterns.
+  - After those, **Part C** (drawing detail that follows the view, in place of the fixed `prism_geom::SEGMENTS_PER_TURN = 128`).
+
+**Paused: brief 58, One Round** (`docs/briefs/58-one-round.md`, DECISIONS #50)
+- Steps 1 and 2 are done; step 3 (corners) has started.
+- The new round makes 36 of the 89 test cases; the older methods stay behind it. Every round has a step budget (`prism-ops/src/budget.rs`, `rounds.rs` `steps_for`).
+- Built in step 3: the pyramid tip (a sphere piece with flat faces); n rounds at a point (`fillet_corner`, `corner_ball`); and the tube, mitred at its 4-edge turns.
+- Left for step 3:
+  - the rounded cube (#65, eight corners and runs between two balls);
+  - inside meeting outside (#69/#70, the patch);
+  - the cove chain's kinks (#85–87, #39/#40);
+  - flat facets where chamfers meet;
+  - corner test 2.
+- Then step 4 (the tool: too-big sizes refused while the tool stays live; rough fits while dragging; long rounds made beside the window), then step 5 (re-render the 89 pictures for the owner, then put the new round first).
+- The 89-case corpus and its harness were in the old session's scratchpad and are gone. Rebuild them from the round tests if needed: each case is a model plus edges plus size.
+
+**After that, the owner's build order:** finish Fillet/Chamfer, then Fit & Mechanisms, Shapes & Placement, Annotation & Sections, Inspector & Features, then the polish chunks (Solids & CAD first), the big later stages, and More Formats last.
+
+**The owner's rules from this stretch**
+- No refusals except at the extremes: "Either build it right or build it wrong."
+- Safeguards against freezing (step budgets, work beside the window).
+- Show pictures before switching a method over.
+- MCP support is shelved.
+- The wheel designer is done for now ("all is good with the wheel system").
+- Never send the owner's email or details to outside services.
+- Commit trailers: `Co-Authored-By` and the `Claude-Session` link. No model names in repo files.
+
+**Not yet checked on screen by the owner:** the wheel handles (colours, arrows, hover names), the height-based normal map, and the export progress dialog.
+
+## Earlier: start here (2026-11-12, Guam)
 - **State:** `main` = session branch, clean. Basic Materials part 1
   (colours) is done and released. Since then, owner feedback, all
   released: Follow Me works as in SketchUp (press on a face, drag along
