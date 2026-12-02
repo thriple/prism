@@ -406,10 +406,13 @@ fn an_inside_round_meets_outside_ones_at_a_corner() {
     }
 }
 
-/// Four rounds meeting at a pyramid's apex: the kernel cannot close that
-/// corner at all. It is cut off by a small flat face past the rounds'
-/// reach first, so each round ends at a plain corner (a step toward a
-/// smooth corner patch, DECISIONS #46).
+/// Four rounds meeting at a pyramid's apex (owner, 2026-12-01: "If the
+/// corners are drawn by spheres, and the tip is a sphere, the faces should
+/// stay flat"; brief 58 rule 3): the ball that rounds each edge, rolled up
+/// to the apex, touches all four faces at once there, and a piece of that
+/// one sphere is the tip. The four faces stay flat, and each round meets
+/// the sphere smoothly. (Brief 56's smooth dome, which the owner called
+/// the wrong shape, is no longer made here.)
 #[test]
 fn four_rounds_meet_at_an_apex() {
     let mut py = Model::new();
@@ -434,21 +437,32 @@ fn four_rounds_meet_at_an_apex() {
         let mut w = py.clone();
         round_edges(&mut w, &slants, r, true).unwrap_or_else(|why| panic!("{r}: {why}"));
         clean(&w);
-        assert!(vertex_at(&w, apex).is_none(), "the apex is cut off");
-        // The point is a smooth dome (brief 56 step 5), meeting the rounds
-        // round it tangentially: no flat face up there.
-        let top = w
+        assert!(vertex_at(&w, apex).is_none(), "the apex is rounded off");
+        // The tip: one piece of a sphere of the round's size.
+        let tips: Vec<_> = w
             .faces()
-            .find(|(_, f)| f.surface.patch().is_some() && f.edge_ids().count() >= 4)
-            .map(|(id, _)| id);
-        assert!(top.is_some(), "{r}: a dome");
-        assert!(
-            !w.faces()
-                .any(|(_, f)| f.plane().is_some_and(|p| p.normal.z > 0.999)),
-            "{r}: no flat cap"
-        );
+            .filter_map(|(id, f)| match f.surface {
+                prism_geom::Surface::Sphere(s) => Some((id, s)),
+                _ => None,
+            })
+            .collect();
+        let [(tip, sphere)] = tips[..] else {
+            panic!("{r}: one sphere at the tip, got {}", tips.len())
+        };
+        assert!((sphere.radius - r).abs() < 1e-9, "{r}");
+        // The four slanted faces stay flat, and the ball touches each.
+        let flats: Vec<_> = w
+            .faces()
+            .filter_map(|(_, f)| f.plane().copied())
+            .filter(|p| p.normal.z > 0.1)
+            .collect();
+        assert_eq!(flats.len(), 4, "{r}: four flat faces");
+        for p in &flats {
+            assert!((p.distance(sphere.centre) + r).abs() < 1e-7, "{r}: touches");
+        }
+        // Each round meets the sphere smoothly.
         let ef = w.edge_faces();
-        for e in w.face(top.unwrap()).unwrap().edge_ids() {
+        for e in w.face(tip).unwrap().edge_ids() {
             let x = w.edge(e).unwrap();
             let p = x.curve.point(w.vertex(x.a), w.vertex(x.b), 0.5);
             let [f, g] = ef[&e][..] else { panic!() };

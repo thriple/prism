@@ -5583,3 +5583,7 @@ Release build, one drag frame:
 - **Decision:** all plans for MCP support are shelved until further notice.
 - **What stays:** what is already built keeps working, including `deform` from part 7e.
 - **What stops:** no new MCP calls are added to briefs or chunks. Where a brief lists MCP as a step, skip it and note it here.
+
+## Drawing speed, for a later chunk (owner's question, 2026-12-02)
+
+Asked how Fusion 360 and Onshape stay smooth in a browser. What they do that Prism does not yet: the kernel never runs inside a frame (on servers, or beside the window), and the screen keeps drawing the last mesh or a rough preview until the work is done; only the faces an edit changed are triangulated again, each face's triangles kept; the drawing tolerance follows the view (looser than the model's 0.01 mm, by how big the part is on screen, refined when the view is still); worker threads for meshing; the GPU draws repeated parts once (instancing). Prism already keeps one mesh per component and exports beside the window. A later performance chunk could take: per-face triangle caching, a view-dependent drawing tolerance, and edits beside the window natively (brief 58 step 4 does this for rounds). The web build stays single-threaded until DECISIONS allows WASM threads.

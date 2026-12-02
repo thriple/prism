@@ -1160,7 +1160,8 @@ pub(crate) fn fillet_corner(
     edges: &BTreeSet<EdgeId>,
     r: f64,
 ) -> Option<(Model, Vec<FaceId>)> {
-    // The corner: a point where three of the edges meet, and no others.
+    // The corner: a point where three or more of the edges meet (a box's
+    // corner, a pyramid's apex), and no others.
     let mut count: std::collections::BTreeMap<VertexId, usize> = Default::default();
     for e in edges {
         let x = model.edge(*e)?;
@@ -1169,14 +1170,15 @@ pub(crate) fn fillet_corner(
     }
     let corners: Vec<VertexId> = count
         .iter()
-        .filter(|(_, n)| **n == 3)
+        .filter(|(_, n)| **n >= 3)
         .map(|(v, _)| *v)
         .collect();
     let [v] = corners[..] else { return None };
-    if model.edges().filter(|(_, x)| x.has(v)).count() != 3 {
+    let n = count[&v];
+    if model.edges().filter(|(_, x)| x.has(v)).count() != n {
         return None;
     }
-    // The three runs out of it.
+    // The runs out of it.
     let mut runs: Vec<BTreeSet<EdgeId>> = Vec::new();
     for e in edges
         .iter()
@@ -1199,7 +1201,7 @@ pub(crate) fn fillet_corner(
         }
         runs.push(run);
     }
-    if runs.len() != 3 || runs.iter().map(|r| r.len()).sum::<usize>() != edges.len() {
+    if runs.len() != n || runs.iter().map(|r| r.len()).sum::<usize>() != edges.len() {
         return None;
     }
     let rollers: Vec<Roller> = runs
@@ -1209,14 +1211,18 @@ pub(crate) fn fillet_corner(
     if rollers.iter().any(|x| x.convex != rollers[0].convex) {
         return None;
     }
-    // The three faces at the corner, and the ball touching all three.
+    // The faces at the corner (one between each two rounds), and the ball
+    // touching all of them: where one ball cannot (a lopsided point), not
+    // here.
     let mut faces: BTreeSet<FaceId> = BTreeSet::new();
     for x in &rollers {
         faces.extend(x.sides.last()?.iter().copied());
     }
     let faces: Vec<FaceId> = faces.into_iter().collect();
-    let [fa, fb, fc] = faces[..] else { return None };
-    let surfaces: Vec<Surface> = [fa, fb, fc]
+    if faces.len() != n {
+        return None;
+    }
+    let surfaces: Vec<Surface> = faces
         .iter()
         .map(|f| Some(model.face(*f)?.surface.clone()))
         .collect::<Option<_>>()?;
@@ -1226,12 +1232,12 @@ pub(crate) fn fillet_corner(
         .collect::<Option<Vec<_>>>()?
         .iter()
         .fold(DVec3::ZERO, |s, c| s + *c)
-        / 3.0;
+        / n as f64;
     let centre = corner_ball(&surfaces, guess, r, rollers[0].sign)?;
     let corner = Corner {
         vertex: v,
         centre,
-        touch: [fa, fb, fc]
+        touch: faces
             .iter()
             .zip(&surfaces)
             .map(|(f, s)| (*f, s.project(centre)))
@@ -1244,8 +1250,9 @@ pub(crate) fn fillet_corner(
     put(model, &rounds, Some(&corner))
 }
 
-/// The ball of radius `r` touching all three `surfaces` (signed distance
-/// `sign * r` from each), by Newton steps from `guess`.
+/// The ball of radius `r` touching all the `surfaces` (three or more;
+/// signed distance `sign * r` from each), by Gauss-Newton steps from
+/// `guess`. None if no ball touches them all.
 fn corner_ball(surfaces: &[Surface], guess: DVec3, r: f64, sign: f64) -> Option<DVec3> {
     let mut c = guess;
     for _ in 0..60 {
@@ -1257,12 +1264,17 @@ fn corner_ball(surfaces: &[Surface], guess: DVec3, r: f64, sign: f64) -> Option<
             .iter()
             .map(|s| s.normal_at(s.project(c)).normalize_or_zero())
             .collect();
-        let m = prism_math::DMat3::from_cols(g[0], g[1], g[2]).transpose();
+        // The normal equations: (G^T G) step = G^T f.
+        let mut m = prism_math::DMat3::ZERO;
+        let mut rhs = DVec3::ZERO;
+        for (gi, fi) in g.iter().zip(&f) {
+            m += prism_math::DMat3::from_cols(*gi * gi.x, *gi * gi.y, *gi * gi.z);
+            rhs += *gi * *fi;
+        }
         if m.determinant().abs() < 1e-12 {
             return None;
         }
-        let step = m.inverse() * DVec3::new(f[0], f[1], f[2]);
-        c -= step;
+        c -= m.inverse() * rhs;
     }
     surfaces
         .iter()
@@ -1676,7 +1688,8 @@ fn put(model: &Model, rounds: &[Round], corner: Option<&Corner>) -> Option<(Mode
             work.set_soft(*e, true, true);
         }
     }
-    // The piece of the corner ball between the three rounds' ends.
+    // The piece of the corner ball between the rounds' ends: each round's
+    // end an arc between two of the points the ball touches the faces at.
     if let Some(c) = corner {
         let arcs: Vec<EdgeId> = work
             .edges()
@@ -1684,23 +1697,35 @@ fn put(model: &Model, rounds: &[Round], corner: Option<&Corner>) -> Option<(Mode
             .filter(|(_, x)| touch.iter().any(|(_, t)| x.has(*t)))
             .map(|(id, _)| id)
             .collect();
-        if arcs.len() != 3 {
+        if arcs.len() != touch.len() {
             return None;
         }
-        let ts: Vec<VertexId> = touch.iter().map(|(_, t)| *t).collect();
-        let between = |a: VertexId, b: VertexId| {
-            arcs.iter()
+        // The arcs end to end, round the piece.
+        let mut ts: Vec<VertexId> = vec![touch.first()?.1];
+        let mut loop_edges: Vec<EdgeId> = Vec::new();
+        while loop_edges.len() < arcs.len() {
+            let at = *ts.last()?;
+            let e = arcs
+                .iter()
                 .copied()
-                .find(|e| work.edge(*e).is_some_and(|x| x.has(a) && x.has(b)))
-        };
-        let loop_edges = vec![
-            between(ts[0], ts[1])?,
-            between(ts[1], ts[2])?,
-            between(ts[2], ts[0])?,
-        ];
+                .find(|e| !loop_edges.contains(e) && work.edge(*e).is_some_and(|x| x.has(at)))?;
+            loop_edges.push(e);
+            ts.push(work.edge(e)?.other(at));
+        }
+        if ts.pop() != ts.first().copied() {
+            return None;
+        }
+        // Its axis square to the way the piece faces, so the piece lies
+        // round the sphere's equator, never over a pole (a pyramid's apex
+        // straight up).
+        let towards = work
+            .vertices()
+            .filter(|(v, _)| ts.contains(v))
+            .fold(DVec3::ZERO, |s, (_, p)| s + (p - c.centre))
+            .normalize_or_zero();
         let sphere = prism_geom::Sphere {
             centre: c.centre,
-            axis: DVec3::Z,
+            axis: towards.any_orthonormal_vector(),
             radius: rounds.first()?.roller.r,
             outward: convex,
         };
@@ -1712,8 +1737,10 @@ fn put(model: &Model, rounds: &[Round], corner: Option<&Corner>) -> Option<(Mode
         ));
         // The loop turns counter-clockwise about the way the face points.
         let p: Vec<DVec3> = ts.iter().map(|t| work.vertex(*t)).collect();
-        let mid = (p[0] + p[1] + p[2]) / 3.0;
-        let around = (p[1] - p[0]).cross(p[2] - p[0]);
+        let mid = p.iter().fold(DVec3::ZERO, |s, q| s + *q) / p.len() as f64;
+        let around = (0..p.len())
+            .map(|i| (p[i] - mid).cross(p[(i + 1) % p.len()] - mid))
+            .fold(DVec3::ZERO, |s, x| s + x);
         let facing = if convex {
             mid - c.centre
         } else {
