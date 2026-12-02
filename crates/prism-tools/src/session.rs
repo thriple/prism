@@ -2487,7 +2487,11 @@ impl Session {
             let rect_step = if self.rect.is_some() {
                 self.step_at(&view, i.point).filter(|_| steps::freehand(&i))
             } else {
-                self.round_freehand(&mut i, &view, ctx.start);
+                // A curve's control points round in their plane, as a
+                // first point does: their lengths from each other mean
+                // nothing.
+                let start = ctx.start.filter(|_| self.tool != CURVE);
+                self.round_freehand(&mut i, &view, start);
                 None
             };
             if let Some(r) = &mut self.rect {
