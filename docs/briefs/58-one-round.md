@@ -53,6 +53,13 @@ The round is always built (owner). Where it cannot be made right, it is built as
 - **While dragging,** each frame starts from the last frame's answer and fits coarser; the full fit is made on letting go (#47).
 - **Long rounds a piece at a time** (#48): a group per frame, progress in the measurement box, Esc stops it.
 
+## Change of plan (owner, 2026-12-02)
+
+After step 2 had taken the new round from 15 to 36 of the 89 cases, each further end fix gained one to five cases, each its own code for one kind of end: the case-by-case pattern this brief set out to replace. The owner chose (DECISIONS #50):
+- **Step 2 stops** at the step budget; its odd ends (overhangs, overflow past a small end face, lines on the end face passing other points) are left to the older methods.
+- **Steps 3 and 4 go ahead:** corners (where the owner's verdicts and the slow cases are), then the tool.
+- **Step 5 keeps the older methods** behind the new round instead of deleting them.
+
 ## Steps
 
 Each step is a release; the old path stays as the fallback until step 5.
@@ -66,7 +73,7 @@ Each step is a release; the old path stays as the fallback until step 5.
    - every test that checked a shape the owner has since called wrong (such as the apex dome), rewritten to the owner's verdict, not kept passing;
    - a list of every case that goes from exact to fitted, or gets slower. Targets: under a frame while dragging, under 1 s to make each of the 89.
    
-   Then the `round_*` fallbacks and the kernel blend call go.
+   ~~Then the `round_*` fallbacks and the kernel blend call go.~~ Changed (DECISIONS #50): the new round is tried first, the older methods stay behind it.
 
 Each step updates DECISIONS #44 (the order of geometry rules) where the round changes.
 

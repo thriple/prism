@@ -454,6 +454,9 @@ impl<'a> Roller<'a> {
         if let Some((_, b)) = self.cache.borrow().iter().find(|(x, _)| *x == u) {
             return Some(*b);
         }
+        if !crate::budget::spend(1) {
+            return None;
+        }
         let (q, t) = self.run.at(self.model, u)?;
         let k = self.piece(u);
         let near = self
@@ -527,6 +530,9 @@ impl<'a> Roller<'a> {
                     .collect::<Vec<_>>(),
                 &[],
             )?;
+            if !crate::budget::spend((nodes.len() * (spans[1] + 1)) as u64) {
+                return None;
+            }
             let s = NurbsSurface::fitted(&f, [3, 3], [knots_u, knots_v])?;
             // The worst miss each way: halfway between nodes along u (with
             // v fine), and halfway between nodes along v (with u fine).
@@ -855,6 +861,35 @@ fn carried_on(model: &Model, edges: &BTreeSet<EdgeId>) -> BTreeSet<EdgeId> {
     out
 }
 
+/// Whether `edges` (as the round will take them) turn sharply anywhere,
+/// so that rounds meet there in a mitre.
+pub(crate) fn bends(model: &Model, edges: &BTreeSet<EdgeId>) -> bool {
+    let tol = model.tol();
+    apart(model, edges).iter().any(|g| {
+        let g = carried_on(model, g);
+        let Some((points, pieces, closed)) = crate::follow::chain(model, &g) else {
+            return false;
+        };
+        let n = pieces.len();
+        let leaving = |k: usize, v: VertexId| -> Option<DVec3> {
+            let x = model.edge(pieces[k])?;
+            let (a, b) = (model.vertex(x.a), model.vertex(x.b));
+            let t = x
+                .curve
+                .tangent_at(a, b, model.vertex(v))
+                .normalize_or_zero();
+            Some(if x.a == v { t } else { -t })
+        };
+        (0..n).filter(|i| closed || *i > 0).any(|i| {
+            let prev = (i + n - 1) % n;
+            match (leaving(prev, points[i]), leaving(i, points[i])) {
+                (Some(a), Some(b)) => !(tol.parallel(a, b) && a.dot(b) < 0.0),
+                _ => false,
+            }
+        })
+    })
+}
+
 /// `edges` in groups that share no point.
 fn apart(model: &Model, edges: &BTreeSet<EdgeId>) -> Vec<BTreeSet<EdgeId>> {
     let mut groups: Vec<(BTreeSet<VertexId>, BTreeSet<EdgeId>)> = Vec::new();
@@ -880,7 +915,7 @@ fn apart(model: &Model, edges: &BTreeSet<EdgeId>) -> Vec<BTreeSet<EdgeId>> {
 /// `edges` (one chain, open or closed) parted at its sharp turns: the runs
 /// in order, each run's edges, whether the chain closes (the last run then
 /// turns into the first), and the point each run ends at. None unless
-/// every turn is at a point of three edges (the two runs' and one more).
+/// every turn is at a point of three or four edges.
 #[allow(clippy::type_complexity)]
 fn parted(
     model: &Model,
@@ -910,8 +945,11 @@ fn parted(
             !(tol.parallel(a, b) && a.dot(b) < 0.0)
         })
         .collect();
+    // Three edges at a turn (a box's corner), or four where the faces
+    // beside both runs turn there too (a Follow Me tube's bend: each side
+    // face mitred where the path bends).
     for i in &turns {
-        if model.edges().filter(|(_, x)| x.has(points[*i])).count() != 3 {
+        if !(3..=4).contains(&model.edges().filter(|(_, x)| x.has(points[*i])).count()) {
             return None;
         }
     }

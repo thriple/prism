@@ -13,6 +13,7 @@ pub mod approx;
 mod band;
 pub mod boolean;
 pub mod bridge;
+mod budget;
 pub mod cage;
 pub mod check;
 pub mod convert;

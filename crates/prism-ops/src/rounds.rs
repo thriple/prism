@@ -40,6 +40,22 @@ pub const NOTE_APEX: &str = "Where the rounds meet at a point, a smooth dome clo
 pub const NOTE_END_CAP: &str = "The end is closed by a flat cap.";
 /// Said when a line drawn into a face was taken off and drawn back.
 pub const NOTE_SLIT: &str = "A line drawn into a face was taken off for the round and drawn back.";
+/// Refused when a round would take more work than is allowed at once
+/// (brief 58: the program must not freeze).
+pub const BUSY: &str = "This round needs more work than Prism does at once, so nothing was changed. Try fewer edges at a time";
+/// A kernel round, counted against the step budget (a step is about 10
+/// microseconds of work: a ball solved by the rolling round is one).
+const KERNEL_STEPS: u64 = 2_000;
+/// And for each freeform face in the solid it rounds.
+const FREEFORM_KERNEL_STEPS: u64 = 600_000;
+/// Trying one of the older round methods (a sweep, a cut and glue).
+const FALLBACK_STEPS: u64 = 10_000;
+/// The steps one round may take: a base and more for each edge (about 20
+/// seconds for one edge at worst; the 89 rounds of 2026-12-01 take at
+/// most 2.1 million, the bent tube trying every order of its edges).
+fn steps_for(edges: usize) -> u64 {
+    2_000_000 + 250_000 * edges as u64
+}
 /// Said when a tiny gap in the shape (a notch) was closed for good.
 pub const NOTE_NOTCH: &str = "A tiny gap in the shape (a notch) was closed.";
 
@@ -58,6 +74,24 @@ pub fn round_edges(
 /// [`round_edges`], and what was done that the user should be told (one
 /// of the `NOTE_` sayings), if anything (brief 56 step 6).
 pub fn round_edges_noted(
+    model: &mut Model,
+    edges: &BTreeSet<EdgeId>,
+    size: f64,
+    fillet: bool,
+) -> Result<(Vec<FaceId>, Option<&'static str>), &'static str> {
+    // Counted steps, not time, so the same round always comes out the same
+    // (brief 58: a round never freezes the program).
+    let (r, ran_out, _) = crate::budget::within(steps_for(edges.len()), || {
+        round_edges_budgeted(model, edges, size, fillet)
+    });
+    match r {
+        Err(_) if ran_out => Err(BUSY),
+        r => r,
+    }
+}
+
+/// [`round_edges_noted`] within its step budget.
+fn round_edges_budgeted(
     model: &mut Model,
     edges: &BTreeSet<EdgeId>,
     size: f64,
@@ -119,7 +153,7 @@ fn round_as_is_noted(
     match round_once(model, edges, size, fillet) {
         Err(why) if why == prism_kernel::solid::NOT_ROUNDED || why == OPEN => {
             noted(round_cornered(model, edges, size, fillet), None)
-                .or_else(|| noted(round_rolled(model, edges, size, fillet), None))
+                .or_else(|| round_rolled(model, edges, size, fillet))
                 // A point where four or more rounds meet is capped (and
                 // domed) before rounding in turn tries every order.
                 .or_else(|| noted(round_with_caps(model, edges, size, fillet), Some(NOTE_APEX)))
@@ -140,14 +174,14 @@ fn round_as_is_noted(
         // may still be made.
         Err(why) if why == TOO_LARGE || why == prism_kernel::solid::NO_BLEND => {
             noted(round_cornered(model, edges, size, fillet), None)
-                .or_else(|| noted(round_rolled(model, edges, size, fillet), None))
+                .or_else(|| round_rolled(model, edges, size, fillet))
                 .or_else(|| noted(round_swept(model, edges, size, fillet), None))
                 .ok_or(why)
         }
         // An approximate edge somewhere: round where the edges are.
         Err(why) if why == crate::bridge::APPROXIMATE => {
             noted(round_cornered(model, edges, size, fillet), None)
-                .or_else(|| noted(round_rolled(model, edges, size, fillet), None))
+                .or_else(|| round_rolled(model, edges, size, fillet))
                 .or_else(|| noted(round_local(model, edges, size, fillet), None))
                 .ok_or(why)
         }
@@ -168,6 +202,9 @@ fn round_split_ends(
     size: f64,
     fillet: bool,
 ) -> Option<Vec<FaceId>> {
+    if !crate::budget::spend(FALLBACK_STEPS) {
+        return None;
+    }
     let tol = model.tol();
     // One straight edge (or a straight run of pieces): its two ends.
     let run: Vec<&prism_topo::Edge> = edges.iter().filter_map(|e| model.edge(*e)).collect();
@@ -274,6 +311,9 @@ fn round_swept(
     size: f64,
     fillet: bool,
 ) -> Option<Vec<FaceId>> {
+    if !crate::budget::spend(FALLBACK_STEPS) {
+        return None;
+    }
     let tol = model.tol();
     let (points, pieces, closed) = crate::follow::chain(model, edges)?;
     if closed {
@@ -429,6 +469,9 @@ fn round_mitred(
     size: f64,
     fillet: bool,
 ) -> Option<Vec<FaceId>> {
+    if !crate::budget::spend(FALLBACK_STEPS) {
+        return None;
+    }
     let tol = model.tol();
     let (points, pieces, closed) = crate::follow::chain(model, edges)?;
     if pieces.len() < 2 {
@@ -649,7 +692,9 @@ fn round_rolled(
     edges: &BTreeSet<EdgeId>,
     size: f64,
     fillet: bool,
-) -> Option<Vec<FaceId>> {
+) -> Option<(Vec<FaceId>, Option<&'static str>)> {
+    // Rounds meeting in a mitre where a chain bends: the tool says so.
+    let note = crate::rolling::bends(model, edges).then_some(NOTE_MITRE);
     let (work, made) = if fillet {
         crate::rolling::fillet(model, edges, size)?
     } else {
@@ -659,7 +704,7 @@ fn round_rolled(
         return None;
     }
     *model = work;
-    Some(piece_of(model, made).into_iter().collect())
+    Some((piece_of(model, made).into_iter().collect(), note))
 }
 
 /// One piece of a chain being rounded by [`round_swept`].
@@ -798,6 +843,9 @@ fn round_local(
     size: f64,
     fillet: bool,
 ) -> Option<Vec<FaceId>> {
+    if !crate::budget::spend(FALLBACK_STEPS) {
+        return None;
+    }
     let tol = model.tol();
     let faces = solid_faces(model, edges).ok()?;
     let solid = alone(model, &faces);
@@ -1354,6 +1402,9 @@ fn round_with_caps(
     size: f64,
     fillet: bool,
 ) -> Option<Vec<FaceId>> {
+    if !crate::budget::spend(FALLBACK_STEPS) {
+        return None;
+    }
     let mut at: BTreeMap<VertexId, usize> = BTreeMap::new();
     for e in edges {
         let x = model.edge(*e)?;
@@ -1608,6 +1659,9 @@ fn round_capped(
     size: f64,
     fillet: bool,
 ) -> Option<Vec<FaceId>> {
+    if !crate::budget::spend(FALLBACK_STEPS) {
+        return None;
+    }
     let tol = model.tol();
     let edge_faces = model.edge_faces();
     let seed = *edge_faces.get(edges.first()?)?.first()?;
@@ -2486,6 +2540,16 @@ fn round_plain(
         }
     }
     let r = region(model, &faces)?;
+    // The kernel's round, counted: far longer with a freeform face in the
+    // solid (seconds, not milliseconds), and its own step count misses
+    // that.
+    let freeform = faces
+        .iter()
+        .filter(|f| model.face(**f).is_some_and(|x| x.surface.patch().is_some()))
+        .count() as u64;
+    if !crate::budget::spend(KERNEL_STEPS + FREEFORM_KERNEL_STEPS * freeform) {
+        return Err(BUSY);
+    }
     let mut s = Solid::build(&r, model.tol().dist)?;
     let keys: Vec<u64> = edges.iter().map(|e| u64::from(e.0)).collect();
     s.round(&keys, size, fillet)?;
