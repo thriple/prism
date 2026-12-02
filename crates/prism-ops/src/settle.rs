@@ -222,12 +222,12 @@ fn run(
             .copied()
             .filter(|f| {
                 model.face(*f).is_some_and(|face| {
-                    face.plane()
-                        .is_some_and(|p| plane.same_surface(p, &tol, model.face_extent(face)))
+                    face.loops()
+                        .flatten()
+                        .all(|v| plane.contains(model.vertex(*v), &tol))
                         && face
-                            .loops()
-                            .flatten()
-                            .all(|v| plane.contains(model.vertex(*v), &tol))
+                            .plane()
+                            .is_some_and(|p| plane.same_surface(p, &tol, model.face_extent(face)))
                 })
             })
             .collect::<BTreeSet<_>>()
@@ -290,13 +290,17 @@ fn run(
         }
     }
 
+    // The first merge looks at every edge; after it, only edges made since
+    // the last one can have a twin.
+    let mut merged_up_to: Option<u32> = None;
     for (plane, points) in work {
         let first_edge = model.counters().edge;
         let fresh = model.counters().vertex;
         for p in points {
             split_at(model, p, &tol);
         }
-        merge_duplicate_edges(model, &tol);
+        merge_duplicates_since(model, &tol, merged_up_to);
+        merged_up_to = Some(model.counters().edge);
         // A curve another edge now crosses partway parts there, as when a
         // line is drawn across it (owner's session 27: erasing the inside
         // piece of an arc crossed by another, after an Explode, took the
@@ -504,10 +508,31 @@ fn split_at(model: &mut Model, p: DVec3, tol: &Tol) {
 /// owner's session 25) are split at each other's ends, which leaves such
 /// twins; left, they stopped every face on the plane being rebuilt.
 pub fn merge_duplicate_edges(model: &mut Model, tol: &Tol) {
+    merge_duplicates_since(model, tol, None);
+}
+
+/// [`merge_duplicate_edges`], where only an edge made since the edge
+/// counter was `since` can have a twin (the model had none before, and no
+/// edge older than that changed its ends or shape since): only the ends of
+/// those edges are looked at (owner's large scene, 2026-12-02, where
+/// sorting every edge once per plane was a fifth of a Push/Pull).
+fn merge_duplicates_since(model: &mut Model, tol: &Tol, since: Option<u32>) {
+    let ends = |a: VertexId, b: VertexId| if a < b { (a, b) } else { (b, a) };
+    let fresh: Option<BTreeSet<(VertexId, VertexId)>> = since.map(|first| {
+        model
+            .edges_since(first)
+            .map(|(_, e)| ends(e.a, e.b))
+            .collect()
+    });
+    if fresh.as_ref().is_some_and(BTreeSet::is_empty) {
+        return;
+    }
     let mut by_ends: BTreeMap<(VertexId, VertexId), Vec<EdgeId>> = BTreeMap::new();
     for (id, e) in model.edges() {
-        let key = if e.a < e.b { (e.a, e.b) } else { (e.b, e.a) };
-        by_ends.entry(key).or_default().push(id);
+        let key = ends(e.a, e.b);
+        if fresh.as_ref().is_none_or(|f| f.contains(&key)) {
+            by_ends.entry(key).or_default().push(id);
+        }
     }
     let mut map: BTreeMap<EdgeId, EdgeId> = BTreeMap::new();
     for ids in by_ends.values().filter(|ids| ids.len() > 1) {

@@ -75,6 +75,13 @@ impl Swept {
         let mut before = Vec::new();
         let mut solid_ids = BTreeSet::new();
         for shell in shells {
+            // A box that holds the shell's own first (cheap): most solids
+            // are far from the block (owner's large scene, 2026-12-02).
+            if rough_box(model, &shell)
+                .is_some_and(|(slo, shi)| shi.cmplt(lo).any() || hi.cmplt(slo).any())
+            {
+                continue;
+            }
             let faces: Vec<ShellFace> = shell
                 .iter()
                 .filter_map(|f| ShellFace::of(model, *f))
@@ -309,6 +316,50 @@ pub fn keep_boundary(model: &mut Model, touched: &BTreeSet<VertexId>, swept: Opt
             model.remove_vertex(v);
         }
     }
+}
+
+/// A box holding every [`ShellFace`]'s bounds of `faces`, made without
+/// building them: every edge's points (a whole arc's circle, a spline's
+/// drawn points), grown by the largest arc sag a flat face is padded by,
+/// and a curved face's own sampled box. None if a curved face has none
+/// (then the shell is looked at in full).
+fn rough_box(model: &Model, faces: &[FaceId]) -> Option<(DVec3, DVec3)> {
+    let (mut lo, mut hi) = (DVec3::INFINITY, DVec3::NEG_INFINITY);
+    let mut sag: f64 = 0.0;
+    let mut seen: BTreeSet<EdgeId> = BTreeSet::new();
+    for id in faces {
+        let Some(f) = model.face(*id) else { continue };
+        if f.plane().is_none() {
+            let (a, b) = crate::cut::face_box(model, f)?;
+            lo = lo.min(a);
+            hi = hi.max(b);
+        }
+        for e in f.edge_ids() {
+            if !seen.insert(e) {
+                continue;
+            }
+            let Some(edge) = model.edge(e) else { continue };
+            let (pa, pb) = (model.vertex(edge.a), model.vertex(edge.b));
+            lo = lo.min(pa).min(pb);
+            hi = hi.max(pa).max(pb);
+            match &edge.curve {
+                prism_geom::Curve::Line => {}
+                prism_geom::Curve::Arc { centre, radius, .. } => {
+                    lo = lo.min(*centre - DVec3::splat(*radius));
+                    hi = hi.max(*centre + DVec3::splat(*radius));
+                    sag = sag.max(radius * 0.01);
+                }
+                prism_geom::Curve::Spline(_) => {
+                    for p in edge.curve.inner_points(pa, pb) {
+                        lo = lo.min(p);
+                        hi = hi.max(p);
+                    }
+                }
+            }
+        }
+    }
+    let pad = DVec3::splat(sag);
+    Some((lo - pad, hi + pad))
 }
 
 /// Closed shells: faces joined by edges, with no open edge.

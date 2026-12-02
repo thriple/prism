@@ -120,9 +120,11 @@ pub(crate) fn rebuild_plane(
     let old: Vec<FaceId> = model
         .faces()
         .filter(|(_, f)| {
-            f.plane()
-                .is_some_and(|p| plane.same_surface(p, tol, model.face_extent(f)))
-                && f.loops().flatten().all(|v| on.contains_key(v))
+            // Its points on the plane first: measuring every face's size is
+            // slow in a big model.
+            f.loops().flatten().all(|v| on.contains_key(v))
+                && f.plane()
+                    .is_some_and(|p| plane.same_surface(p, tol, model.face_extent(f)))
         })
         .map(|(id, _)| id)
         .collect();
