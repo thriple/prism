@@ -164,6 +164,47 @@ impl Segment {
     }
 }
 
+impl Segment {
+    /// The states playback shows, in order: state 0, then each step's,
+    /// passing over silent steps. With `undone` off, only the path that
+    /// stayed: work later undone (and the undo itself) is left out, so the
+    /// model is seen being built the way it ended up.
+    pub fn frames(&self, undone: bool) -> Vec<usize> {
+        let n = self.steps.len();
+        if undone {
+            return std::iter::once(0)
+                .chain((1..=n).filter(|k| !self.steps[k - 1].silent()))
+                .collect();
+        }
+        // Each state's own: a jump's is the state it went back to.
+        let mut own: Vec<usize> = (0..=n).collect();
+        for (i, s) in self.steps.iter().enumerate() {
+            if let Step::Jump { to, .. } = s {
+                own[i + 1] = own[*to];
+            }
+        }
+        // The path to the last state: back through the step that made each
+        // state (to the start, or to an undo past it, which begins anew).
+        let mut path = Vec::new();
+        let mut k = own[n];
+        loop {
+            path.push(k);
+            if k == 0 {
+                break;
+            }
+            match &self.steps[k - 1] {
+                Step::Run { .. } => k = own[k - 1],
+                // A whole document: where this path begins.
+                Step::Whole { .. } | Step::Jump { .. } => break,
+            }
+        }
+        path.reverse();
+        let first = path.first().copied();
+        path.retain(|k| Some(*k) == first || !self.steps[k - 1].silent());
+        path
+    }
+}
+
 /// Every segment recorded for a document.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Recording {

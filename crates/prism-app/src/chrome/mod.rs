@@ -18,6 +18,7 @@ mod placing;
 mod primitives;
 mod shell;
 mod texting;
+mod timelapse;
 pub use materials::image_loaded;
 pub use panels::{PanelData, PanelOp};
 mod dock;
@@ -556,6 +557,7 @@ impl Chrome {
                         self.panels.folded.remove("Solids");
                     }
                     "win.materials" => self.panels.materials = true,
+                    "win.timelapse" => self.panels.timelapse = true,
                     "view.edittoolbars" => self.toolbars.editing = true,
                     "view.toolbars" => self.toolbars.window = true,
                     "help.mcp" => self.mcp_open = true,

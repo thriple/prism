@@ -177,6 +177,12 @@ impl Session {
         self.set_preview_scene(Some(b.scene));
     }
 
+    /// The whole scene of `asm` as the document's would be drawn (a
+    /// timelapse frame).
+    pub(super) fn scene_of(&self, asm: &prism_doc::Assembly) -> Scene {
+        self.built(asm).scene
+    }
+
     /// The scene of an assembly, seen from the open group.
     fn built(&self, asm: &prism_doc::Assembly) -> Built {
         let def = asm.context_def(&self.ctx).unwrap_or(ROOT);
@@ -411,7 +417,7 @@ impl Session {
     /// groups inside them), with whether each is locked: the highlight
     /// draws them all, not only the box round each.
     pub fn group_edges(&self) -> Vec<(prism_topo::EdgeId, bool)> {
-        if self.groups.is_empty() {
+        if self.groups.is_empty() || self.timelapse_open() {
             return Vec::new();
         }
         let asm = self.doc.assembly();

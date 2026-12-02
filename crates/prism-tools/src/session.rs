@@ -69,6 +69,7 @@ mod steps;
 mod surfacing;
 mod texpos;
 mod texting;
+mod timelapse;
 mod trimming;
 mod unfolding;
 mod views;
@@ -113,6 +114,7 @@ pub use smart::BUDGET_MS as SMART_BUDGET_MS;
 pub use solids::{SolidOf, SolidRow};
 pub use texpos::{NOT_TEXTURED, TEXTURE};
 pub use texting::{MAX_TEXT, TEXT_TOOL, TextKind, TextPanel, TextSet, TextSettings, frame_on};
+pub use timelapse::{TimelapseOp, TimelapsePanel};
 pub use trimming::{PROJECT_FIRST, PROJECT_TOOL, TRIM_TOOL};
 pub use unfolding::{GROUP_ONLY, LAYFLAT_TOOL, UNFOLD_TOOL};
 pub use views::{LOOK, WALK, WINDOW};
@@ -322,6 +324,10 @@ pub enum Input {
     /// A change from the Wheel Designer window (brief 57 part 4).
     WheelDesigner {
         op: WheelOp,
+    },
+    /// A change from the Timelapse window (brief 60).
+    Timelapse {
+        op: TimelapseOp,
     },
     Tool {
         id: String,
@@ -725,6 +731,9 @@ pub struct Session {
     previews: background::Previews,
     /// Drawing detail that follows the view (brief 59 Part C).
     detail: detail::Detail,
+    /// The modeling recording played back (brief 60), and what it draws.
+    playback: Option<timelapse::Playback>,
+    playback_scene: Option<Scene>,
     /// Rotate's protractor plane, once locked (DECISIONS #18).
     rot_lock: Option<DVec3>,
     shift_held: bool,
@@ -868,6 +877,8 @@ impl Session {
             preview: None,
             previews: background::Previews::default(),
             detail: detail::Detail::default(),
+            playback: None,
+            playback_scene: None,
             rot_lock: None,
             shift_held: false,
             curve: None,
@@ -1065,7 +1076,11 @@ impl Session {
     }
     /// What to draw: the preview of a step in progress, or the model.
     pub fn display_scene(&self) -> &Scene {
-        self.preview.as_ref().unwrap_or(&self.scene)
+        // A timelapse playing shows the recording, not the document.
+        self.playback_scene
+            .as_ref()
+            .or(self.preview.as_ref())
+            .unwrap_or(&self.scene)
     }
 
     fn set_preview(&mut self, m: Option<Model>) {
@@ -1140,6 +1155,10 @@ impl Session {
         &self.selection
     }
     pub fn hover(&self) -> Option<Hit> {
+        // A timelapse playing shows no hover of the document.
+        if self.playback.is_some() {
+            return None;
+        }
         self.hover.map(|p| p.hit)
     }
 
@@ -1148,6 +1167,9 @@ impl Session {
     /// (owner, 2026-11-11: hovering highlighted half a cylinder).
     pub fn hover_more(&self) -> Selection {
         let mut sel = Selection::default();
+        if self.playback.is_some() {
+            return sel;
+        }
         let m = self.work_model();
         match self.hover() {
             Some(Hit::Face(f)) if m.face(f).is_some() => {
@@ -1227,11 +1249,12 @@ impl Session {
         } else {
             None
         };
-        // The view still for a moment: detail is looked at again.
-        match (infer, self.detail_wake()) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        // The view still for a moment: detail is looked at again; a
+        // timelapse playing wakes every frame.
+        [infer, self.detail_wake(), self.timelapse_wake()]
+            .into_iter()
+            .flatten()
+            .reduce(f64::min)
     }
 
     /// Whether this character goes to the measurement box rather than to a
@@ -1621,6 +1644,18 @@ impl Session {
             }
         }
         self.effects_age();
+        // A timelapse playing: time moves it on; only the camera, its
+        // window and Esc (which closes it) get through.
+        if self.playback.is_some() {
+            self.timelapse_time(dt);
+            if matches!(e.input, Input::Key { key: Key::Escape }) {
+                self.timelapse_set(TimelapseOp::Close);
+                return Response::default();
+            }
+            if !self.timelapse_allows(&e.input) {
+                return Response::default();
+            }
+        }
         let mut resp = Response::default();
         // A Weld refusal lasts until the next click or command.
         if matches!(e.input, Input::Press { .. } | Input::Action { .. })
@@ -1731,6 +1766,7 @@ impl Session {
             Input::Round { op } => self.round_set(*op),
             Input::Shell { op } => self.shell_set(*op),
             Input::Loft { op } => self.loft_set(*op),
+            Input::Timelapse { op } => self.timelapse_set(*op),
             Input::Place { def } => self.place_start(*def),
             Input::WheelDesigner { op } => self.wheel_set(op),
             Input::Deform { kind } => self.deform_kind_set(*kind),

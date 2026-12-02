@@ -177,7 +177,7 @@ impl Session {
     /// connected, Shift replaces everywhere, Ctrl+Shift in the open
     /// group), and the colour: the hover preview.
     pub fn paint_preview(&self) -> Option<(Vec<FaceId>, Rgba)> {
-        if self.tool != PAINT || self.samples_now() {
+        if self.tool != PAINT || self.samples_now() || self.timelapse_open() {
             return None;
         }
         let at = self.paint_at?;

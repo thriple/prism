@@ -143,3 +143,22 @@ fn recording_does_not_change_what_a_document_equals() {
     b.run(rect(0));
     assert_eq!(a, b);
 }
+
+#[test]
+fn playback_leaves_out_undone_work_unless_asked() {
+    let mut d = Document::new();
+    d.start_recording();
+    d.run(rect(0)); // state 1
+    d.run(rect(1)); // state 2, undone below
+    d.undo(); // state 3 = 1
+    d.run(rect(2)); // state 4
+    assert!(d.run(Command::SetPrecision { dist: 1e-4 })); // state 5, silent
+    d.run(rect(3)); // state 6
+    d.stop_recording();
+    let seg = &d.recording().unwrap().segments[0];
+    assert_eq!(seg.frames(true), vec![0, 1, 2, 3, 4, 6]);
+    assert_eq!(seg.frames(false), vec![0, 1, 4, 6]);
+    // The last frame is the document as it ended.
+    let last = *seg.frames(false).last().unwrap();
+    assert_eq!(&seg.at(last), d.assembly());
+}

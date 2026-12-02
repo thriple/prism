@@ -15,6 +15,8 @@ use super::Chrome;
 /// What the panels ask the session to do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PanelOp {
+    /// The Timelapse window (brief 60).
+    Timelapse(prism_tools::session::TimelapseOp),
     /// The Inspector's name field was left with Esc: a component just
     /// made keeps its default name (brief 50 part 1).
     NameCancelled,
@@ -103,6 +105,8 @@ pub struct PanelData {
     pub default_colour: [u8; 4],
     /// The Fillet window (while its tool is active).
     pub round: Option<prism_tools::session::RoundPanel>,
+    /// The Timelapse window's state (brief 60).
+    pub timelapse: prism_tools::session::TimelapsePanel,
     /// The Shell / Thicken window (while its tool is active).
     pub shell: Option<prism_tools::session::ShellPanel>,
     /// The Loft window (while its tool is active).
@@ -169,6 +173,8 @@ pub struct Panels {
     /// while it is being typed in.
     pub fillet: bool,
     pub fillet_size: Option<String>,
+    /// The Timelapse window (brief 60).
+    pub timelapse: bool,
     /// The Shell / Thicken window (shown only with its tool), and its
     /// thickness field while it is being typed in.
     pub shell: bool,
@@ -228,7 +234,8 @@ pub struct Panels {
 
 impl Panels {
     pub fn any_open(&self) -> bool {
-        self.outliner
+        self.timelapse
+            || self.outliner
             || self.hints
             || self.info
             || self.inspector
@@ -290,6 +297,7 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
                     if chrome.active_tool == prism_tools::session::TEXT_TOOL {
                         super::texting::card(ui, &mut p, &data, &mut ops);
                     }
+                    super::timelapse::card(ui, &mut p, &data, &mut ops);
                     super::placing::align_card(ui, &mut p, &data, &mut ops);
                     super::wheels::card(ui, &mut p, &data, &mut ops);
                     super::placing::distribute_card(ui, &mut p, &data, &mut ops);

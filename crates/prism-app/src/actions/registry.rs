@@ -115,7 +115,9 @@ pub struct Context {
 }
 
 /// Actions Rust runs in this chunk (opens a window, toggles a panel).
-const COMMANDS: [&str; 34] = [
+const COMMANDS: [&str; 35] = [
+    // The Timelapse window (brief 60).
+    "win.timelapse",
     // Effects (brief 47): kept in the preferences.
     "view.effects",
     // Solids & CAD part 1 (brief 37): opens the Solids window.

@@ -268,6 +268,12 @@ impl Session {
     /// What to draw as selected: the round waiting for Enter while there
     /// is one (its faces and lines, in the preview), else the selection.
     pub fn shown_selection(&self) -> &prism_ops::Selection {
+        // A timelapse playing shows none of the document's selection.
+        static NONE: std::sync::LazyLock<prism_ops::Selection> =
+            std::sync::LazyLock::new(prism_ops::Selection::default);
+        if self.timelapse_open() {
+            return &NONE;
+        }
         if self.tool == FILLET && self.preview.is_some() && !self.round_pending.is_empty() {
             &self.round_pending
         } else {

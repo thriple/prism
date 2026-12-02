@@ -1525,6 +1525,13 @@ pub const ACTIONS: &[RawAction] = &[
         when: "",
     },
     RawAction {
+        id: "win.timelapse",
+        name: "Timelapse",
+        key: "",
+        proto_run: "",
+        when: "",
+    },
+    RawAction {
         id: "win.health",
         name: "Model Health",
         key: "",
@@ -2245,6 +2252,7 @@ pub const MENUBAR: &[(&str, &[Item])] = &[
             Item::Action("win.health"),
             Item::Action("win.info"),
             Item::Action("win.materials"),
+            Item::Action("win.timelapse"),
             Item::Action("win.components"),
             Item::Action("win.wheel"),
             Item::Action("win.tags"),

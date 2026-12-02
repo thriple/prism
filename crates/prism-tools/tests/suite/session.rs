@@ -11813,3 +11813,49 @@ fn edits_made_with_the_tools_are_recorded_and_replay_exactly() {
     assert_eq!(&seg.at(seg.steps.len()), d.s.document().assembly());
     assert!(seg.check().is_empty());
 }
+
+#[test]
+fn a_recording_plays_back_without_touching_the_document() {
+    use prism_tools::session::TimelapseOp;
+    let mut d = Driver::empty();
+    d.s.record_modeling(true);
+    rect_on_ground(&mut d, 0.0, 0.0, 2.0, 2.0);
+    d.tool(PUSH);
+    d.click(DVec3::new(1.0, 1.0, 0.0));
+    d.hover(DVec3::new(1.0, 1.0, 0.5));
+    d.typed("1");
+    rect_on_ground(&mut d, 4.0, 0.0, 6.0, 2.0);
+    d.s.record_modeling(false);
+    let doc = d.s.document().assembly().clone();
+    let faces_now = d.s.display_scene().faces.len();
+    d.tool(SELECT);
+    d.s.timelapse_input(TimelapseOp::Open);
+    let p = d.s.timelapse_panel();
+    assert!(p.open && !p.playing);
+    assert_eq!(p.frames, 4, "the start and three steps");
+    assert_eq!(d.s.display_scene().faces.len(), 0, "the start: nothing yet");
+    // Play at 10 steps a second: frames follow the events' time.
+    d.s.timelapse_input(TimelapseOp::Speed(10.0));
+    d.s.timelapse_input(TimelapseOp::Play);
+    assert!(d.s.next_wake().is_some(), "wakes every frame while playing");
+    d.wait(0.15);
+    assert_eq!(d.s.timelapse_panel().frame, 1);
+    assert_eq!(d.s.display_scene().faces.len(), 1, "the first rectangle");
+    assert_eq!(d.s.timelapse_panel().step, "Rectangle");
+    d.wait(1.0);
+    let p = d.s.timelapse_panel();
+    assert_eq!(p.frame, 3, "stops at the end");
+    assert!(!p.playing);
+    assert_eq!(d.s.display_scene().faces.len(), faces_now);
+    // Scrub back.
+    d.s.timelapse_input(TimelapseOp::Seek(2));
+    assert_eq!(d.s.display_scene().faces.len(), 6, "the box");
+    // Edits are passed over while it shows.
+    rect_on_ground(&mut d, 10.0, 0.0, 12.0, 2.0);
+    assert_eq!(d.s.document().assembly(), &doc, "nothing drawn");
+    // Esc goes back to the document, which never changed.
+    d.send(Input::Key { key: Key::Escape });
+    assert!(!d.s.timelapse_open());
+    assert_eq!(d.s.document().assembly(), &doc);
+    assert_eq!(d.s.display_scene().faces.len(), faces_now);
+}
