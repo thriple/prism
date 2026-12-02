@@ -11778,3 +11778,38 @@ fn snaps_on_a_coarsely_drawn_circle_stay_on_the_exact_circle() {
         }
     }
 }
+
+// ---------- the modeling recorder (brief 60) ----------
+
+#[test]
+fn edits_made_with_the_tools_are_recorded_and_replay_exactly() {
+    let mut d = Driver::empty();
+    assert!(!d.s.modeling_recording_on(), "never on by itself");
+    rect_on_ground(&mut d, 0.0, 0.0, 2.0, 2.0); // before Start
+    d.s.record_modeling(true);
+    rect_on_ground(&mut d, 4.0, 0.0, 6.0, 2.0);
+    d.tool(PUSH);
+    d.click(DVec3::new(5.0, 1.0, 0.0));
+    d.hover(DVec3::new(5.0, 1.0, 0.5));
+    d.typed("1");
+    d.send(Input::Action {
+        id: "edit.undo".into(),
+    });
+    d.send(Input::Action {
+        id: "edit.redo".into(),
+    });
+    // The camera moving is not a step.
+    d.send(Input::Wheel {
+        x: 500.0,
+        y: 350.0,
+        notches: 1.0,
+    });
+    d.s.record_modeling(false);
+    let rec = d.s.modeling_recording().expect("recorded");
+    let seg = &rec.segments[0];
+    assert_eq!(seg.steps.len(), 4, "rectangle, pull, undo, redo");
+    assert!(seg.steps.windows(2).all(|w| w[0].time() <= w[1].time()));
+    assert!(seg.steps[0].time() > 0.0, "steps carry the event's time");
+    assert_eq!(&seg.at(seg.steps.len()), d.s.document().assembly());
+    assert!(seg.check().is_empty());
+}

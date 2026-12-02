@@ -1109,6 +1109,16 @@ impl Session {
         self.doc.is_recording()
     }
 
+    /// What the modeling recorder holds, if anything.
+    pub fn modeling_recording(&self) -> Option<&prism_doc::recorder::Recording> {
+        self.doc.recording()
+    }
+
+    /// Take a recording read from beside the document.
+    pub fn set_modeling_recording(&mut self, rec: prism_doc::recorder::Recording) {
+        self.doc.set_recording(rec);
+    }
+
     /// How many steps the modeling recorder holds.
     pub fn modeling_steps(&self) -> usize {
         self.doc

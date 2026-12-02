@@ -75,6 +75,19 @@ mod imp {
         Ok(Some((display_name(&p), p)))
     }
 
+    /// The bytes of the file at `path`, if there is one (the modeling
+    /// recording beside a document, brief 60).
+    pub fn read_beside(path: &str) -> Option<Result<Vec<u8>, String>> {
+        let p = Path::new(path);
+        p.exists()
+            .then(|| std::fs::read(p).map_err(|e| format!("could not read {path}: {e}")))
+    }
+
+    /// Write `bytes` to `path` the safe way (a file beside the document).
+    pub fn write_beside(path: &str, bytes: &[u8]) -> Result<(), String> {
+        save_atomic(Path::new(path), bytes)
+    }
+
     /// Write a temporary file beside `path`, flush it to disk, keep the old
     /// file as `.bak`, then rename the new one into place. A failure leaves
     /// the old file as it was.
@@ -361,6 +374,15 @@ mod imp {
         on_change.forget();
         input.click();
         Ok(None)
+    }
+
+    /// Files beside a document: not on the web yet (brief 60 notes).
+    pub fn read_beside(_path: &str) -> Option<Result<Vec<u8>, String>> {
+        None
+    }
+
+    pub fn write_beside(_path: &str, _bytes: &[u8]) -> Result<(), String> {
+        Ok(())
     }
 
     pub fn open_path(_path: &str) -> Result<Opened, String> {

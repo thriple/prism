@@ -80,6 +80,10 @@ pub struct Files {
     title: String,
     /// Import and Export.
     transfer: crate::transfer::Transfer,
+    /// The modeling recording beside the document (brief 60): how many
+    /// steps its file holds, and whether it was recording last frame.
+    rec_written: usize,
+    rec_was_on: bool,
 }
 
 /// The key the view style is saved under in the file's settings (View
@@ -150,6 +154,8 @@ impl Files {
             precision_pick: None,
             precision_preview: None,
             quit: false,
+            rec_written: 0,
+            rec_was_on: false,
             base: Base {
                 bytes: base,
                 log_len: session.document().log().count(),
@@ -340,6 +346,7 @@ impl Files {
         if let Some(p) = &o.path {
             self.remember(p);
         }
+        self.load_recording(s, chrome);
         self.mark_saved(s, Some(o.bytes));
         recovery::clear(self.slot);
         // A precision other than Standard (an older file keeps the one it
@@ -353,6 +360,45 @@ impl Files {
             ));
         } else {
             chrome.status_note(format!("Opened {}", o.name));
+        }
+    }
+
+    /// The modeling recording beside the document just opened, if any:
+    /// read through its parser, never trusted as it is.
+    fn load_recording(&mut self, s: &mut Session, chrome: &mut Chrome) {
+        self.rec_written = 0;
+        self.rec_was_on = false;
+        let Some(path) = &self.path else { return };
+        let rec_path = prism_file::recording::recording_path(path);
+        let Some(read) = doc_files::read_beside(&rec_path) else {
+            return;
+        };
+        match read
+            .and_then(|b| prism_file::recording::read_recording(&b).map_err(|e| e.to_string()))
+        {
+            Ok(rec) => {
+                self.rec_written = rec.len();
+                s.set_modeling_recording(rec);
+            }
+            Err(e) => chrome.status_note(format!("The modeling recording was not read: {e}")),
+        }
+    }
+
+    /// Write the modeling recording beside the document, if it has steps
+    /// its file does not, and the document has a place on disk (an
+    /// untitled one keeps it until its first save).
+    fn write_recording(&mut self, s: &Session, chrome: &mut Chrome) {
+        let (Some(path), Some(rec)) = (&self.path, s.modeling_recording()) else {
+            return;
+        };
+        if rec.is_empty() || rec.len() == self.rec_written {
+            return;
+        }
+        let bytes = prism_file::recording::write_recording(rec, app_version());
+        let rec_path = prism_file::recording::recording_path(path);
+        match doc_files::write_beside(&rec_path, &bytes) {
+            Ok(()) => self.rec_written = rec.len(),
+            Err(e) => chrome.status_note(format!("The modeling recording was not saved: {e}")),
         }
     }
 
@@ -417,12 +463,17 @@ impl Files {
     ) {
         chrome.status_note(format!("Saved {name}"));
         self.name = Some(name);
+        // Saved somewhere new: the recording goes beside it too.
+        if !path.is_empty() && self.path.as_deref() != Some(path.as_str()) {
+            self.rec_written = 0;
+        }
         if !path.is_empty() {
             self.remember(&path);
             self.path = Some(path);
         }
         self.mark_saved(s, Some(bytes));
         recovery::clear(self.slot);
+        self.write_recording(s, chrome);
         if let Some(n) = next {
             self.go(n, s, chrome);
         }
@@ -431,6 +482,13 @@ impl Files {
     /// Every frame: finished web calls, autosave, and the dialogs.
     pub fn frame(&mut self, ctx: &Context, now: f64, s: &mut Session, chrome: &mut Chrome) {
         doc_files::use_slot(self.slot);
+        // Record stopped: its file beside the document is brought up to
+        // date (and on every save).
+        let on = s.modeling_recording_on();
+        if self.rec_was_on && !on {
+            self.write_recording(s, chrome);
+        }
+        self.rec_was_on = on;
         if let Some(r) = doc_files::take_opened() {
             match r {
                 Ok(o) => self.requests.push(Request::Open(o)),
@@ -725,6 +783,56 @@ mod tests {
         let f = Files::new(&s, 1);
         assert_eq!(f.title(&s), "Untitled — Prism - Local build");
         assert_eq!(app_name(), "Prism - Local build");
+    }
+
+    /// Brief 60 Part 2: the modeling recording is written beside the
+    /// document when it is saved, and read back when it is opened.
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn the_modeling_recording_sits_beside_the_document() {
+        use prism_doc::Command;
+        let dir = std::env::temp_dir().join(format!("prism-rec-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("house.prism").display().to_string();
+        let mut chrome = crate::chrome::Chrome::new(crate::actions::keymap::Platform::Windows);
+        let mut s = Session::new(Document::new());
+        s.record_modeling(true);
+        let mut doc = s.document().clone();
+        // Edits go through the session's document in the app; here the
+        // recorder is driven through a copy of it, then handed back.
+        doc.run(Command::Rect {
+            x0: 0.0,
+            y0: 0.0,
+            x1: 1.0,
+            y1: 1.0,
+            z: 0.0,
+        });
+        doc.stop_recording();
+        let rec = doc.recording().expect("recorded").clone();
+        assert_eq!(rec.len(), 1);
+        s.set_modeling_recording(rec.clone());
+        let mut f = Files::new(&s, 1);
+        f.path = Some(path.clone());
+        let bytes = prism_file::write(&contents(&s, &Map::new()), app_version());
+        std::fs::write(&path, &bytes).expect("write the document");
+        f.write_recording(&s, &mut chrome);
+        let beside = prism_file::recording::recording_path(&path);
+        assert!(std::path::Path::new(&beside).exists(), "{beside}");
+        // Open it again in a new tab: the recording comes with it.
+        let mut s2 = Session::new(Document::new());
+        let mut f2 = Files::new(&s2, 2);
+        f2.load(
+            Opened {
+                name: "house.prism".into(),
+                path: Some(path.clone()),
+                bytes,
+            },
+            &mut s2,
+            &mut chrome,
+        );
+        assert_eq!(s2.modeling_recording(), Some(&rec));
+        assert!(!s2.modeling_recording_on(), "never on by itself");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The view style is saved with the file, and a file without one opens

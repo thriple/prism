@@ -296,6 +296,15 @@ impl Document {
         self.recorder.0.as_ref().map(|r| &r.recording)
     }
 
+    /// Take a recording read from its file (not recording: Start adds a
+    /// new segment to it).
+    pub fn set_recording(&mut self, recording: Recording) {
+        self.recorder.0 = Some(Recorder {
+            recording,
+            ..Recorder::default()
+        });
+    }
+
     /// The session's time for the next steps recorded.
     pub fn set_time(&mut self, t: f64) {
         if let Some(r) = &mut self.recorder.0 {

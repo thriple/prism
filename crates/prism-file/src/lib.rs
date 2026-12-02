@@ -34,6 +34,7 @@ pub mod drawing;
 mod geometry;
 pub mod mesh;
 mod migrate;
+pub mod recording;
 pub mod step;
 
 #[doc(hidden)]
@@ -953,6 +954,20 @@ pub(crate) fn zip_files(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
 
 /// The files in a zip, and its manifest.
 fn unzip(bytes: &[u8]) -> Result<Raw, FileError> {
+    let files = unzip_any(bytes)?;
+    let m = files
+        .get(MANIFEST)
+        .ok_or_else(|| FileError::NotPrism(format!("no {MANIFEST}")))?;
+    let manifest: Value =
+        serde_json::from_slice(m).map_err(|e| FileError::Damaged(format!("{MANIFEST}: {e}")))?;
+    if manifest.get("format").and_then(Value::as_str) != Some(FORMAT) {
+        return Err(FileError::NotPrism("the manifest is not Prism's".into()));
+    }
+    Ok(Raw { manifest, files })
+}
+
+/// The files in a zip, by name (each read up to [`MAX_ENTRY`]).
+pub(crate) fn unzip_any(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, FileError> {
     let mut z = zip::ZipArchive::new(Cursor::new(bytes))
         .map_err(|e| FileError::NotPrism(format!("not a zip: {e}")))?;
     let mut files = BTreeMap::new();
@@ -974,15 +989,7 @@ fn unzip(bytes: &[u8]) -> Result<Raw, FileError> {
             .map_err(|e| FileError::Damaged(format!("{name}: {e}")))?;
         files.insert(name, data);
     }
-    let m = files
-        .get(MANIFEST)
-        .ok_or_else(|| FileError::NotPrism(format!("no {MANIFEST}")))?;
-    let manifest: Value =
-        serde_json::from_slice(m).map_err(|e| FileError::Damaged(format!("{MANIFEST}: {e}")))?;
-    if manifest.get("format").and_then(Value::as_str) != Some(FORMAT) {
-        return Err(FileError::NotPrism("the manifest is not Prism's".into()));
-    }
-    Ok(Raw { manifest, files })
+    Ok(files)
 }
 
 /// The recovery journal: the commands run since the base model (the last
