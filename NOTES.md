@@ -5626,3 +5626,7 @@ Left / to watch:
 - One fineness per object: loose geometry at the top level is one object, so a big top-level model is drawn at what its nearest point needs everywhere (the 400 cylinders are one object). Splitting the top level by area would help big flat-out scenes; not in the brief.
 - Picking near a coarsely drawn arc on a flat face uses the drawn outline (within half a pixel), as the brief allows.
 - Not checked by eye in the app yet: no visible cracks between faces, and the redraw a moment after orbiting stops.
+
+## Modeling recorder (brief 60), planned 2026-12-02
+
+The owner asked for a recorder of edits only (geometry and materials), thousands of steps, played back at any speed with camera paths and a keyframed sun. Plan in `docs/briefs/60-modeling-recorder.md`: a separate `name.prismrec` file of commands plus keyframes every ~200 steps (checked on replay, so recordings never drift), seven parts. Waiting for the owner's go-ahead and answers to its six open questions.
