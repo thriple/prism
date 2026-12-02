@@ -168,6 +168,9 @@ impl Segment {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Recording {
     pub segments: Vec<Segment>,
+    /// How it plays back: the camera path and the sun, keyed by step.
+    #[serde(default)]
+    pub timeline: crate::timeline::Timeline,
 }
 
 impl Recording {

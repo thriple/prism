@@ -73,6 +73,10 @@ pub fn write_recording(rec: &Recording, app: &str) -> Vec<u8> {
             serde_json::to_vec(&seg.steps).unwrap_or_default(),
         ));
     }
+    files.push((
+        "timeline.json".into(),
+        serde_json::to_vec(&rec.timeline).unwrap_or_default(),
+    ));
     let named: Vec<(&str, Vec<u8>)> = files.iter().map(|(n, d)| (n.as_str(), d.clone())).collect();
     crate::zip_files(&named)
 }
@@ -99,6 +103,10 @@ pub fn read_recording(bytes: &[u8]) -> Result<Recording, FileError> {
         .and_then(Value::as_u64)
         .ok_or_else(|| FileError::Damaged("the manifest has no segment count".into()))?;
     let mut rec = Recording::default();
+    if let Some(t) = files.get("timeline.json") {
+        rec.timeline = serde_json::from_slice(t)
+            .map_err(|e| FileError::Damaged(format!("timeline.json: {e}")))?;
+    }
     for k in 0..count {
         let get = |name: &str| {
             files
@@ -170,8 +178,10 @@ mod tests {
     #[test]
     fn a_recording_comes_back_from_its_file_exactly() {
         let d = recorded();
-        let rec = d.recording().expect("recorded");
+        let mut rec = d.recording().expect("recorded").clone();
         assert_eq!(rec.segments[0].keys.len(), 1);
+        rec.timeline.one_day(172.0, 6.0, 19.0, rec.len() as f64);
+        let rec = &rec;
         let bytes = write_recording(rec, "test");
         let back = read_recording(&bytes).expect("read");
         assert_eq!(&back, rec);

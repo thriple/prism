@@ -13,6 +13,7 @@ pub mod image;
 pub mod material;
 pub mod recorder;
 pub mod stack;
+pub mod timeline;
 
 pub use assembly::{
     Anchor, Assembly, Attributes, DefId, Definition, DimId, Dimension, Instance, InstanceId, Joint,
