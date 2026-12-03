@@ -32,6 +32,8 @@ pub(super) enum Landed {
     Model(Option<Model>),
     /// The Fillet tool's preview, with its texts.
     Round(Box<super::round::Outcome>),
+    /// A timelapse frame's document (frame number, document).
+    Frame(usize, Box<prism_doc::Document>),
 }
 
 impl PreviewJob {
@@ -102,6 +104,13 @@ pub(super) struct Previews {
     built: Option<(Command, u64, Model)>,
 }
 
+impl Previews {
+    /// The number the next job will have.
+    pub(super) fn next_seq(&self) -> u64 {
+        self.seq + 1
+    }
+}
+
 impl Session {
     /// Run preview jobs beside the window (the native app) instead of at
     /// once (tests, replays, the web build).
@@ -124,6 +133,12 @@ impl Session {
     /// the tool has not moved on since it was asked for. Returns whether
     /// it was shown.
     pub fn preview_done(&mut self, result: PreviewResult) -> bool {
+        // A timelapse frame is the playback's own: no tool preview's
+        // numbers apply to it.
+        if let Landed::Frame(k, doc) = result.landed {
+            self.frame_landed(result.seq, k, *doc);
+            return true;
+        }
         let p = &self.previews;
         if result.seq <= p.floor || result.seq <= p.shown {
             self.previews.asked.remove(&result.seq);
@@ -143,6 +158,7 @@ impl Session {
                 self.previews.built = None;
                 self.round_landed(*outcome, result.scene);
             }
+            Landed::Frame(..) => {}
         }
         true
     }
@@ -212,6 +228,23 @@ impl Session {
                     .map(|m| prism_geom::with_per_turn(detail, || Scene::build_with(m, guides)));
                 (Landed::Round(Box::new(o)), scene)
             }),
+        };
+        self.send_job(job);
+    }
+
+    /// Ask for timelapse frame `k`'s document, which `work` builds (the
+    /// steps replayed beside the window, so a slow one, a big Fillet, does
+    /// not stall the window).
+    pub(super) fn request_frame(
+        &mut self,
+        k: usize,
+        work: impl FnOnce() -> prism_doc::Document + Send + 'static,
+    ) {
+        self.previews.seq += 1;
+        let seq = self.previews.seq;
+        let job = PreviewJob {
+            seq,
+            build: Box::new(move || (Landed::Frame(k, Box::new(work())), None)),
         };
         self.send_job(job);
     }

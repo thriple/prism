@@ -11861,6 +11861,59 @@ fn a_recording_plays_back_without_touching_the_document() {
 }
 
 #[test]
+fn timelapse_frames_are_built_beside_the_window() {
+    use prism_tools::session::TimelapseOp;
+    let mut d = Driver::empty();
+    d.s.record_modeling(true);
+    for k in 0..4 {
+        let x = k as f64 * 3.0;
+        rect_on_ground(&mut d, x, 0.0, x + 2.0, 2.0);
+    }
+    d.s.record_modeling(false);
+    let doc = d.s.document().assembly().clone();
+    d.tool(SELECT);
+    d.s.set_background_previews(true);
+    d.s.timelapse_input(TimelapseOp::Open);
+    // The first frame waits for the worker; the window is not held up.
+    assert!(d.s.timelapse_building());
+    let job = d.s.take_preview_job().expect("the first frame as a job");
+    assert!(d.s.preview_done(job.run()));
+    assert!(!d.s.timelapse_building());
+    assert_eq!(d.s.display_scene().faces.len(), 0, "the start");
+    // Scrubbed on twice while a frame is built: only one job at a time,
+    // and once it lands it goes on to where the scrub got to.
+    d.s.timelapse_input(TimelapseOp::Seek(1));
+    let job = d.s.take_preview_job().expect("frame 1");
+    d.s.timelapse_input(TimelapseOp::Seek(3));
+    assert!(d.s.take_preview_job().is_none(), "one at a time");
+    d.s.preview_done(job.run());
+    assert_eq!(d.s.display_scene().faces.len(), 1, "frame 1 drawn");
+    let job = d.s.take_preview_job().expect("then frame 3");
+    d.s.preview_done(job.run());
+    assert_eq!(d.s.timelapse_panel().frame, 3);
+    assert_eq!(d.s.display_scene().faces.len(), 3);
+    // A frame still being built when Show Undone starts the frames over,
+    // or when the playback closes, is dropped.
+    d.s.timelapse_input(TimelapseOp::Seek(0));
+    let stale = d.s.take_preview_job().expect("frame 0");
+    d.s.timelapse_input(TimelapseOp::ShowUndone(true));
+    let fresh = d.s.take_preview_job().expect("rebuilt");
+    d.s.preview_done(stale.run());
+    assert_eq!(
+        d.s.display_scene().faces.len(),
+        3,
+        "the stale one is not drawn"
+    );
+    d.s.preview_done(fresh.run());
+    d.s.timelapse_input(TimelapseOp::Seek(4));
+    let late = d.s.take_preview_job().expect("frame 4");
+    d.send(Input::Key { key: Key::Escape });
+    d.s.preview_done(late.run());
+    assert!(!d.s.timelapse_open());
+    assert_eq!(d.s.document().assembly(), &doc, "never touched");
+}
+
+#[test]
 fn a_timelapse_moves_the_camera_and_the_sun_and_puts_them_back() {
     use prism_tools::session::{CameraPath, TimelapseOp};
     let mut d = Driver::empty();

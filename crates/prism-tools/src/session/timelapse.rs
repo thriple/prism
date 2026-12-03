@@ -9,12 +9,13 @@
 //! session each frame while it plays), so a replay of a session recording
 //! plays the same frames.
 
+use prism_doc::Document;
 use prism_doc::recorder::{Recording, Step};
-use prism_doc::timeline::{CameraKey, Ease, SunKey};
-use prism_doc::{Assembly, Document};
+use prism_doc::timeline::{CameraKey, Ease, SunKey, Timeline};
 use prism_math::DVec3;
 use prism_view::Camera;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 use super::{Input, Key, Session};
 
@@ -93,7 +94,10 @@ pub struct TimelapsePanel {
 /// The playback in progress.
 #[derive(Clone, Debug)]
 pub(super) struct Playback {
-    rec: Recording,
+    /// The recording (shared with the frame being built beside the window).
+    rec: Arc<Recording>,
+    /// Its camera and sun keys (edited here, kept by the document).
+    timeline: Timeline,
     /// Each frame: its segment and its state there.
     frames: Vec<(usize, usize)>,
     /// Where it is, in frames (fractional while playing).
@@ -105,6 +109,9 @@ pub(super) struct Playback {
     /// from without starting again).
     shown: Option<usize>,
     cursor: Option<(usize, usize, Document)>,
+    /// The frame being built beside the window, by its job number (the
+    /// cursor went with it).
+    pending: Option<(u64, usize)>,
     path: CameraPath,
     /// The camera and view settings before it opened (put back on close),
     /// and the finished model's box (what the turntable and the follow
@@ -118,7 +125,7 @@ pub(super) struct Playback {
 
 impl Playback {
     fn new(
-        rec: Recording,
+        rec: Arc<Recording>,
         show_undone: bool,
         speed: f64,
         home: Camera,
@@ -126,6 +133,7 @@ impl Playback {
     ) -> Playback {
         let frames = frames_of(&rec, show_undone);
         Playback {
+            timeline: rec.timeline.clone(),
             rec,
             frames,
             pos: 0.0,
@@ -134,6 +142,7 @@ impl Playback {
             show_undone,
             shown: None,
             cursor: None,
+            pending: None,
             path: CameraPath::Still,
             home,
             view_before: view,
@@ -192,7 +201,7 @@ impl Playback {
                     target: at,
                 })
             }
-            CameraPath::Keyed => self.rec.timeline.camera.at(self.time()).map(|k| Camera {
+            CameraPath::Keyed => self.timeline.camera.at(self.time()).map(|k| Camera {
                 eye: k.eye,
                 target: k.target,
             }),
@@ -203,25 +212,29 @@ impl Playback {
         (self.pos.floor().max(0.0) as usize).min(self.frames.len().saturating_sub(1))
     }
 
-    /// The document at frame `k`: stepped on from the one drawn before
-    /// when it is further along the same segment, else from the nearest
-    /// kept copy.
-    fn model_at(&mut self, k: usize) -> Option<Assembly> {
+    /// The work of building frame `k`'s document, to run anywhere: stepped
+    /// on from the one drawn before when that is further back in the same
+    /// segment, else from the nearest kept copy. Takes the cursor along.
+    fn frame_work(&mut self, k: usize) -> Option<impl FnOnce() -> Document + Send + 'static> {
         let &(seg, state) = self.frames.get(k)?;
-        let segment = self.rec.segments.get(seg)?;
-        match &mut self.cursor {
-            Some((cs, cstate, doc)) if *cs == seg && *cstate <= state => {
-                for s in &segment.steps[*cstate..state] {
-                    segment.replay_step(doc, s);
+        self.rec.segments.get(seg)?;
+        let from = match self.cursor.take() {
+            Some((cs, cstate, doc)) if cs == seg && cstate <= state => Some((cstate, doc)),
+            _ => None,
+        };
+        let rec = Arc::clone(&self.rec);
+        Some(move || {
+            let segment = &rec.segments[seg];
+            match from {
+                Some((cstate, mut doc)) => {
+                    for s in &segment.steps[cstate..state] {
+                        segment.replay_step(&mut doc, s);
+                    }
+                    doc
                 }
-                *cstate = state;
+                None => Document::with_assembly(segment.at(state)),
             }
-            _ => {
-                let doc = Document::with_assembly(segment.at(state));
-                self.cursor = Some((seg, state, doc));
-            }
-        }
-        self.cursor.as_ref().map(|(_, _, d)| d.assembly().clone())
+        })
     }
 
     /// What the frame shown was, in words.
@@ -275,9 +288,9 @@ impl Session {
                 steps,
                 recording,
                 path: p.path,
-                camera_keys: p.rec.timeline.camera.keys().len(),
-                sun_keys: p.rec.timeline.sun.keys().len(),
-                sun_hours: p.rec.timeline.sun.at(p.time()).map(|k| k.hours),
+                camera_keys: p.timeline.camera.keys().len(),
+                sun_keys: p.timeline.sun.keys().len(),
+                sun_hours: p.timeline.sun.at(p.time()).map(|k| k.hours),
             },
             None => TimelapsePanel {
                 speed: SPEED,
@@ -305,7 +318,13 @@ impl Session {
                     self.ctx.clear();
                     self.build_scene();
                 }
-                let mut p = Playback::new(rec, false, SPEED, self.camera(), self.view.clone());
+                let mut p = Playback::new(
+                    Arc::new(rec),
+                    false,
+                    SPEED,
+                    self.camera(),
+                    self.view.clone(),
+                );
                 // The finished model (the document as it is) frames the
                 // turntable and the follow camera.
                 p.bounds = self.scene.bounds;
@@ -360,8 +379,14 @@ impl Session {
                     // Stay at the same place in the recording, as near as
                     // the new list of frames has it.
                     let at = p.frames.get(p.frame()).copied();
-                    let mut q =
-                        Playback::new(p.rec.clone(), on, p.speed, p.home, p.view_before.clone());
+                    let mut q = Playback::new(
+                        Arc::clone(&p.rec),
+                        on,
+                        p.speed,
+                        p.home,
+                        p.view_before.clone(),
+                    );
+                    q.timeline = p.timeline.clone();
                     q.path = p.path;
                     q.bounds = p.bounds;
                     *p = q;
@@ -386,7 +411,7 @@ impl Session {
                 let cam = self.camera();
                 if let Some(p) = &mut self.playback {
                     let at = p.time();
-                    p.rec.timeline.camera.set(
+                    p.timeline.camera.set(
                         at,
                         CameraKey {
                             eye: cam.eye,
@@ -399,7 +424,7 @@ impl Session {
             }
             TimelapseOp::ClearCameraKeys => {
                 if let Some(p) = &mut self.playback {
-                    p.rec.timeline.camera = Default::default();
+                    p.timeline.camera = Default::default();
                 }
                 self.keep_timeline();
             }
@@ -408,9 +433,9 @@ impl Session {
                     if on {
                         let end = p.rec.len() as f64;
                         // Midsummer in the north, sunrise to sunset.
-                        p.rec.timeline.one_day(172.0, 6.0, 19.0, end);
+                        p.timeline.one_day(172.0, 6.0, 19.0, end);
                     } else {
-                        p.rec.timeline.sun = Default::default();
+                        p.timeline.sun = Default::default();
                     }
                 }
                 self.keep_timeline();
@@ -421,12 +446,9 @@ impl Session {
                     && hours.is_finite()
                 {
                     let at = p.time();
-                    let day = p.rec.timeline.sun.at(at).map_or(172.0, |k| k.day);
+                    let day = p.timeline.sun.at(at).map_or(172.0, |k| k.day);
                     let hours = hours.clamp(0.0, 24.0);
-                    p.rec
-                        .timeline
-                        .sun
-                        .set(at, SunKey { day, hours }, Ease::Linear);
+                    p.timeline.sun.set(at, SunKey { day, hours }, Ease::Linear);
                 }
                 self.keep_timeline();
                 self.timelapse_view();
@@ -442,7 +464,7 @@ impl Session {
     /// (saved with it).
     fn keep_timeline(&mut self) {
         if let Some(p) = &self.playback {
-            self.doc.set_timeline(p.rec.timeline.clone());
+            self.doc.set_timeline(p.timeline.clone());
         }
     }
 
@@ -457,7 +479,7 @@ impl Session {
         }
         // The sun from its keys while it plays; the view's own otherwise.
         let mut v = p.view_before.clone();
-        if let Some(k) = p.rec.timeline.sun.at(p.time()) {
+        if let Some(k) = p.timeline.sun.at(p.time()) {
             let (month, day) = month_day(k.day);
             v.sun = true;
             v.shadows = true;
@@ -493,15 +515,36 @@ impl Session {
         self.timelapse_view();
     }
 
-    /// Draw the frame the playback is at, if it is not drawn already.
+    /// Build the frame the playback is at, if it is not drawn already and
+    /// no frame is being built (when that one lands, it looks again).
     fn show_frame(&mut self) {
         let Some(p) = &mut self.playback else { return };
         let k = p.frame();
-        if p.shown == Some(k) {
+        if p.shown == Some(k) || p.pending.is_some() {
             return;
         }
-        let Some(asm) = p.model_at(k) else { return };
+        let Some(work) = p.frame_work(k) else { return };
+        // The job's number, known before it is sent (it may land at once).
+        p.pending = Some((self.previews.next_seq(), k));
+        self.request_frame(k, work);
+    }
+
+    /// A frame's document built (job `seq`, frame `k`): draw it, and go on
+    /// to wherever the playback has got to since.
+    pub(super) fn frame_landed(&mut self, seq: u64, k: usize, doc: Document) {
+        let Some(p) = &mut self.playback else { return };
+        // Only the frame asked for last (one from before Show Undone or a
+        // closed playback is dropped).
+        if p.pending.map(|(s, _)| s) != Some(seq) {
+            return;
+        }
+        p.pending = None;
+        let Some(&(seg, state)) = p.frames.get(k) else {
+            return;
+        };
         p.shown = Some(k);
+        let asm = doc.assembly().clone();
+        p.cursor = Some((seg, state, doc));
         let scene = self.scene_of(&asm);
         // Where this step worked: the faces it made (the follow camera's
         // goal).
@@ -523,7 +566,15 @@ impl Session {
         self.playback_scene = Some(scene);
         self.version += 1;
         self.highlight_dirty = true;
+        self.overlay_dirty = true;
         self.dirty = true;
+        // Played or scrubbed on while it was built.
+        self.show_frame();
+    }
+
+    /// Whether a frame is being built beside the window.
+    pub fn timelapse_building(&self) -> bool {
+        self.playback.as_ref().is_some_and(|p| p.pending.is_some())
     }
 
     /// Whether playback lets this input through: the camera, time, the
