@@ -4,7 +4,7 @@
 
 **Faster: zooming and moving a thickened freeform shape.** After Shell / Thicken on a curved body (a boat hull), the Inspector's Volume worked out a full solid check again on every zoom or move, which took seconds. It now works out the volume alone, once per change.
 
-**Fixed: the thickness handle of a shell.** A shell whose first face is curved now has its thickness handle too (it needed a flat face), and inside a moved or mirrored component the handles and the drag preview sit where the shape is. The handles show with the Shell tool, once the shell is selected (inside its group, right-click one of the shell's faces or pick it in the Inspector).
+**Fixed: the thickness handle of a shell.** A shell whose first face is curved now has its thickness handle too (it needed a flat face), and inside a moved or mirrored component the handles and the drag preview sit where the shape is. The handles show with the Shell tool and with the Select tool once the shell is selected; with Select, selecting the whole group or component is enough, and dragging a handle opens it for you.
 
 **Changed: one Loft.** Draw > Surface has one Loft now, the tool. Select the curves first and start it: they become its sides at once (a ring of curves fills, curves apart loft through in order), and Enter makes it. You can still click edges to pick sides as before.
 

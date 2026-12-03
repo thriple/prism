@@ -26,7 +26,7 @@ use super::features::GRAB;
 pub const SHELL: &str = "tool.shell";
 
 const HOW: &str = "Click a face to shell its body or thicken its sheet · Shift+click faces of a closed body to leave them open";
-const HANDLE: &str = "Drag the handle to change the shell's thickness (through the face makes it go the other way) · click a rim's diamond to end it flush or square, drag it to tilt the cut · or click a face to shell another";
+pub(super) const HANDLE: &str = "Drag the handle to change the shell's thickness (through the face makes it go the other way) · click a rim's diamond to end it flush or square, drag it to tilt the cut · or click a face to shell another";
 const FIXED: &str = "Click a face to shell or thicken it by the window's thickness · Shift+click faces of a closed body to leave them open · clear the thickness to size by the pointer";
 const SIZING: &str = "Move to set the thickness (out of the face grows outside, into it inside) · click or type a thickness + Enter · Shift+click leaves a face open · Esc steps back";
 
@@ -42,6 +42,17 @@ pub(super) struct JobRun {
     job: prism_ops::shelling::ShellJob,
     command: Command,
     warning: Option<&'static str>,
+}
+
+/// The live shell whose handles show, and where its group is in the world.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ShellTarget {
+    pub def: DefId,
+    pub index: usize,
+    pub world: prism_math::DAffine3,
+    /// A closed group selected (with Select): opened when a handle is
+    /// pressed.
+    pub group: Option<prism_doc::InstanceId>,
 }
 
 /// A drag of a live shell's thickness handle in progress.
@@ -608,18 +619,106 @@ impl Session {
         true
     }
 
+    /// The live shell whose handles show: the shell selected (its faces,
+    /// in the open group), or, with Select, the one group or component
+    /// selected whose last live feature of that kind is a shell (owner,
+    /// 2026-12-03: handles with the Select tool too). With the Shell or
+    /// Select tool only, and nothing being sized.
+    pub(super) fn shell_target(&self) -> Option<ShellTarget> {
+        if !matches!(self.tool.as_str(), SHELL | super::SELECT) || self.shell_op.is_some() {
+            return None;
+        }
+        let asm = self.doc.assembly();
+        if let Some(index) = self.selected_feature() {
+            let def = asm.context_def(&self.ctx)?;
+            return matches!(
+                asm.def(def)?.stack.as_ref()?.features.get(index)?,
+                Feature::Shell { .. }
+            )
+            .then_some(ShellTarget {
+                def,
+                index,
+                world: self.to_world,
+                group: None,
+            });
+        }
+        if self.tool != super::SELECT
+            || self.groups.len() != 1
+            || self.selection != super::Selection::default()
+        {
+            return None;
+        }
+        let id = *self.groups.iter().next()?;
+        let path = self.path_of(id);
+        let def = asm.context_def(&path)?;
+        let index = asm
+            .def(def)?
+            .stack
+            .as_ref()?
+            .features
+            .iter()
+            .rposition(|f| matches!(f, Feature::Shell { broken: false, .. }))?;
+        Some(ShellTarget {
+            def,
+            index,
+            world: asm.world_of(&path)?,
+            group: Some(id),
+        })
+    }
+
+    /// Whether `s` is on the thickness handle.
+    fn shell_handle_near(&self, s: DVec2) -> bool {
+        self.shell_anchor()
+            .is_some_and(|(_, _, centre, normal, t)| {
+                self.view()
+                    .to_screen(centre + normal * t)
+                    .is_some_and(|(q, _)| q.distance(s) < GRAB * self.settings.aperture)
+            })
+    }
+
+    /// With Select: a press on a shell's handle starts its drag, as the
+    /// Shell tool's does; a closed group is opened and its shell selected
+    /// first. True if it did.
+    pub(super) fn shell_select_press(&mut self, s: DVec2) -> bool {
+        if self.tool != super::SELECT {
+            return false;
+        }
+        let Some(target) = self.shell_target() else {
+            return false;
+        };
+        if !self.shell_handle_near(s) && !self.rim_near(s) {
+            return false;
+        }
+        if let Some(id) = target.group {
+            self.open_group(id);
+            self.select_feature(target.index);
+        }
+        self.shell_handle_press(s) || self.rim_press(s)
+    }
+
+    /// With Select: a held shell handle follows the pointer. True while held.
+    pub(super) fn shell_select_drag(&mut self, s: DVec2) -> bool {
+        if self.tool != super::SELECT {
+            return false;
+        }
+        let view = self.view();
+        self.shell_handle_drag(s, &view) || self.rim_hover(s, &view)
+    }
+
+    /// With Select: letting go of a shell handle. True if one was held.
+    pub(super) fn shell_select_release(&mut self) -> bool {
+        self.tool == super::SELECT && (self.shell_handle_release() || self.rim_release())
+    }
+
     /// The selected live shell's handle: its definition, index, where the
     /// handle's line starts (the middle of the first face shelled, as it
     /// was, or the nearest point of a curved one), the face's normal there
     /// (both in world coordinates) and the thickness. Only with the Shell tool,
     /// and nothing being sized.
     fn shell_anchor(&self) -> Option<(DefId, usize, DVec3, DVec3, f64)> {
-        if self.tool != SHELL || self.shell_op.is_some() {
-            return None;
-        }
-        let index = self.selected_feature()?;
+        let target = self.shell_target()?;
+        let (def, index) = (target.def, target.index);
         let asm = self.doc.assembly();
-        let def = asm.context_def(&self.ctx)?;
         let Feature::Shell {
             faces,
             thickness,
@@ -636,8 +735,8 @@ impl Session {
         // stays in the group's units.
         let world = |c: DVec3, n: DVec3| {
             (
-                self.to_world.transform_point3(c),
-                self.to_world.transform_vector3(n),
+                target.world.transform_point3(c),
+                target.world.transform_vector3(n),
             )
         };
         if f.normal != DVec3::ZERO {
@@ -675,10 +774,7 @@ impl Session {
         let Some((def, index, centre, normal, t)) = self.shell_anchor() else {
             return false;
         };
-        let near = self
-            .view()
-            .to_screen(centre + normal * t)
-            .is_some_and(|(q, _)| q.distance(s) < GRAB * self.settings.aperture);
+        let near = self.shell_handle_near(s);
         if near {
             self.shell_handle = Some(ShellHandle {
                 def,
@@ -813,12 +909,13 @@ impl Session {
     }
 
     pub(super) fn shell_overlay(&self, o: &mut Overlay) {
-        if self.tool != SHELL {
+        if self.tool != SHELL && self.tool != super::SELECT {
             return;
         }
         self.rim_overlay(o);
         let fb = &self.style.feedback;
         let m = self.work_model();
+        // Faces marked open: the Shell tool's own (empty with Select).
         for f in &self.shell_open {
             let Some(face) = m.face(*f) else {
                 continue;

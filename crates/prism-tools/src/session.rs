@@ -1426,6 +1426,7 @@ impl Session {
                 "Click the opposite corner · type width,height + Enter (2,1.5) · arrows pick the plane · Esc cancels"
             }
             RECT => "Click the first corner. It draws on the face or plane under the cursor.",
+            SELECT if self.shell_target().is_some() => shelling::HANDLE,
             SELECT => {
                 "Click to select · Shift toggles · Ctrl adds · double-click face + edges · triple-click connected · drag a box · Del deletes"
             }
@@ -2705,7 +2706,7 @@ impl Session {
     }
 
     fn moved(&mut self, s: DVec2) {
-        if self.wheel_handle_drag(s) {
+        if self.wheel_handle_drag(s) || self.shell_select_drag(s) {
             self.cursor = Some(s);
             return;
         }
@@ -2754,6 +2755,10 @@ impl Session {
             self.overlay_dirty = true;
         }
         if button == Button::Left && self.wheel_handle_press(s) {
+            return;
+        }
+        // A live shell's handles work with Select too (owner, 2026-12-03).
+        if button == Button::Left && !shift && !ctrl && self.shell_select_press(s) {
             return;
         }
         match button {
@@ -2863,7 +2868,11 @@ impl Session {
     }
 
     fn release(&mut self, button: Button) {
-        if button == Button::Left && (self.wheel_handle_release() || self.freehand_release()) {
+        if button == Button::Left
+            && (self.wheel_handle_release()
+                || self.freehand_release()
+                || self.shell_select_release())
+        {
             return;
         }
         match button {

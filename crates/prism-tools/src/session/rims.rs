@@ -70,12 +70,27 @@ type Candidate = (Plane, &'static str);
 impl Session {
     /// The rims of the selected live shell: (definition, index, report).
     fn rim_report(&self) -> Option<(DefId, usize, Rc<RimReport>)> {
-        if self.tool != super::shelling::SHELL || self.shell_op.is_some() {
-            return None;
-        }
-        let index = self.selected_feature()?;
-        let def = self.doc.assembly().context_def(&self.ctx)?;
-        Some((def, index, self.rim_report_of(def, index)?))
+        let t = self.shell_target()?;
+        Some((t.def, t.index, self.rim_report_of(t.def, t.index)?))
+    }
+
+    /// Where the handles' group is in the world.
+    fn rim_world(&self) -> prism_math::DAffine3 {
+        self.shell_target().map_or(self.to_world, |t| t.world)
+    }
+
+    /// Whether `s` is on a rim handle.
+    pub(super) fn rim_near(&self, s: DVec2) -> bool {
+        let Some((_, _, report)) = self.rim_report() else {
+            return false;
+        };
+        let view = self.view();
+        let reach = GRAB * self.settings.aperture;
+        report.boundaries.iter().any(|b| {
+            self.rim_handle(b)
+                .and_then(|p| view.to_screen(p))
+                .is_some_and(|(q, _)| q.distance(s) < reach)
+        })
     }
 
     /// The rims of the live shell at `index` of `def` (the Inspector's too,
@@ -103,7 +118,7 @@ impl Session {
     /// Where a boundary's handle is, in the world.
     fn rim_handle(&self, b: &RimBoundary) -> Option<DVec3> {
         let p = *b.points.get(b.points.len() / 2)?;
-        Some(self.to_world.transform_point3(p))
+        Some(self.rim_world().transform_point3(p))
     }
 
     /// A press on a rim handle starts a drag. True if it did.
@@ -509,7 +524,8 @@ impl Session {
             return;
         };
         let fb = &self.style.feedback;
-        let world = |p: DVec3| self.to_world.transform_point3(p);
+        let to_world = self.rim_world();
+        let world = |p: DVec3| to_world.transform_point3(p);
         for b in &report.boundaries {
             let held = self
                 .rim_drag

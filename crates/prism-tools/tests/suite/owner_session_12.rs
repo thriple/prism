@@ -142,3 +142,81 @@ fn a_shell_of_a_freeform_face_has_a_thickness_handle() {
         "{t0} to {t1}"
     );
 }
+
+/// The owner asked for the shell's handles under the Select tool too. With
+/// the hull selected (still closed), its handle shows; a press on it opens
+/// the hull, selects the shell, and the drag is one step.
+#[test]
+fn the_select_tool_shows_a_selected_shells_handle() {
+    use prism_tools::session::{Button, Event, Input};
+    let mut s = replay_to(700);
+    assert_eq!(s.tool(), "tool.select");
+    let squares = |s: &Session| {
+        s.overlay()
+            .marks
+            .iter()
+            .filter(|m| m.shape == prism_view::overlay::Shape::Square)
+            .map(|m| m.at)
+            .collect::<Vec<_>>()
+    };
+    let marks = squares(&s);
+    assert!(!marks.is_empty(), "a handle shows with Select");
+    let thickness = |s: &Session| match &s
+        .document()
+        .assembly()
+        .defs()
+        .find_map(|(_, d)| d.stack.clone())
+        .unwrap()
+        .features[0]
+    {
+        prism_doc::Feature::Shell { thickness, .. } => *thickness,
+        _ => unreachable!(),
+    };
+    let t0 = thickness(&s);
+    let at = *marks.last().unwrap();
+    let mid = s
+        .overlay()
+        .lines
+        .iter()
+        .rev()
+        .find(|l| l.b == at)
+        .map(|l| l.a)
+        .expect("the handle's line");
+    let view = s.view();
+    let (from, _) = view.to_screen(at).unwrap();
+    let (to, _) = view.to_screen(at + (at - mid) * 0.5).unwrap();
+    let send = |s: &mut Session, input: Input| s.handle(&Event { t: 0.0, input });
+    let log = s.document().log().count();
+    send(
+        &mut s,
+        Input::Move {
+            x: from.x,
+            y: from.y,
+        },
+    );
+    send(
+        &mut s,
+        Input::Press {
+            button: Button::Left,
+            x: from.x,
+            y: from.y,
+            shift: false,
+            ctrl: false,
+            alt: false,
+        },
+    );
+    assert_eq!(s.selected_feature(), Some(0), "the shell is selected");
+    send(&mut s, Input::Move { x: to.x, y: to.y });
+    send(
+        &mut s,
+        Input::Release {
+            button: Button::Left,
+        },
+    );
+    assert_eq!(s.document().log().count(), log + 1, "one step");
+    let t1 = thickness(&s);
+    assert!(
+        (t1.abs() - t0.abs() * 1.5).abs() < 0.01 * t0.abs(),
+        "{t0} to {t1}"
+    );
+}
