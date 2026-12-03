@@ -923,12 +923,43 @@ impl Session {
             return;
         }
         self.cancel();
+        // What was here before: ids only grow (DECISIONS #52), so what
+        // the explode brings out is what is new.
+        let m = self.model();
+        let (vs, es, fs): (BTreeSet<_>, BTreeSet<_>, BTreeSet<_>) = (
+            m.vertices().map(|(id, _)| id).collect(),
+            m.edges().map(|(id, _)| id).collect(),
+            m.faces().map(|(id, _)| id).collect(),
+        );
+        let had = self.groups_in_open();
         let commands = self
             .groups
             .iter()
             .map(|g| Command::Explode { instance: *g })
             .collect();
-        self.run(Command::Batch { commands });
+        if !self.run(Command::Batch { commands }) {
+            return;
+        }
+        // Explode selects what it exploded.
+        let m = self.model();
+        let mut selection = Selection::default();
+        selection.vertices = m
+            .vertices()
+            .map(|(id, _)| id)
+            .filter(|id| !vs.contains(id))
+            .collect();
+        selection.edges = m
+            .edges()
+            .map(|(id, _)| id)
+            .filter(|id| !es.contains(id))
+            .collect();
+        selection.faces = m
+            .faces()
+            .map(|(id, _)| id)
+            .filter(|id| !fs.contains(id))
+            .collect();
+        self.selection = selection;
+        self.groups = self.groups_in_open().difference(&had).copied().collect();
     }
 
     /// Bake Features: the live features of the selected groups, or with

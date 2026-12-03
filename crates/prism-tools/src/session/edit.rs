@@ -1433,11 +1433,27 @@ impl Session {
                         if let EditOp::Move { delta: d, .. } = &mut op {
                             *d = step;
                         }
-                        if self.run(Command::Copy {
+                        // The copied groups and components too (component
+                        // copies stay linked).
+                        let geometry = (!selection.is_empty()).then(|| Command::Copy {
                             selection,
                             step: Motion::Translate { by: step },
                             count,
-                        }) {
+                        });
+                        let groups = (!self.groups.is_empty()).then(|| Command::CopyInstances {
+                            instances: self.groups.clone(),
+                            step: Change::Translate { by: step },
+                            count,
+                        });
+                        let command = match (geometry, groups) {
+                            (Some(g), Some(i)) => Some(Command::Batch {
+                                commands: vec![g, i],
+                            }),
+                            (g, i) => g.or(i),
+                        };
+                        if let Some(c) = command
+                            && self.run(c)
+                        {
                             self.note_dup(&op, count);
                         }
                         return true;

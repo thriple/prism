@@ -1906,6 +1906,62 @@ fn explode_puts_the_box_back_and_undo_restores_the_group() {
     assert!(d.s.document().assembly().has_instances());
 }
 
+/// Explode selects what it exploded (Groups & Components 2, part B): the
+/// groups that were inside, and the loose geometry it let out.
+#[test]
+fn explode_selects_what_it_exploded() {
+    let mut d = Driver::empty();
+    let g = grouped_box(&mut d);
+    // The box's group inside another group.
+    act(&mut d, "edit.group");
+    assert_ne!(d.s.selected_groups().iter().next(), Some(&g));
+    act(&mut d, "edit.explode");
+    assert_eq!(
+        d.s.selected_groups(),
+        &std::collections::BTreeSet::from([g]),
+        "the inner group"
+    );
+    assert!(d.s.selection().is_empty());
+    act(&mut d, "edit.explode");
+    let sel = d.s.selection();
+    assert_eq!(
+        (sel.faces.len(), sel.edges.len(), sel.vertices.len()),
+        (6, 12, 8),
+        "the box"
+    );
+    assert!(d.s.selected_groups().is_empty());
+}
+
+/// `x3` and `/4` after a Move copy repeat groups too (Groups &
+/// Components 2, part B), not only loose geometry.
+#[test]
+fn arrays_typed_after_a_copy_repeat_groups() {
+    let mut d = Driver::empty();
+    let g = grouped_box(&mut d);
+    let count = |d: &Driver| {
+        let asm = d.s.document().assembly();
+        asm.def(prism_doc::ROOT).map_or(0, |r| r.instances.len())
+    };
+    d.tool(MOVE);
+    d.click(DVec3::new(0.0, 0.0, 0.0));
+    d.send(Input::CtrlTap);
+    d.hover(DVec3::new(4.0, 0.2, 0.0));
+    d.send(Input::Key { key: Key::Right });
+    d.typed("3");
+    assert_eq!(count(&d), 2, "a copy");
+    d.typed("x3");
+    assert_eq!(count(&d), 4, "an array of three copies");
+    assert_eq!(
+        d.s.selected_groups(),
+        &std::collections::BTreeSet::from([g])
+    );
+    d.typed("/4");
+    assert_eq!(count(&d), 5, "four copies between");
+    undo(&mut d);
+    assert_eq!(count(&d), 1, "the array was one step");
+    valid(&d);
+}
+
 #[test]
 fn box_select_takes_groups_inside_the_window() {
     let mut d = Driver::empty();
