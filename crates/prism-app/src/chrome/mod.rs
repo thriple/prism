@@ -46,7 +46,7 @@ use crate::actions::keymap::{KeyPress, Keymap, Platform, Preset};
 use crate::actions::registry::{Check, Entry, Run, Selection};
 use crate::actions::{self, Registry};
 use crate::storage;
-pub use components::{ComponentOp, ComponentRow};
+pub use components::{ComponentDrag, ComponentOp, ComponentRow};
 
 pub use hotkeys::HotkeysWindow;
 

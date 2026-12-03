@@ -21,6 +21,11 @@ pub struct ComponentRow {
     pub uses: usize,
 }
 
+/// A component row dragged towards the viewport (egui's drag and drop
+/// payload): let go over the viewport, an instance is placed there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ComponentDrag(pub u32);
+
 /// What the window asks the session to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ComponentOp {
@@ -54,8 +59,23 @@ pub(super) fn card(chrome: &mut Chrome, ui: &mut Ui, folded: &mut BTreeSet<&'sta
             for row in &rows {
                 ui.add_space(size::MENU_PAD);
                 ui.horizontal(|ui| {
-                    if let Some(id) = pictures.get(&row.def) {
-                        ui.image((*id, egui::vec2(PICTURE, PICTURE)));
+                    // The picture can be dragged into the viewport: the
+                    // new instance follows the cursor and lands where it
+                    // is let go (brief 62).
+                    let grip = match pictures.get(&row.def) {
+                        Some(id) => ui.add(
+                            egui::Image::new((*id, egui::vec2(PICTURE, PICTURE)))
+                                .sense(egui::Sense::drag()),
+                        ),
+                        None => ui.add(
+                            egui::Label::new(RichText::new("⠿").color(color::MUTED))
+                                .sense(egui::Sense::drag()),
+                        ),
+                    };
+                    let grip = grip.on_hover_cursor(egui::CursorIcon::Grab);
+                    grip.dnd_set_drag_payload(ComponentDrag(row.def));
+                    if grip.drag_started() {
+                        ops.push(ComponentOp::Place(row.def));
                     }
                     match &mut state.renaming {
                         Some((def, text)) if *def == row.def => {

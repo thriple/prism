@@ -463,6 +463,30 @@ impl Viewport {
             let colour = prism_ui::theme::srgba([c[0], c[1], c[2], 255]);
             draw_bucket(ctx, p, colour, self.session.paint_sampling() || m.alt);
         }
+        // A component dragged in from the Components window: its instance
+        // (placing since the drag began) follows the pointer over the
+        // viewport and is placed where it is let go (brief 62).
+        if egui::DragAndDrop::has_payload_of_type::<crate::chrome::ComponentDrag>(ctx)
+            && let Some(p) = ctx.pointer_latest_pos()
+            && rect.contains(p)
+        {
+            let (x, y) = self.local(p);
+            self.send(Input::Move { x, y });
+            if ctx.input(|i| i.pointer.primary_released()) {
+                egui::DragAndDrop::clear_payload(ctx);
+                self.send(Input::Press {
+                    button: Button::Left,
+                    x,
+                    y,
+                    shift: false,
+                    ctrl: false,
+                    alt: false,
+                });
+                self.send(Input::Release {
+                    button: Button::Left,
+                });
+            }
+        }
         let events = ctx.input(|i| i.events.clone());
         for (i, e) in events.iter().enumerate() {
             // Of moves in a row, only the last is sent: each can rebuild a

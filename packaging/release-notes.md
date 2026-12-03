@@ -32,6 +32,8 @@
 
 **New: show one object on a hidden tag.** Pick it with View > Hidden Geometry on and choose Unhide Selected: it shows in spite of its tag, and the tag stays hidden. Hide hides it again.
 
+**New: drag a component in.** Drag a component's picture from the Components window into the view to place a copy where you let go.
+
 **Fixed: two fillets meeting at a corner along a curve.** Filleting a curved edge (a cove) together with a straight one that meets it at a sharp corner left a small ledge where the straight round stopped short. The two rounds now run on until they meet each other cleanly, as at the corner of a box.
 
 **New: chamfers meeting at a point.** Chamfering all the edges at a pyramid's tip (or any point where the chamfers' edges meet on one plane) now cuts the tip off with one flat face, and each chamfer stays a flat face running exactly onto it. It used to be refused.
