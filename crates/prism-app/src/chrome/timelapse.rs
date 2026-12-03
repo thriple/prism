@@ -43,39 +43,8 @@ pub(super) fn card(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<
                 }
                 return;
             }
-            ui.horizontal(|ui| {
-                let (label, op, tip) = if t.playing {
-                    ("Pause", TimelapseOp::Pause, "Stop where it is")
-                } else {
-                    ("Play", TimelapseOp::Play, "Play on from here")
-                };
-                if ui.add(SoftButton::new(label)).on_hover_text(tip).clicked() {
-                    ops.push(PanelOp::Timelapse(op));
-                }
-                if ui
-                    .add(SoftButton::new("Done").small())
-                    .on_hover_text("Back to the model (Esc)")
-                    .clicked()
-                {
-                    ops.push(PanelOp::Timelapse(TimelapseOp::Close));
-                }
-            });
-            ui.add_space(size::MENU_PAD);
-            let last = t.frames.saturating_sub(1).max(1);
-            let mut at = t.frame as f32;
-            if ui
-                .add(SoftSlider::new(&mut at, 0.0..=last as f32, "Step").step(1.0))
-                .changed()
-            {
-                ops.push(PanelOp::Timelapse(TimelapseOp::Seek(at.round() as usize)));
-            }
-            let what = if t.step.is_empty() {
-                "The start".to_owned()
-            } else {
-                t.step.clone()
-            };
-            muted(ui, &format!("{} of {}: {what}", t.frame, last));
-            ui.add_space(size::MENU_PAD);
+            // Play, Done and the playhead are on the timeline along the
+            // bottom while it plays back.
             ui.label("Steps a second");
             ui.horizontal_wrapped(|ui| {
                 for v in SPEEDS {

@@ -58,13 +58,25 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) -> Layout {
         )
     });
     chrome.side_rect = side;
+    // The animation timeline (brief 60): along the bottom, under the
+    // viewport, while a timelapse plays back.
+    let right = side.map_or(screen.right(), |r| r.left()) - g;
+    let timeline = super::timeline::shown(chrome).then(|| {
+        Rect::from_min_max(
+            pos2(after_rail, body_bottom - size::TIMELINE_HEIGHT),
+            pos2(right, body_bottom - g),
+        )
+    });
     let viewport = Rect::from_min_max(
         pos2(after_rail, strip.bottom() + size::TAB_GAP),
-        pos2(side.map_or(screen.right(), |r| r.left()) - g, body_bottom),
+        pos2(right, timeline.map_or(body_bottom, |r| r.top() - g)),
     );
 
     top_bar(chrome, ctx, top);
     tabs(chrome, ctx, strip);
+    if let Some(r) = timeline {
+        super::timeline::show(chrome, ctx, r);
+    }
     dock::show(chrome, ctx, dock_rect, top_dock, viewport);
 
     // The viewport: a sunken well showing the renderer's picture, with the

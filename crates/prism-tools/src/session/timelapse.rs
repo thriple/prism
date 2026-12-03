@@ -64,6 +64,32 @@ pub enum TimelapseOp {
     OneDay(bool),
     /// A sun key at the step shown: this hour of the day (keeps the day).
     SunKey(f64),
+    /// Go to the frame nearest this time on the timeline (in steps).
+    SeekTime(f64),
+    /// Move a key from one time to another (rounded to a step, kept within
+    /// the recording).
+    MoveKey {
+        track: TrackKind,
+        from: f64,
+        to: f64,
+    },
+    /// How a key moves on to the next.
+    KeyEase {
+        track: TrackKind,
+        at: f64,
+        ease: Ease,
+    },
+    DeleteKey {
+        track: TrackKind,
+        at: f64,
+    },
+}
+
+/// A track on the timeline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TrackKind {
+    Camera,
+    Sun,
 }
 
 /// What the Timelapse window shows.
@@ -89,6 +115,13 @@ pub struct TimelapsePanel {
     pub sun_keys: usize,
     /// The sun's hour at the step shown, when it has keys.
     pub sun_hours: Option<f64>,
+    /// The timeline (the bottom panel): its length and the playhead, in
+    /// steps; each frame's time; each track's keys, with their ease.
+    pub length: f64,
+    pub time: f64,
+    pub marks: Vec<f64>,
+    pub camera: Vec<(f64, Ease)>,
+    pub sun: Vec<(f64, Ease)>,
 }
 
 /// The playback in progress.
@@ -156,19 +189,34 @@ impl Playback {
     /// as it is between them. Keys stay at their steps whatever frames are
     /// shown.
     fn time(&self) -> f64 {
-        let step = |k: usize| -> f64 {
-            self.frames.get(k).map_or(0.0, |&(seg, state)| {
-                let before: usize = self.rec.segments[..seg].iter().map(|s| s.steps.len()).sum();
-                (before + state) as f64
-            })
-        };
         let k = self.frame();
         let frac = (self.pos - k as f64).clamp(0.0, 1.0);
         let (a, b) = (
-            step(k),
-            step((k + 1).min(self.frames.len().saturating_sub(1))),
+            self.step_of(k),
+            self.step_of((k + 1).min(self.frames.len().saturating_sub(1))),
         );
         a + (b - a) * frac
+    }
+
+    /// Frame `k`'s time on the timeline: its step, counted over every
+    /// segment.
+    fn step_of(&self, k: usize) -> f64 {
+        self.frames.get(k).map_or(0.0, |&(seg, state)| {
+            let before: usize = self.rec.segments[..seg].iter().map(|s| s.steps.len()).sum();
+            (before + state) as f64
+        })
+    }
+
+    /// Every frame's time on the timeline.
+    fn marks(&self) -> Vec<f64> {
+        let mut before = vec![0usize; self.rec.segments.len()];
+        for k in 1..before.len() {
+            before[k] = before[k - 1] + self.rec.segments[k - 1].steps.len();
+        }
+        self.frames
+            .iter()
+            .map(|&(seg, state)| (before[seg] + state) as f64)
+            .collect()
     }
 
     /// Where the camera goes now, by the path chosen (None: left alone).
@@ -291,6 +339,23 @@ impl Session {
                 camera_keys: p.timeline.camera.keys().len(),
                 sun_keys: p.timeline.sun.keys().len(),
                 sun_hours: p.timeline.sun.at(p.time()).map(|k| k.hours),
+                length: p.rec.len() as f64,
+                time: p.time(),
+                marks: p.marks(),
+                camera: p
+                    .timeline
+                    .camera
+                    .keys()
+                    .iter()
+                    .map(|k| (k.at, k.ease))
+                    .collect(),
+                sun: p
+                    .timeline
+                    .sun
+                    .keys()
+                    .iter()
+                    .map(|k| (k.at, k.ease))
+                    .collect(),
             },
             None => TimelapsePanel {
                 speed: SPEED,
@@ -452,6 +517,52 @@ impl Session {
                 }
                 self.keep_timeline();
                 self.timelapse_view();
+            }
+            TimelapseOp::SeekTime(t) => {
+                if let Some(p) = &mut self.playback
+                    && t.is_finite()
+                {
+                    // The nearest frame (the first of two as near).
+                    let marks = p.marks();
+                    let k = marks.partition_point(|m| *m < t);
+                    let k = match (k.checked_sub(1), marks.get(k)) {
+                        (Some(j), Some(m)) if t - marks[j] <= m - t => j,
+                        (Some(j), None) => j,
+                        _ => k,
+                    };
+                    p.pos = k as f64;
+                }
+                self.show_frame();
+            }
+            TimelapseOp::MoveKey { track, from, to } => {
+                if let Some(p) = &mut self.playback
+                    && to.is_finite()
+                {
+                    let to = to.round().clamp(0.0, p.rec.len() as f64);
+                    match track {
+                        TrackKind::Camera => p.timeline.camera.shift(from, to),
+                        TrackKind::Sun => p.timeline.sun.shift(from, to),
+                    };
+                }
+                self.keep_timeline();
+            }
+            TimelapseOp::KeyEase { track, at, ease } => {
+                if let Some(p) = &mut self.playback {
+                    match track {
+                        TrackKind::Camera => p.timeline.camera.set_ease(at, ease),
+                        TrackKind::Sun => p.timeline.sun.set_ease(at, ease),
+                    };
+                }
+                self.keep_timeline();
+            }
+            TimelapseOp::DeleteKey { track, at } => {
+                if let Some(p) = &mut self.playback {
+                    match track {
+                        TrackKind::Camera => p.timeline.camera.remove(at),
+                        TrackKind::Sun => p.timeline.sun.remove(at),
+                    };
+                }
+                self.keep_timeline();
             }
         }
         // The camera and the sun follow wherever it now is.

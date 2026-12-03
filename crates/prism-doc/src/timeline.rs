@@ -119,6 +119,18 @@ impl<T: Animate> Track<T> {
         true
     }
 
+    /// Change how the key at `at` moves on to the next. Returns whether
+    /// there was a key there.
+    pub fn set_ease(&mut self, at: f64, ease: Ease) -> bool {
+        match self.keys.binary_search_by(|k| k.at.total_cmp(&at)) {
+            Ok(i) => {
+                self.keys[i].ease = ease;
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
     /// The value at time `at`: the first key's before it, the last's after
     /// it, and between two keys as the first key's ease says. None for a
     /// track with no keys.
@@ -211,6 +223,10 @@ mod tests {
         assert_eq!(t.at(0.0), Some(1.0), "before the first key");
         assert_eq!(t.at(99.0), Some(3.0), "after the last");
         assert_eq!(t.at(15.0), Some(2.0));
+        // Hold: the first value until the next key.
+        assert!(t.set_ease(10.0, Ease::Hold));
+        assert_eq!(t.at(19.0), Some(1.0));
+        assert!(!t.set_ease(11.0, Ease::Linear), "no key there");
         // Smooth: the same ends, slower near them.
         t.set(10.0, 1.0, Ease::Smooth);
         assert_eq!(t.at(15.0), Some(2.0));

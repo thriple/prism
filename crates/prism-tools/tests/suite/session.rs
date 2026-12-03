@@ -11914,6 +11914,66 @@ fn timelapse_frames_are_built_beside_the_window() {
 }
 
 #[test]
+fn keys_on_the_timeline_move_change_ease_and_go() {
+    use prism_doc::timeline::Ease;
+    use prism_tools::session::{TimelapseOp, TrackKind};
+    let mut d = Driver::empty();
+    d.s.record_modeling(true);
+    for k in 0..6 {
+        let x = k as f64 * 3.0;
+        rect_on_ground(&mut d, x, 0.0, x + 2.0, 2.0);
+    }
+    d.s.record_modeling(false);
+    d.tool(SELECT);
+    d.s.timelapse_input(TimelapseOp::Open);
+    let p = d.s.timelapse_panel();
+    assert_eq!(p.length, 6.0);
+    assert_eq!(p.marks, vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    // The playhead goes to the nearest frame.
+    d.s.timelapse_input(TimelapseOp::SeekTime(2.4));
+    assert_eq!(d.s.timelapse_panel().frame, 2);
+    assert_eq!(d.s.timelapse_panel().time, 2.0);
+    d.s.timelapse_input(TimelapseOp::CameraKey);
+    d.s.timelapse_input(TimelapseOp::SeekTime(99.0));
+    assert_eq!(d.s.timelapse_panel().frame, 6, "past the end: the last");
+    d.s.timelapse_input(TimelapseOp::CameraKey);
+    assert_eq!(
+        d.s.timelapse_panel().camera,
+        vec![(2.0, Ease::Smooth), (6.0, Ease::Smooth)]
+    );
+    // Dragged to a step, kept within the recording.
+    d.s.timelapse_input(TimelapseOp::MoveKey {
+        track: TrackKind::Camera,
+        from: 2.0,
+        to: 0.6,
+    });
+    d.s.timelapse_input(TimelapseOp::MoveKey {
+        track: TrackKind::Camera,
+        from: 6.0,
+        to: 40.0,
+    });
+    d.s.timelapse_input(TimelapseOp::KeyEase {
+        track: TrackKind::Camera,
+        at: 1.0,
+        ease: Ease::Hold,
+    });
+    assert_eq!(
+        d.s.timelapse_panel().camera,
+        vec![(1.0, Ease::Hold), (6.0, Ease::Smooth)]
+    );
+    d.s.timelapse_input(TimelapseOp::OneDay(true));
+    d.s.timelapse_input(TimelapseOp::DeleteKey {
+        track: TrackKind::Sun,
+        at: 0.0,
+    });
+    assert_eq!(d.s.timelapse_panel().sun, vec![(6.0, Ease::Linear)]);
+    // The document's recording keeps them (saved with it).
+    let tl = &d.s.modeling_recording().expect("recorded").timeline;
+    assert_eq!(tl.camera.keys()[0].ease, Ease::Hold);
+    assert_eq!(tl.sun.keys().len(), 1);
+}
+
+#[test]
 fn a_timelapse_moves_the_camera_and_the_sun_and_puts_them_back() {
     use prism_tools::session::{CameraPath, TimelapseOp};
     let mut d = Driver::empty();

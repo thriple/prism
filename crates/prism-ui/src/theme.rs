@@ -97,6 +97,8 @@ pub mod color {
     pub const SCRIM: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 89);
     /// Menu bar titles brighten on hover.
     pub const INK_BRIGHT: Color32 = Color32::WHITE;
+    /// Keys on the timeline's sun track (the camera's are the accent).
+    pub const KEY_SUN: Color32 = Color32::from_rgb(0xff, 0xc4, 0x4d);
 }
 
 /// Corner radii in points.
@@ -184,6 +186,16 @@ pub mod size {
     pub const PANEL_WIDTH: f32 = 300.0;
     /// The column of docked windows on the right of the viewport.
     pub const SIDE_WIDTH: f32 = 340.0;
+    /// The animation timeline along the bottom (brief 60): its height, the
+    /// track names' column, a track row, the ruler, a key's half size, and
+    /// the least room between two ruler numbers.
+    pub const TIMELINE_HEIGHT: f32 = 172.0;
+    pub const TIMELINE_LABELS: f32 = 112.0;
+    pub const TIMELINE_ROW: f32 = 26.0;
+    pub const TIMELINE_RULER: f32 = 22.0;
+    pub const TIMELINE_KEY: f32 = 5.5;
+    pub const TIMELINE_TICK_GAP: f32 = 64.0;
+    pub const TIMELINE_PAD: f32 = 12.0;
     /// Space between the windows in the side column.
     pub const SIDE_GAP: f32 = 12.0;
     pub const PANEL_TITLE_GAP: f32 = 12.0;

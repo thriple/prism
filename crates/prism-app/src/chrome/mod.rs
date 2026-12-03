@@ -19,6 +19,7 @@ mod primitives;
 mod shell;
 mod texting;
 mod timelapse;
+mod timeline;
 pub use materials::image_loaded;
 pub use panels::{PanelData, PanelOp};
 mod dock;
@@ -135,6 +136,8 @@ pub struct Chrome {
     pub(crate) panels: panels::Panels,
     pub panel_data: PanelData,
     pub panel_ops: Vec<PanelOp>,
+    /// The animation timeline's zoom and drag (brief 60).
+    timeline: timeline::View,
     /// The column on the right of the viewport where those windows dock,
     /// while one is open (set by the frame each frame).
     pub(crate) side_rect: Option<egui::Rect>,
@@ -244,6 +247,7 @@ impl Chrome {
             panels: Default::default(),
             panel_data: Default::default(),
             panel_ops: Vec::new(),
+            timeline: Default::default(),
             side_rect: None,
             toolbars: dock::Toolbars::new(crate::toolbars::Layout::default_for(
                 &Registry::new().dock().iter().map(|(n, _)| *n).collect::<Vec<_>>(),

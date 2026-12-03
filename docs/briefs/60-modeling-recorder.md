@@ -102,3 +102,5 @@ Recorded as DECISIONS #55.
 3. Part 3, playback; Part 6, the Timelapse window.
 4. Part 4, camera paths, and Part 5, sun keys, on the timeline.
 5. Part 7, export: **on hold** (owner, 2026-12-03).
+
+**The timeline's look** (owner, 2026-12-03): "I'd like it as a bottom panel, as is traditional... After Effects ... makes more sense for our limited use-case." Built: while a timelapse plays back, a panel under the viewport holds Play, the step shown, Fit and Done; a ruler in steps with the playhead (click or drag to scrub); a Steps row with a tick per frame; Camera and Sun rows of keys (drag to move, right-click for Linear / Ease In and Out / Hold / Delete Key, + to key the playhead). The wheel zooms about the pointer, Shift and the wheel pans.
