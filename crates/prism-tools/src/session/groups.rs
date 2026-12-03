@@ -942,22 +942,24 @@ impl Session {
         }
         // Explode selects what it exploded.
         let m = self.model();
-        let mut selection = Selection::default();
-        selection.vertices = m
-            .vertices()
-            .map(|(id, _)| id)
-            .filter(|id| !vs.contains(id))
-            .collect();
-        selection.edges = m
-            .edges()
-            .map(|(id, _)| id)
-            .filter(|id| !es.contains(id))
-            .collect();
-        selection.faces = m
-            .faces()
-            .map(|(id, _)| id)
-            .filter(|id| !fs.contains(id))
-            .collect();
+        let selection = Selection {
+            vertices: m
+                .vertices()
+                .map(|(id, _)| id)
+                .filter(|id| !vs.contains(id))
+                .collect(),
+            edges: m
+                .edges()
+                .map(|(id, _)| id)
+                .filter(|id| !es.contains(id))
+                .collect(),
+            faces: m
+                .faces()
+                .map(|(id, _)| id)
+                .filter(|id| !fs.contains(id))
+                .collect(),
+            ..Selection::default()
+        };
         self.selection = selection;
         self.groups = self.groups_in_open().difference(&had).copied().collect();
     }
