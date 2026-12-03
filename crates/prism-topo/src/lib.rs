@@ -148,6 +148,10 @@ pub struct Edge {
     /// Its ends are exact; the chord between them is not.
     #[serde(default, skip_serializing_if = "is_false")]
     pub approx: bool,
+    /// Hidden with Edit > Hide (Groups & Components 2): not drawn, picked
+    /// or snapped to; View > Hidden Geometry draws it as a ghost.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hidden: bool,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -192,6 +196,9 @@ pub struct Face {
     /// Its materials (Basic Materials); Default unless painted.
     #[serde(default, skip_serializing_if = "Paint::is_default")]
     pub paint: Paint,
+    /// Hidden with Edit > Hide, as an edge can be.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hidden: bool,
 }
 
 /// Stands for an edge a loop needs but the model does not have. Ids are
@@ -216,6 +223,7 @@ impl Face {
             surface,
             edges: Vec::new(),
             paint: Paint::default(),
+            hidden: false,
         }
     }
 
@@ -233,6 +241,7 @@ impl Face {
             surface,
             edges,
             paint: Paint::default(),
+            hidden: false,
         }
     }
 
@@ -301,6 +310,7 @@ impl Face {
             edges,
             surface,
             paint,
+            ..
         } = self;
         // Its front is now its back.
         *paint = paint.flipped();
@@ -582,6 +592,20 @@ impl Model {
         }
     }
 
+    /// Hide an edge, or show it again (Edit > Hide).
+    pub fn set_edge_hidden(&mut self, e: EdgeId, hidden: bool) {
+        if let Some(x) = self.edges.get_mut(&e) {
+            x.hidden = hidden;
+        }
+    }
+
+    /// Hide a face, or show it again (Edit > Hide).
+    pub fn set_face_hidden(&mut self, f: FaceId, hidden: bool) {
+        if let Some(x) = self.faces.get_mut(&f) {
+            x.hidden = hidden;
+        }
+    }
+
     /// Mark an edge approximate, or not (DECISIONS #32).
     pub fn set_approx(&mut self, e: EdgeId, approx: bool) {
         if let Some(x) = self.edges.get_mut(&e) {
@@ -650,6 +674,7 @@ impl Model {
                 soft: false,
                 smooth: false,
                 approx: false,
+                hidden: false,
             },
         );
         id

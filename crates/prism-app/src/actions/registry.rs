@@ -388,12 +388,13 @@ impl Registry {
                         None if r.id.starts_with("cplane.") => When::HasWorkPlanes,
                         None if r.id.starts_with("joint.") => When::HasJoints,
                         None if r.id.starts_with("mirror.") => When::HasSelection,
+                        // Groups, or loose faces and edges (brief 62).
+                        None if r.id == "edit.hide" => When::HasSelection,
                         None if r.id == "edit.explode_feature" || r.id == "edit.remove_feature" => {
                             When::HasFeature
                         }
                         None if r.id == "edit.explode"
                             || r.id == "edit.unique"
-                            || r.id == "edit.hide"
                             || r.id == "edit.lock"
                             || r.id == "edit.unlock"
                             || r.id == "edit.isolate"

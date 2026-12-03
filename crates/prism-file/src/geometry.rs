@@ -19,8 +19,9 @@ use crate::FileError;
 /// (Basic Materials) adds each face's paint. Layout 8 (Basic Materials part
 /// 2) adds the texture placement of painted flat faces that have one.
 /// Layout 9 (Freeform NURBS) adds NURBS curves and patches, each stored
-/// once and named by the edges and faces on it.
-pub const VERSION: u32 = 9;
+/// once and named by the edges and faces on it. Layout 10 (Groups &
+/// Components 2) adds the ids of hidden edges and faces.
+pub const VERSION: u32 = 10;
 
 type P = [f64; 3];
 
@@ -192,6 +193,24 @@ impl From<GeometryV8> for GeometryV9 {
             uv: g.uv,
             splines: Vec::new(),
             patches: Vec::new(),
+        }
+    }
+}
+
+/// Layout 10: as layout 9, and the edges and faces hidden with Edit > Hide.
+#[derive(Serialize, Deserialize)]
+struct GeometryV10 {
+    base: GeometryV9,
+    hidden_edges: Vec<u32>,
+    hidden_faces: Vec<u32>,
+}
+
+impl From<GeometryV9> for GeometryV10 {
+    fn from(base: GeometryV9) -> GeometryV10 {
+        GeometryV10 {
+            base,
+            hidden_edges: Vec::new(),
+            hidden_faces: Vec::new(),
         }
     }
 }
@@ -531,7 +550,7 @@ pub fn encode(m: &Model) -> Vec<u8> {
             },
         })
         .collect();
-    let g = GeometryV9 {
+    let base = GeometryV9 {
         splines: shared
             .iter()
             .map(|c| SplineV9 {
@@ -595,6 +614,21 @@ pub fn encode(m: &Model) -> Vec<u8> {
             parts.counters.curve,
         ],
     };
+    let g = GeometryV10 {
+        base,
+        hidden_edges: parts
+            .edges
+            .iter()
+            .filter(|(_, e)| e.hidden)
+            .map(|(id, _)| id.0)
+            .collect(),
+        hidden_faces: parts
+            .faces
+            .iter()
+            .filter(|(_, f)| f.hidden)
+            .map(|(id, _)| id.0)
+            .collect(),
+    };
     postcard::to_allocvec(&g).unwrap_or_default()
 }
 
@@ -602,6 +636,7 @@ pub fn decode(bytes: &[u8], version: u32) -> Result<Model, FileError> {
     let bad = |e: postcard::Error| FileError::Damaged(format!("geometry: {e}"));
     let v4 =
         |g: GeometryV4| GeometryV9::from(GeometryV8::from(GeometryV7::from(GeometryV6::from(g))));
+    let mut hidden: (Vec<u32>, Vec<u32>) = (Vec::new(), Vec::new());
     let g: GeometryV9 = match version {
         1 => v4(GeometryV3::from(GeometryV2::from(
             postcard::from_bytes::<GeometryV1>(bytes).map_err(bad)?,
@@ -621,6 +656,11 @@ pub fn decode(bytes: &[u8], version: u32) -> Result<Model, FileError> {
             .map_err(bad)?
             .into(),
         9 => postcard::from_bytes(bytes).map_err(bad)?,
+        10 => {
+            let g: GeometryV10 = postcard::from_bytes(bytes).map_err(bad)?;
+            hidden = (g.hidden_edges, g.hidden_faces);
+            g.base
+        }
         _ => {
             return Err(FileError::Damaged(format!(
                 "unknown geometry layout {version}"
@@ -725,6 +765,7 @@ pub fn decode(bytes: &[u8], version: u32) -> Result<Model, FileError> {
                         soft: e.soft,
                         smooth: e.smooth,
                         approx: e.approx,
+                        hidden: false,
                     },
                 )
             })
@@ -865,6 +906,19 @@ pub fn decode(bytes: &[u8], version: u32) -> Result<Model, FileError> {
                 f.paint.uv = uv.get(&id.0).copied();
             }
         }
+    }
+    let (hidden_edges, hidden_faces): (
+        std::collections::BTreeSet<u32>,
+        std::collections::BTreeSet<u32>,
+    ) = (
+        hidden.0.into_iter().collect(),
+        hidden.1.into_iter().collect(),
+    );
+    for (id, e) in &mut parts.edges {
+        e.hidden = hidden_edges.contains(&id.0);
+    }
+    for (id, f) in &mut parts.faces {
+        f.hidden = hidden_faces.contains(&id.0);
     }
     if bad_curve || bad_patch {
         return Err(FileError::Damaged(

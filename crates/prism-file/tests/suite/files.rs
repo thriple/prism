@@ -72,6 +72,23 @@ fn round_trips_are_exact() {
     }
 }
 
+/// Hidden edges and faces (Edit > Hide, geometry layout 10) come back
+/// hidden.
+#[test]
+fn hidden_edges_and_faces_round_trip() {
+    let mut m = rich();
+    let e = m.edges().next().map(|(id, _)| id).expect("an edge");
+    let f = m.faces().next().map(|(id, _)| id).expect("a face");
+    m.set_edge_hidden(e, true);
+    m.set_face_hidden(f, true);
+    let c = contents(m);
+    let back = read(&write(&c, "test")).expect("opens");
+    assert!(back.model().edge(e).is_some_and(|x| x.hidden));
+    assert!(back.model().face(f).is_some_and(|x| x.hidden));
+    assert_eq!(back.model().edges().filter(|(_, x)| x.hidden).count(), 1);
+    assert_eq!(back, c);
+}
+
 #[test]
 fn the_same_document_gives_the_same_bytes() {
     let c = contents(rich());
@@ -280,6 +297,19 @@ fn names_tags_hidden_and_locked_flags_round_trip() {
     let back = prism_file::read(&bytes).expect("reads");
     assert_eq!(back.assembly, c.assembly);
     assert_eq!(prism_file::write(&back, "test"), bytes);
+    // Shown in spite of its hidden tag (schema 21).
+    d.run(Command::SetHidden {
+        instances: [g].into(),
+        hidden: false,
+    });
+    assert!(d.assembly().is_shown_anyway(g) && d.assembly().is_shown(g));
+    let c = Contents {
+        assembly: d.assembly().clone(),
+        settings: Default::default(),
+    };
+    let back = prism_file::read(&prism_file::write(&c, "test")).expect("reads");
+    assert!(back.assembly.is_shown_anyway(g) && back.assembly.is_shown(g));
+    assert_eq!(back.assembly, c.assembly);
 }
 
 /// Section planes are saved and read back exactly, with the one that cuts

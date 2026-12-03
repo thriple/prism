@@ -269,6 +269,9 @@ pub struct Assembly {
     /// Instances hidden on purpose (PLAN 1.14).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     hidden: BTreeSet<InstanceId>,
+    /// Instances shown in spite of a hidden tag (Unhide Selected, brief 62).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    shown_anyway: BTreeSet<InstanceId>,
     /// Instances' own names.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     names: BTreeMap<InstanceId, String>,
@@ -332,6 +335,8 @@ pub struct Assembly {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Attributes {
     pub hidden: bool,
+    /// Shown in spite of a hidden tag.
+    pub shown_anyway: bool,
     pub locked: bool,
     pub name: Option<String>,
     pub tags: BTreeSet<TagId>,
@@ -363,6 +368,7 @@ impl Assembly {
             next_def: 1,
             next_instance: 0,
             hidden: BTreeSet::new(),
+            shown_anyway: BTreeSet::new(),
             names: BTreeMap::new(),
             on_tag: BTreeMap::new(),
             tags: BTreeMap::new(),
@@ -495,6 +501,7 @@ impl Assembly {
             next_def,
             next_instance,
             hidden: BTreeSet::new(),
+            shown_anyway: BTreeSet::new(),
             names: BTreeMap::new(),
             on_tag: BTreeMap::new(),
             tags: BTreeMap::new(),
@@ -533,6 +540,9 @@ impl Assembly {
             if a.hidden {
                 self.hidden.insert(i);
             }
+            if a.shown_anyway {
+                self.shown_anyway.insert(i);
+            }
             if a.locked {
                 self.locked.insert(i);
             }
@@ -558,6 +568,9 @@ impl Assembly {
         for i in &self.hidden {
             out.entry(*i).or_default().hidden = true;
         }
+        for i in &self.shown_anyway {
+            out.entry(*i).or_default().shown_anyway = true;
+        }
         for i in &self.locked {
             out.entry(*i).or_default().locked = true;
         }
@@ -582,13 +595,23 @@ impl Assembly {
         self.hidden.contains(&i)
     }
 
-    /// Whether an instance is shown: not hidden, and not on a hidden tag.
+    /// Whether an instance is shown: not hidden, and not on a hidden tag
+    /// (unless shown in spite of it).
     pub fn is_shown(&self, i: InstanceId) -> bool {
-        !self.hidden.contains(&i)
-            && self.on_tag.get(&i).is_none_or(|on| {
-                on.iter()
-                    .all(|t| self.tags.get(t).is_none_or(|t| t.visible))
-            })
+        !self.hidden.contains(&i) && (self.shown_anyway.contains(&i) || !self.on_hidden_tag(i))
+    }
+
+    /// Whether an instance is on a hidden tag.
+    pub fn on_hidden_tag(&self, i: InstanceId) -> bool {
+        self.on_tag.get(&i).is_some_and(|on| {
+            on.iter()
+                .any(|t| self.tags.get(t).is_some_and(|t| !t.visible))
+        })
+    }
+
+    /// Whether an instance is shown in spite of a hidden tag.
+    pub fn is_shown_anyway(&self, i: InstanceId) -> bool {
+        self.shown_anyway.contains(&i)
     }
 
     pub fn name_of(&self, i: InstanceId) -> Option<&str> {
@@ -612,12 +635,18 @@ impl Assembly {
     }
 
     /// Hide or show instances.
+    /// Showing one on a hidden tag shows it in spite of the tag; hiding it
+    /// again drops that.
     pub fn set_hidden(&mut self, instances: &BTreeSet<InstanceId>, hidden: bool) {
         for i in instances {
             if hidden {
                 self.hidden.insert(*i);
+                self.shown_anyway.remove(i);
             } else {
                 self.hidden.remove(i);
+                if self.on_hidden_tag(*i) {
+                    self.shown_anyway.insert(*i);
+                }
             }
         }
         self.prune();
@@ -1826,6 +1855,7 @@ impl Assembly {
             .flat_map(|d| d.instances.keys().copied())
             .collect();
         self.hidden.retain(|i| alive.contains(i));
+        self.shown_anyway.retain(|i| alive.contains(i));
         self.names.retain(|i, _| alive.contains(i));
         self.on_tag.retain(|i, _| alive.contains(i));
         self.painted.retain(|i, _| alive.contains(i));
@@ -2377,6 +2407,9 @@ impl Assembly {
         }
         if clip.hidden.contains(&from) {
             self.hidden.insert(to);
+        }
+        if clip.shown_anyway.contains(&from) {
+            self.shown_anyway.insert(to);
         }
     }
 

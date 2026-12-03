@@ -791,6 +791,8 @@ pub struct Session {
     health_report: Option<prism_ops::health::Report>,
     /// What the last Hide hid (Unhide Last).
     last_hidden: BTreeSet<prism_doc::InstanceId>,
+    /// The loose edges and faces the last Hide hid (brief 62).
+    last_hidden_loose: (BTreeSet<prism_topo::EdgeId>, BTreeSet<prism_topo::FaceId>),
     /// Owners of the pieces merged into the scene, and the pieces.
     owners: Vec<groups::Owner>,
     pieces: Vec<groups::Piece>,
@@ -945,6 +947,7 @@ impl Session {
             ctx: Vec::new(),
             groups: BTreeSet::new(),
             last_hidden: BTreeSet::new(),
+            last_hidden_loose: Default::default(),
             health_view: false,
             health_report: None,
             owners: Vec::new(),

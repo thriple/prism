@@ -198,6 +198,7 @@ impl Scene {
                 paint: [Some(CAP_MATERIAL); 2],
                 inherited: None,
                 cap: true,
+                hidden: false,
             });
             made += 1;
         }

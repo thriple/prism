@@ -50,6 +50,10 @@ pub(super) struct Piece {
     faded: bool,
 }
 
+/// The status bar after Unhide Selected shows something on a hidden tag.
+pub const SHOWN_IN_SPITE_OF_TAG: &str =
+    "Shown in spite of its tag: the tag stays hidden; Hide hides it again";
+
 /// A hidden object's ghost (owner, 2026-11-09): its edges only, drawn
 /// the way hidden lines are. No faces, so it casts no shadow and hides
 /// nothing; it is picked by its edges.
@@ -1056,18 +1060,81 @@ impl Session {
             .unwrap_or_default()
     }
 
-    /// Edit > Hide: the selected groups.
+    /// Edit > Hide: the selected groups, and the selected loose edges and
+    /// faces (brief 62), in one step.
     pub(super) fn hide(&mut self) {
-        if self.groups.is_empty() {
+        let edges = self.selection.edges.clone();
+        let faces = self.selection.faces.clone();
+        if self.groups.is_empty() && edges.is_empty() && faces.is_empty() {
             return;
         }
         self.cancel();
         let g = std::mem::take(&mut self.groups);
-        if self.run(Command::SetHidden {
-            instances: g.clone(),
-            hidden: true,
-        }) {
+        let mut commands = Vec::new();
+        if !g.is_empty() {
+            commands.push(Command::SetHidden {
+                instances: g.clone(),
+                hidden: true,
+            });
+        }
+        if !edges.is_empty() || !faces.is_empty() {
+            commands.push(Command::HideLoose {
+                edges: edges.clone(),
+                faces: faces.clone(),
+                hidden: true,
+            });
+        }
+        if self.run(Command::Batch { commands }) {
+            self.selection = Selection::default();
             self.last_hidden = g;
+            self.last_hidden_loose = (edges, faces);
+        }
+    }
+
+    /// The hidden loose edges and faces of the open group, or of those in
+    /// `only`.
+    fn hidden_loose(
+        &self,
+        only: Option<&Selection>,
+    ) -> (BTreeSet<prism_topo::EdgeId>, BTreeSet<prism_topo::FaceId>) {
+        let m = self.model();
+        let edges = m
+            .edges()
+            .filter(|(id, e)| e.hidden && only.is_none_or(|s| s.edges.contains(id)))
+            .map(|(id, _)| id)
+            .collect();
+        let faces = m
+            .faces()
+            .filter(|(id, f)| f.hidden && only.is_none_or(|s| s.faces.contains(id)))
+            .map(|(id, _)| id)
+            .collect();
+        (edges, faces)
+    }
+
+    /// Show these loose edges and faces again, with these groups, in one
+    /// step.
+    fn unhide(
+        &mut self,
+        instances: BTreeSet<InstanceId>,
+        (edges, faces): (BTreeSet<prism_topo::EdgeId>, BTreeSet<prism_topo::FaceId>),
+    ) {
+        let mut commands = Vec::new();
+        if !instances.is_empty() {
+            commands.push(Command::SetHidden {
+                instances,
+                hidden: false,
+            });
+        }
+        if !edges.is_empty() || !faces.is_empty() {
+            commands.push(Command::HideLoose {
+                edges,
+                faces,
+                hidden: false,
+            });
+        }
+        if !commands.is_empty() {
+            self.cancel();
+            self.run(Command::Batch { commands });
         }
     }
 
@@ -1080,14 +1147,17 @@ impl Session {
             .groups
             .iter()
             .copied()
-            .filter(|i| asm.is_hidden(*i))
+            .filter(|i| !asm.is_shown(*i))
             .collect();
-        if !hidden.is_empty() {
-            self.cancel();
-            self.run(Command::SetHidden {
-                instances: hidden,
-                hidden: false,
-            });
+        // On a hidden tag: shown in spite of it (brief 62), and said so.
+        let by_tag = hidden
+            .iter()
+            .any(|i| asm.on_hidden_tag(*i) && !asm.is_shown_anyway(*i));
+        let selection = self.selection.clone();
+        let loose = self.hidden_loose(Some(&selection));
+        self.unhide(hidden, loose);
+        if by_tag {
+            self.notice = Some(SHOWN_IN_SPITE_OF_TAG);
         }
     }
 
@@ -1098,25 +1168,25 @@ impl Session {
             .into_iter()
             .filter(|i| asm.is_hidden(*i))
             .collect();
-        if !hidden.is_empty() {
-            self.cancel();
-            self.run(Command::SetHidden {
-                instances: hidden,
-                hidden: false,
-            });
-        }
+        let loose = self.hidden_loose(None);
+        self.unhide(hidden, loose);
     }
 
     /// Edit > Unhide Last: what the last Hide hid.
     pub(super) fn unhide_last(&mut self) {
         let last = std::mem::take(&mut self.last_hidden);
-        if !last.is_empty() {
-            self.cancel();
-            self.run(Command::SetHidden {
-                instances: last,
-                hidden: false,
-            });
-        }
+        let (edges, faces) = std::mem::take(&mut self.last_hidden_loose);
+        // Only what is still there and still hidden.
+        let m = self.model();
+        let edges = edges
+            .into_iter()
+            .filter(|e| m.edge(*e).is_some_and(|x| x.hidden))
+            .collect();
+        let faces = faces
+            .into_iter()
+            .filter(|f| m.face(*f).is_some_and(|x| x.hidden))
+            .collect();
+        self.unhide(last, (edges, faces));
     }
 
     /// Edit > Isolate: hide every other group in the open one.
@@ -1136,6 +1206,7 @@ impl Session {
                 hidden: true,
             }) {
                 self.last_hidden = others;
+                self.last_hidden_loose = Default::default();
             }
         }
     }

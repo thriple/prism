@@ -89,6 +89,9 @@ pub fn migrate(mut raw: Raw) -> Result<Raw, FileError> {
             18 => raw,
             // Schema 20 adds wheels (an optional field).
             19 => raw,
+            // Schema 21 writes geometry layout 10 (hidden edges and faces),
+            // which reads layout 9 with none hidden.
+            20 => raw,
             s => return Err(FileError::Damaged(format!("no migration from schema {s}"))),
         };
         schema += 1;

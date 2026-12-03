@@ -209,6 +209,13 @@ pub enum Command {
         edges: BTreeSet<prism_topo::EdgeId>,
         soft: bool,
     },
+    /// Hide these loose edges and faces, or (with `hidden` false) show them
+    /// again (Edit > Hide on loose geometry).
+    HideLoose {
+        edges: BTreeSet<prism_topo::EdgeId>,
+        faces: BTreeSet<FaceId>,
+        hidden: bool,
+    },
     /// Turn these faces round.
     ReverseFaces {
         faces: BTreeSet<FaceId>,
@@ -849,6 +856,8 @@ impl Command {
             Command::ConvertFaces { .. } => "Convert Faces",
             Command::Soften { soft: true, .. } => "Soften/Smooth",
             Command::Soften { .. } => "Unsoften",
+            Command::HideLoose { hidden: true, .. } => "Hide",
+            Command::HideLoose { .. } => "Unhide",
             Command::CleanEnvelope { .. } => "Clean Envelope",
             Command::RemoveStray => "Remove Stray Edges",
             Command::RepairArcs => "Repair Arcs",
@@ -1599,6 +1608,10 @@ impl Command {
             | Command::PlaceTexture { faces, .. } => {
                 t.faces.extend(faces);
             }
+            Command::HideLoose { edges, faces, .. } => {
+                t.edges.extend(edges);
+                t.faces.extend(faces);
+            }
             Command::CleanEnvelope { faces: Some(faces) }
             | Command::Heal { faces: Some(faces) } => t.faces.extend(faces),
             Command::Shell { faces, open, .. } => {
@@ -1944,6 +1957,18 @@ impl Command {
             Command::Soften { edges, soft } => {
                 for e in edges {
                     m.set_soft(*e, *soft, *soft);
+                }
+            }
+            Command::HideLoose {
+                edges,
+                faces,
+                hidden,
+            } => {
+                for e in edges {
+                    m.set_edge_hidden(*e, *hidden);
+                }
+                for f in faces {
+                    m.set_face_hidden(*f, *hidden);
                 }
             }
             Command::CleanEnvelope { faces } => {

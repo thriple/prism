@@ -47,6 +47,9 @@ pub struct SceneFace {
     /// A section plane's cap (Annotation & Sections part 1): drawn, but not
     /// part of the model, so never picked or selected.
     pub cap: bool,
+    /// Hidden with Edit > Hide: left out by [`Scene::drop_soft`], drawn
+    /// faded (a ghost) while View > Hidden Geometry keeps it.
+    pub hidden: bool,
 }
 
 /// What picking a curved face needs.
@@ -473,6 +476,7 @@ impl Scene {
                 paint: paint_of(f),
                 inherited: None,
                 cap: false,
+                hidden: false,
                 normal: plane.normal,
                 origin: plane.origin,
                 u,
@@ -570,18 +574,35 @@ impl Scene {
                 faces: [fid(0), fid(1)],
                 curved: [bent.next(), bent.next()],
                 faded: false,
-                ghost: e.soft,
-                soft: e.soft,
+                // A hidden edge goes the way a soft one does.
+                ghost: e.soft || e.hidden,
+                soft: e.soft || e.hidden,
             });
+        }
+        for f in &mut s.faces {
+            if model.face(f.id).is_some_and(|x| x.hidden) {
+                f.hidden = true;
+                f.faded = true;
+            }
         }
         s.smooth_normals(model, &edge_faces);
         s.vertices = model.vertices().collect();
         s
     }
 
-    /// Leave soft edges out: nothing draws, picks or snaps to them (View >
-    /// Hidden Geometry keeps them, drawn as ghosts).
+    /// Leave soft and hidden edges and hidden faces out: nothing draws,
+    /// picks or snaps to them (View > Hidden Geometry keeps them, drawn as
+    /// ghosts). A hidden face's triangles stay in the mesh, unused.
     pub fn drop_soft(&mut self) {
+        if self.faces.iter().any(|f| f.hidden) {
+            self.faces.retain(|f| !f.hidden);
+            self.face_index = self
+                .faces
+                .iter()
+                .enumerate()
+                .map(|(i, f)| (f.id, i))
+                .collect();
+        }
         if !self.edges.iter().any(|e| e.soft) {
             return;
         }
@@ -692,6 +713,7 @@ impl Scene {
             paint: paint_of(f),
             inherited: None,
             cap: false,
+            hidden: false,
             normal: c.normal_at(first),
             origin: c.origin,
             u: frame.u,
@@ -846,6 +868,7 @@ impl Scene {
             paint: paint_of(f),
             inherited: None,
             cap: false,
+            hidden: false,
             normal: f.surface.normal_at(start),
             origin: frame.0,
             u: frame.1,
@@ -1070,7 +1093,7 @@ impl Scene {
         for mut f in other.faces {
             f.id = fmap[&f.id];
             f.tris = f.tris.start + index_base..f.tris.end + index_base;
-            f.faded = faded;
+            f.faded = faded || f.hidden;
             self.face_owner.insert(f.id, owner);
             self.face_index.insert(f.id, self.faces.len());
             self.faces.push(f);

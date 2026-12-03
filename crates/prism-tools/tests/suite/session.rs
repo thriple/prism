@@ -1932,6 +1932,84 @@ fn explode_selects_what_it_exploded() {
     assert!(d.s.selected_groups().is_empty());
 }
 
+/// Hide works on loose faces and edges (Groups & Components 2, part B):
+/// a hidden face is not drawn or picked; Show Hidden picks it as a ghost;
+/// Unhide Selected, Unhide Last and Unhide All bring it back.
+#[test]
+fn loose_faces_hide_and_unhide() {
+    let mut d = Driver::empty();
+    rect_on_ground(&mut d, 0.0, 0.0, 2.0, 2.0);
+    d.tool(PUSH);
+    d.click(DVec3::new(1.0, 1.0, 0.0));
+    d.typed("2");
+    d.tool(SELECT);
+    let top_at = DVec3::new(1.0, 1.0, 2.0);
+    d.click(top_at);
+    let top: Vec<_> = d.s.selection().faces.iter().copied().collect();
+    assert_eq!(top.len(), 1, "the top face picked");
+    let top = top[0];
+    let hidden = |d: &Driver| d.s.model().face(top).is_some_and(|f| f.hidden);
+    let drawn = |d: &Driver| d.s.scene().faces.iter().any(|f| f.id == top);
+    act(&mut d, "edit.hide");
+    assert!(hidden(&d) && !drawn(&d), "hidden, not drawn");
+    assert!(d.s.selection().is_empty());
+    d.click(top_at);
+    assert!(!d.s.selection().faces.contains(&top), "not picked");
+    // Show Hidden: drawn as a ghost, picked, and Unhide Selected shows it.
+    act(&mut d, "view.hidden");
+    assert!(drawn(&d), "a ghost");
+    d.click(top_at);
+    assert!(d.s.selection().faces.contains(&top), "the ghost is picked");
+    act(&mut d, "edit.unhide");
+    assert!(!hidden(&d), "Unhide Selected");
+    undo(&mut d);
+    assert!(hidden(&d), "one undo hides it again");
+    act(&mut d, "edit.redo");
+    assert!(!hidden(&d));
+    // Unhide Last and Unhide All.
+    act(&mut d, "view.hidden");
+    d.click(top_at);
+    act(&mut d, "edit.hide");
+    act(&mut d, "edit.unhidelast");
+    assert!(!hidden(&d), "Unhide Last");
+    d.click(top_at);
+    act(&mut d, "edit.hide");
+    act(&mut d, "edit.unhideall");
+    assert!(!hidden(&d), "Unhide All");
+    valid(&d);
+}
+
+/// Unhide Selected shows a group hidden by its tag in spite of the tag,
+/// and says so (Groups & Components 2, part B); Hide drops that again.
+#[test]
+fn unhide_selected_shows_a_group_in_spite_of_its_tag() {
+    let mut d = Driver::empty();
+    let g = grouped_box(&mut d);
+    d.s.inspector_set("tag", "Walls").expect("a tag");
+    let walls = d.s.tag_rows()[0].0;
+    d.s.tag_command(prism_tools::TagOp::Show(walls, false))
+        .expect("hides");
+    let shown = |d: &Driver| d.s.document().assembly().is_shown(g);
+    assert!(!shown(&d));
+    assert!(d.s.selected_groups().contains(&g));
+    act(&mut d, "edit.unhide");
+    assert!(shown(&d), "shown in spite of the tag");
+    assert!(d.s.hint().contains("in spite of its tag"), "{}", d.s.hint());
+    let asm = d.s.document().assembly();
+    assert!(
+        !asm.tag(walls).expect("the tag").visible,
+        "the tag stays hidden"
+    );
+    undo(&mut d);
+    assert!(!shown(&d), "one undo");
+    act(&mut d, "edit.redo");
+    assert!(shown(&d));
+    // Hide hides it again; Unhide All leaves the tag to hide it.
+    act(&mut d, "edit.hide");
+    assert!(!shown(&d));
+    assert!(!d.s.document().assembly().is_shown_anyway(g));
+}
+
 /// The Eraser over a closed group erases it whole, in one undo step;
 /// Shift hides it instead (Groups & Components 2, part B).
 #[test]

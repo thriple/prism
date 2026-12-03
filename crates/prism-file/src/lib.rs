@@ -56,8 +56,9 @@ pub use migrate::{Raw, migrate};
 /// `groups.json`, the base in `geometry/defs/<id>.base.bin`). Schema 17: the
 /// live shell. Schema 18: a live shell's rim styles (`rims`). Schema 19:
 /// Hinge and Slide joints (`joints.json`). Schema 20: wheels (`wheel` in
-/// `groups.json`).
-pub const SCHEMA: u32 = 20;
+/// `groups.json`). Schema 21: hidden edges and faces (geometry layout 10), and groups shown
+/// in spite of a hidden tag (`shown_anyway` in `groups.json`).
+pub const SCHEMA: u32 = 21;
 /// The `format` field of every manifest.
 pub const FORMAT: &str = "prism";
 /// The file extension.
@@ -306,6 +307,9 @@ struct InstanceV1 {
     more_tags: Vec<u32>,
     #[serde(default, skip_serializing_if = "is_false")]
     hidden: bool,
+    /// Shown in spite of a hidden tag (schema 21).
+    #[serde(default, skip_serializing_if = "is_false")]
+    shown_anyway: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     locked: bool,
 }
@@ -543,6 +547,7 @@ pub fn write(c: &Contents, app: &str) -> Vec<u8> {
                                 tag: a.tags.iter().next().map(|t| t.0),
                                 more_tags: a.tags.iter().skip(1).map(|t| t.0).collect(),
                                 hidden: a.hidden,
+                                shown_anyway: a.shown_anyway,
                                 locked: a.locked,
                             }
                         })
@@ -866,6 +871,7 @@ fn read_groups(raw: &Raw, json: &[u8], root: Model) -> Result<Assembly, FileErro
                 InstanceId(i.id),
                 prism_doc::Attributes {
                     hidden: i.hidden,
+                    shown_anyway: i.shown_anyway,
                     locked: i.locked,
                     name: i.name.clone(),
                     tags: i
