@@ -11941,36 +11941,91 @@ fn keys_on_the_timeline_move_change_ease_and_go() {
         d.s.timelapse_panel().camera,
         vec![(2.0, Ease::Smooth), (6.0, Ease::Smooth)]
     );
-    // Dragged to a step, kept within the recording.
-    d.s.timelapse_input(TimelapseOp::MoveKey {
-        track: TrackKind::Camera,
-        from: 2.0,
-        to: 0.6,
+    // Moved together, by whole steps, held back at the end.
+    let both = vec![(TrackKind::Camera, 2.0), (TrackKind::Camera, 6.0)];
+    d.s.timelapse_input(TimelapseOp::MoveKeys {
+        keys: both.clone(),
+        by: 0.4,
     });
-    d.s.timelapse_input(TimelapseOp::MoveKey {
-        track: TrackKind::Camera,
-        from: 6.0,
-        to: 40.0,
+    assert_eq!(d.s.timelapse_panel().camera[0].0, 2.0, "under half a step");
+    d.s.timelapse_input(TimelapseOp::MoveKeys {
+        keys: both,
+        by: -1.2,
     });
-    d.s.timelapse_input(TimelapseOp::KeyEase {
-        track: TrackKind::Camera,
-        at: 1.0,
+    let p = d.s.timelapse_panel();
+    assert_eq!(
+        p.camera.iter().map(|k| k.0).collect::<Vec<_>>(),
+        vec![1.0, 5.0]
+    );
+    d.s.timelapse_input(TimelapseOp::MoveKeys {
+        keys: vec![(TrackKind::Camera, 1.0), (TrackKind::Camera, 5.0)],
+        by: 40.0,
+    });
+    assert_eq!(
+        d.s.timelapse_panel()
+            .camera
+            .iter()
+            .map(|k| k.0)
+            .collect::<Vec<_>>(),
+        vec![2.0, 6.0],
+        "the last key stops at the end; the first keeps its distance"
+    );
+    d.s.timelapse_input(TimelapseOp::KeysEase {
+        keys: vec![(TrackKind::Camera, 2.0)],
         ease: Ease::Hold,
     });
     assert_eq!(
         d.s.timelapse_panel().camera,
-        vec![(1.0, Ease::Hold), (6.0, Ease::Smooth)]
+        vec![(2.0, Ease::Hold), (6.0, Ease::Smooth)]
+    );
+    // Copied, then pasted at the playhead (step 3): 3 and 7, but the
+    // recording ends at 6, so only the first.
+    d.s.timelapse_input(TimelapseOp::CopyKeys {
+        keys: vec![(TrackKind::Camera, 2.0), (TrackKind::Camera, 6.0)],
+    });
+    assert!(d.s.timelapse_panel().can_paste);
+    d.s.timelapse_input(TimelapseOp::SeekTime(3.0));
+    d.s.timelapse_input(TimelapseOp::PasteKeys);
+    assert_eq!(
+        d.s.timelapse_panel().camera,
+        vec![(2.0, Ease::Hold), (3.0, Ease::Hold), (6.0, Ease::Smooth)]
+    );
+    // The graph editor sets one value of a key.
+    d.s.timelapse_input(TimelapseOp::SetKeyValue {
+        track: TrackKind::Camera,
+        at: 3.0,
+        channel: 4,
+        value: 7.5,
+    });
+    assert_eq!(
+        d.s.timelapse_panel().timeline.camera.keys()[1]
+            .value
+            .target
+            .y,
+        7.5
     );
     d.s.timelapse_input(TimelapseOp::OneDay(true));
-    d.s.timelapse_input(TimelapseOp::DeleteKey {
+    d.s.timelapse_input(TimelapseOp::SetKeyValue {
         track: TrackKind::Sun,
-        at: 0.0,
+        at: 6.0,
+        channel: 0,
+        value: 30.0,
+    });
+    assert_eq!(
+        d.s.timelapse_panel().timeline.sun.keys()[1].value.hours,
+        24.0,
+        "a day has 24 hours"
+    );
+    d.s.timelapse_input(TimelapseOp::DeleteKeys {
+        keys: vec![(TrackKind::Sun, 0.0), (TrackKind::Camera, 3.0)],
     });
     assert_eq!(d.s.timelapse_panel().sun, vec![(6.0, Ease::Linear)]);
+    assert_eq!(d.s.timelapse_panel().camera.len(), 2);
     // The document's recording keeps them (saved with it).
     let tl = &d.s.modeling_recording().expect("recorded").timeline;
     assert_eq!(tl.camera.keys()[0].ease, Ease::Hold);
     assert_eq!(tl.sun.keys().len(), 1);
+    assert_eq!(tl.sun.keys()[0].value.hours, 24.0);
 }
 
 #[test]

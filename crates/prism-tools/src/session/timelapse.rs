@@ -40,7 +40,7 @@ pub enum CameraPath {
 }
 
 /// A change from the Timelapse window (recorded as `Input::Timelapse`).
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum TimelapseOp {
     /// Show the recording (from its first frame).
     Open,
@@ -66,23 +66,110 @@ pub enum TimelapseOp {
     SunKey(f64),
     /// Go to the frame nearest this time on the timeline (in steps).
     SeekTime(f64),
-    /// Move a key from one time to another (rounded to a step, kept within
-    /// the recording).
-    MoveKey {
-        track: TrackKind,
-        from: f64,
-        to: f64,
+    /// Move keys (each by its track and time) along by `by` steps, together:
+    /// rounded to a whole step, and held back so none leaves the recording.
+    MoveKeys {
+        keys: Vec<(TrackKind, f64)>,
+        by: f64,
     },
-    /// How a key moves on to the next.
-    KeyEase {
-        track: TrackKind,
-        at: f64,
+    /// How these keys move on to the next.
+    KeysEase {
+        keys: Vec<(TrackKind, f64)>,
         ease: Ease,
     },
-    DeleteKey {
+    DeleteKeys {
+        keys: Vec<(TrackKind, f64)>,
+    },
+    /// Keep a copy of these keys (values and ease) to paste.
+    CopyKeys {
+        keys: Vec<(TrackKind, f64)>,
+    },
+    /// Put the copied keys back with the first at the playhead, the rest as
+    /// far after it as they were (keys past the end are left out).
+    PasteKeys,
+    /// The graph editor: one value of a key (its channel, see
+    /// [`channels`]) set to `value`.
+    SetKeyValue {
         track: TrackKind,
         at: f64,
+        channel: usize,
+        value: f64,
     },
+}
+
+/// The values a track's keys carry, as the graph editor shows them: their
+/// names, in channel order.
+pub fn channels(track: TrackKind) -> &'static [&'static str] {
+    match track {
+        TrackKind::Camera => &[
+            "Eye X", "Eye Y", "Eye Z", "Target X", "Target Y", "Target Z",
+        ],
+        TrackKind::Sun => &["Hour", "Day"],
+    }
+}
+
+/// Channel `c` of a camera key (see [`channels`]).
+pub fn camera_channel(k: &CameraKey, c: usize) -> f64 {
+    let v = if c < 3 { k.eye } else { k.target };
+    v[c % 3]
+}
+
+/// Channel `c` of a sun key (see [`channels`]).
+pub fn sun_channel(k: &SunKey, c: usize) -> f64 {
+    if c == 0 { k.hours } else { k.day }
+}
+
+/// Keys copied on the timeline: each with its time after the first, its
+/// value and ease.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct KeyClip {
+    camera: Vec<(f64, CameraKey, Ease)>,
+    sun: Vec<(f64, SunKey, Ease)>,
+}
+
+impl KeyClip {
+    pub(super) fn is_empty(&self) -> bool {
+        self.camera.is_empty() && self.sun.is_empty()
+    }
+}
+
+/// How far `keys` can move together by `by` (rounded to a step) and stay
+/// within `0..=length`.
+pub fn keys_shift(keys: &[(TrackKind, f64)], by: f64, length: f64) -> f64 {
+    let by = by.round();
+    let lo = keys.iter().map(|k| k.1).fold(f64::INFINITY, f64::min);
+    let hi = keys.iter().map(|k| k.1).fold(f64::NEG_INFINITY, f64::max);
+    if !lo.is_finite() || !by.is_finite() {
+        return 0.0;
+    }
+    by.clamp(-lo, (length - hi).max(-lo))
+}
+
+/// Move these keys of one track along by `by`, together (taken out first,
+/// so none lands on another of the set; one that lands on a key not moved
+/// replaces it).
+fn shift_track<T: prism_doc::timeline::Animate>(
+    track: &mut prism_doc::timeline::Track<T>,
+    ats: &[f64],
+    by: f64,
+) {
+    let taken: Vec<_> = track
+        .keys()
+        .iter()
+        .filter(|k| ats.contains(&k.at))
+        .cloned()
+        .collect();
+    for k in &taken {
+        track.remove(k.at);
+    }
+    for k in taken {
+        track.set(k.at + by, k.value, k.ease);
+    }
+}
+
+/// The times of `keys` on `track`.
+fn on(keys: &[(TrackKind, f64)], track: TrackKind) -> Vec<f64> {
+    keys.iter().filter(|k| k.0 == track).map(|k| k.1).collect()
 }
 
 /// A track on the timeline.
@@ -122,6 +209,10 @@ pub struct TimelapsePanel {
     pub marks: Vec<f64>,
     pub camera: Vec<(f64, Ease)>,
     pub sun: Vec<(f64, Ease)>,
+    /// Keys have been copied (Paste can put them back).
+    pub can_paste: bool,
+    /// The timeline itself (the graph editor draws its curves from it).
+    pub timeline: Timeline,
 }
 
 /// The playback in progress.
@@ -356,6 +447,8 @@ impl Session {
                     .iter()
                     .map(|k| (k.at, k.ease))
                     .collect(),
+                can_paste: !self.key_clip.is_empty(),
+                timeline: p.timeline.clone(),
             },
             None => TimelapsePanel {
                 speed: SPEED,
@@ -534,33 +627,118 @@ impl Session {
                 }
                 self.show_frame();
             }
-            TimelapseOp::MoveKey { track, from, to } => {
-                if let Some(p) = &mut self.playback
-                    && to.is_finite()
+            TimelapseOp::MoveKeys { keys, by } => {
+                if let Some(p) = &mut self.playback {
+                    let by = keys_shift(&keys, by, p.rec.len() as f64);
+                    if by != 0.0 {
+                        shift_track(&mut p.timeline.camera, &on(&keys, TrackKind::Camera), by);
+                        shift_track(&mut p.timeline.sun, &on(&keys, TrackKind::Sun), by);
+                    }
+                }
+                self.keep_timeline();
+            }
+            TimelapseOp::KeysEase { keys, ease } => {
+                if let Some(p) = &mut self.playback {
+                    for (track, at) in keys {
+                        match track {
+                            TrackKind::Camera => p.timeline.camera.set_ease(at, ease),
+                            TrackKind::Sun => p.timeline.sun.set_ease(at, ease),
+                        };
+                    }
+                }
+                self.keep_timeline();
+            }
+            TimelapseOp::DeleteKeys { keys } => {
+                if let Some(p) = &mut self.playback {
+                    for (track, at) in keys {
+                        match track {
+                            TrackKind::Camera => p.timeline.camera.remove(at),
+                            TrackKind::Sun => p.timeline.sun.remove(at),
+                        };
+                    }
+                }
+                self.keep_timeline();
+            }
+            TimelapseOp::CopyKeys { keys } => {
+                if let Some(p) = &self.playback
+                    && !keys.is_empty()
                 {
-                    let to = to.round().clamp(0.0, p.rec.len() as f64);
-                    match track {
-                        TrackKind::Camera => p.timeline.camera.shift(from, to),
-                        TrackKind::Sun => p.timeline.sun.shift(from, to),
+                    let first = keys.iter().map(|k| k.1).fold(f64::INFINITY, f64::min);
+                    let cam = on(&keys, TrackKind::Camera);
+                    let sun = on(&keys, TrackKind::Sun);
+                    self.key_clip = KeyClip {
+                        camera: p
+                            .timeline
+                            .camera
+                            .keys()
+                            .iter()
+                            .filter(|k| cam.contains(&k.at))
+                            .map(|k| (k.at - first, k.value, k.ease))
+                            .collect(),
+                        sun: p
+                            .timeline
+                            .sun
+                            .keys()
+                            .iter()
+                            .filter(|k| sun.contains(&k.at))
+                            .map(|k| (k.at - first, k.value, k.ease))
+                            .collect(),
                     };
+                }
+            }
+            TimelapseOp::SetKeyValue {
+                track,
+                at,
+                channel,
+                value,
+            } => {
+                if let Some(p) = &mut self.playback
+                    && value.is_finite()
+                {
+                    match track {
+                        TrackKind::Camera => {
+                            if let Some(k) = p.timeline.camera.keys().iter().find(|k| k.at == at) {
+                                let (mut v, e) = (k.value, k.ease);
+                                let w = if channel < 3 {
+                                    &mut v.eye
+                                } else {
+                                    &mut v.target
+                                };
+                                if channel < 6 {
+                                    w[channel % 3] = value;
+                                    p.timeline.camera.set(at, v, e);
+                                }
+                            }
+                        }
+                        TrackKind::Sun => {
+                            if let Some(k) = p.timeline.sun.keys().iter().find(|k| k.at == at) {
+                                let (mut v, e) = (k.value, k.ease);
+                                match channel {
+                                    0 => v.hours = value.clamp(0.0, 24.0),
+                                    1 => v.day = value.round().clamp(1.0, 365.0),
+                                    _ => {}
+                                }
+                                p.timeline.sun.set(at, v, e);
+                            }
+                        }
+                    }
                 }
                 self.keep_timeline();
             }
-            TimelapseOp::KeyEase { track, at, ease } => {
+            TimelapseOp::PasteKeys => {
                 if let Some(p) = &mut self.playback {
-                    match track {
-                        TrackKind::Camera => p.timeline.camera.set_ease(at, ease),
-                        TrackKind::Sun => p.timeline.sun.set_ease(at, ease),
-                    };
-                }
-                self.keep_timeline();
-            }
-            TimelapseOp::DeleteKey { track, at } => {
-                if let Some(p) = &mut self.playback {
-                    match track {
-                        TrackKind::Camera => p.timeline.camera.remove(at),
-                        TrackKind::Sun => p.timeline.sun.remove(at),
-                    };
+                    let at = p.time().round();
+                    let end = p.rec.len() as f64;
+                    for (off, v, e) in &self.key_clip.camera {
+                        if at + off <= end {
+                            p.timeline.camera.set(at + off, *v, *e);
+                        }
+                    }
+                    for (off, v, e) in &self.key_clip.sun {
+                        if at + off <= end {
+                            p.timeline.sun.set(at + off, *v, *e);
+                        }
+                    }
                 }
                 self.keep_timeline();
             }

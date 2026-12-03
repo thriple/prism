@@ -10,7 +10,7 @@ use prism_math::DVec3;
 use serde::{Deserialize, Serialize};
 
 /// How a value moves from a key on to the next one.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Ease {
     /// Evenly.
     Linear,
@@ -19,6 +19,12 @@ pub enum Ease {
     Smooth,
     /// Stays at this key's value until the next.
     Hold,
+    /// Shaped by two handles (the graph editor), as a CSS cubic Bézier:
+    /// the curve from (0, 0) to (1, 1) of how far along (y) at each part of
+    /// the way (x), pulled toward `out` leaving this key and `inn` coming
+    /// into the next. x is kept within 0 to 1 so time only goes forward; y
+    /// may go past either end (an overshoot).
+    Custom { out: (f64, f64), inn: (f64, f64) },
 }
 
 impl Ease {
@@ -29,8 +35,62 @@ impl Ease {
             Ease::Linear => t,
             Ease::Smooth => t * t * (3.0 - 2.0 * t),
             Ease::Hold => 0.0,
+            Ease::Custom { out, inn } => bezier(out, inn, t),
         }
     }
+
+    /// The handles that give this ease (Hold has none: it does not move).
+    pub fn handles(self) -> Option<((f64, f64), (f64, f64))> {
+        match self {
+            Ease::Linear => Some(((1.0 / 3.0, 1.0 / 3.0), (2.0 / 3.0, 2.0 / 3.0))),
+            // The same curve as Smooth's t²(3 - 2t).
+            Ease::Smooth => Some(((1.0 / 3.0, 0.0), (2.0 / 3.0, 1.0))),
+            Ease::Hold => None,
+            Ease::Custom { out, inn } => Some((out, inn)),
+        }
+    }
+
+    /// A custom ease from two handles, x kept within 0 to 1 and y within a
+    /// reasonable overshoot.
+    pub fn custom(out: (f64, f64), inn: (f64, f64)) -> Ease {
+        let fix = |(x, y): (f64, f64)| {
+            let x = if x.is_finite() {
+                x.clamp(0.0, 1.0)
+            } else {
+                0.5
+            };
+            let y = if y.is_finite() {
+                y.clamp(-2.0, 3.0)
+            } else {
+                0.5
+            };
+            (x, y)
+        };
+        Ease::Custom {
+            out: fix(out),
+            inn: fix(inn),
+        }
+    }
+}
+
+/// The cubic Bézier from (0, 0) through handles `a` and `b` to (1, 1): its
+/// y where its x is `t` (x only grows, as the handles' x are within 0 to 1).
+fn bezier(a: (f64, f64), b: (f64, f64), t: f64) -> f64 {
+    let at = |p1: f64, p2: f64, s: f64| {
+        let u = 1.0 - s;
+        3.0 * u * u * s * p1 + 3.0 * u * s * s * p2 + s * s * s
+    };
+    // Bisection on x: x(s) is monotone for x handles within 0 to 1.
+    let (mut lo, mut hi) = (0.0, 1.0);
+    for _ in 0..60 {
+        let mid = 0.5 * (lo + hi);
+        if at(a.0, b.0, mid) < t {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    at(a.1, b.1, 0.5 * (lo + hi))
 }
 
 /// A value a track can carry: how it goes from `a` to `b`, with the keys
@@ -223,6 +283,27 @@ mod tests {
         assert_eq!(t.at(0.0), Some(1.0), "before the first key");
         assert_eq!(t.at(99.0), Some(3.0), "after the last");
         assert_eq!(t.at(15.0), Some(2.0));
+        // Custom handles: Linear's and Smooth's own handles give the same
+        // curve as they do.
+        for e in [Ease::Linear, Ease::Smooth] {
+            let (a, b) = e.handles().unwrap();
+            let c = Ease::custom(a, b);
+            for k in 0..=10 {
+                let x = k as f64 / 10.0;
+                assert!((c.apply(x) - e.apply(x)).abs() < 1e-6, "{e:?} at {x}");
+            }
+        }
+        // An overshoot goes past the next key's value and comes back.
+        let over = Ease::custom((0.3, 1.6), (0.7, 1.0));
+        assert!(over.apply(0.6) > 1.0 && (over.apply(1.0) - 1.0).abs() < 1e-9);
+        // Handles out of bounds are brought in: time never goes back.
+        assert_eq!(
+            Ease::custom((-1.0, 0.0), (5.0, 9.0)),
+            Ease::Custom {
+                out: (0.0, 0.0),
+                inn: (1.0, 3.0)
+            }
+        );
         // Hold: the first value until the next key.
         assert!(t.set_ease(10.0, Ease::Hold));
         assert_eq!(t.at(19.0), Some(1.0));

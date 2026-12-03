@@ -114,7 +114,10 @@ pub use smart::BUDGET_MS as SMART_BUDGET_MS;
 pub use solids::{SolidOf, SolidRow};
 pub use texpos::{NOT_TEXTURED, TEXTURE};
 pub use texting::{MAX_TEXT, TEXT_TOOL, TextKind, TextPanel, TextSet, TextSettings, frame_on};
-pub use timelapse::{CameraPath, TimelapseOp, TimelapsePanel, TrackKind};
+pub use timelapse::{
+    CameraPath, TimelapseOp, TimelapsePanel, TrackKind, camera_channel, channels, keys_shift,
+    sun_channel,
+};
 pub use trimming::{PROJECT_FIRST, PROJECT_TOOL, TRIM_TOOL};
 pub use unfolding::{GROUP_ONLY, LAYFLAT_TOOL, UNFOLD_TOOL};
 pub use views::{LOOK, WALK, WINDOW};
@@ -734,6 +737,8 @@ pub struct Session {
     /// The modeling recording played back (brief 60), and what it draws.
     playback: Option<timelapse::Playback>,
     playback_scene: Option<Scene>,
+    /// Keys copied on the timeline (kept while the session lasts).
+    key_clip: timelapse::KeyClip,
     /// Rotate's protractor plane, once locked (DECISIONS #18).
     rot_lock: Option<DVec3>,
     shift_held: bool,
@@ -879,6 +884,7 @@ impl Session {
             detail: detail::Detail::default(),
             playback: None,
             playback_scene: None,
+            key_clip: Default::default(),
             rot_lock: None,
             shift_held: false,
             curve: None,
@@ -1766,7 +1772,7 @@ impl Session {
             Input::Round { op } => self.round_set(*op),
             Input::Shell { op } => self.shell_set(*op),
             Input::Loft { op } => self.loft_set(*op),
-            Input::Timelapse { op } => self.timelapse_set(*op),
+            Input::Timelapse { op } => self.timelapse_set(op.clone()),
             Input::Place { def } => self.place_start(*def),
             Input::WheelDesigner { op } => self.wheel_set(op),
             Input::Deform { kind } => self.deform_kind_set(*kind),

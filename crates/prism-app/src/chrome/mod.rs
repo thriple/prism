@@ -691,6 +691,10 @@ impl Chrome {
         if typing || self.menu.is_some() || self.palette.is_some() || press.is_modifier() {
             return false;
         }
+        // The timeline's keys (Delete, Ctrl+C...) while it has the focus.
+        if timeline::key(self, press) {
+            return true;
+        }
         let chord = press.chord(self.platform);
         let found = self
             .keymap

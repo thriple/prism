@@ -190,6 +190,8 @@ pub mod size {
     /// track names' column, a track row, the ruler, a key's half size, and
     /// the least room between two ruler numbers.
     pub const TIMELINE_HEIGHT: f32 = 172.0;
+    /// With the graph editor open.
+    pub const TIMELINE_GRAPH_HEIGHT: f32 = 330.0;
     pub const TIMELINE_LABELS: f32 = 112.0;
     pub const TIMELINE_ROW: f32 = 26.0;
     pub const TIMELINE_RULER: f32 = 22.0;

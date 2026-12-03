@@ -44,7 +44,7 @@ Thousands of steps then cost a few megabytes, not gigabytes, and the undo histor
 ### Part 3: playback (`prism-tools`, pure)
 
 - A **player** with: play, pause, step forward and back, a timeline to scrub, and speed from 1 step a second to 1,000.
-- **Pacing:** even (each step the same time), real (as the work was done, with long pauses cut to a cap), or by size (bigger changes take longer).
+- **Pacing:** even (each step the same time). Real-time and by-size pacing were **dropped** (owner, 2026-12-03: "Don't need real-time or by-size pacing, can skip that").
 - **Options:** leave out undone work; leave out silent steps (on by default); start from any step.
 - Frames are built beside the window (brief 59 Part B), with the next steps prepared ahead, so a slow step (a big Fillet) does not stall playback. Playback never touches the open document.
 
@@ -104,3 +104,5 @@ Recorded as DECISIONS #55.
 5. Part 7, export: **on hold** (owner, 2026-12-03).
 
 **The timeline's look** (owner, 2026-12-03): "I'd like it as a bottom panel, as is traditional... After Effects ... makes more sense for our limited use-case." Built: while a timelapse plays back, a panel under the viewport holds Play, the step shown, Fit and Done; a ruler in steps with the playhead (click or drag to scrub); a Steps row with a tick per frame; Camera and Sun rows of keys (drag to move, right-click for Linear / Ease In and Out / Hold / Delete Key, + to key the playhead). The wheel zooms about the pointer, Shift and the wheel pans.
+
+**More timeline features** (owner, 2026-12-03: "more timeline features are good", and the graph editor "complete"): keys are selected by click, Shift-click, a box dragged over the rows, or Ctrl+A; the selection moves together, is deleted with Delete, copied with Ctrl+C and pasted at the playhead with Ctrl+V (also on the right-click menus). The **Graph** button turns the rows into a graph editor: pick Camera or Sun, show or hide each channel (Eye X/Y/Z, Target X/Y/Z; Hour, Day), drag a key's point to change its value and time, and drag the handles of a selected key to shape its ease (a custom cubic Bézier, overshoot allowed).

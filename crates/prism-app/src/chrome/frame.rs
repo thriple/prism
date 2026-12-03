@@ -63,7 +63,7 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) -> Layout {
     let right = side.map_or(screen.right(), |r| r.left()) - g;
     let timeline = super::timeline::shown(chrome).then(|| {
         Rect::from_min_max(
-            pos2(after_rail, body_bottom - size::TIMELINE_HEIGHT),
+            pos2(after_rail, body_bottom - super::timeline::height(chrome)),
             pos2(right, body_bottom - g),
         )
     });
