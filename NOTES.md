@@ -5676,3 +5676,5 @@ CI's random undo test (`undo_everything::undo_all_then_redo_all`, macOS run of f
   - A plain add-key button on the timeline: an icon, no text, with a tooltip.
   - The timeline's Done button goes.
   - Auto keyframing for hinges, joints and the like: moving one sets or edits a key at the playhead, instead of pressing a button each time.
+- **Icons (owner, 2026-12-03):** refined icons with colour, a shared palette per toolset. Plan in `docs/briefs/61-icon-refinement.md` (not started; a sample set is shown to the owner before redrawing the rest).
+- **Two Lofts (owner asked, 2026-12-03, "do we still need Loft?"):** Draw > Surface > Loft (`surf.loft`) lofts the selected curves in a guessed order; the Loft Tool (`tool.loft`, brief 34) picks sides by clicking, keeps the order picked, and also fills rings. Proposed: the Loft Tool takes curves already selected when it starts as its sides, then Loft leaves the menu and the dock. `Command::Loft` stays, so old files, recordings and scripts still work. Waiting for the owner's go-ahead.
