@@ -42,6 +42,18 @@ pub fn save_prefs(json: &str) {
     }
 }
 
+/// A small settings file of its own in the config folder (the library's
+/// folders), if saved.
+pub fn load_named(name: &str) -> Option<String> {
+    imp::read(name)
+}
+
+pub fn save_named(name: &str, text: &str) {
+    if let Err(e) = imp::write(name, text) {
+        log::warn!("could not save {name}: {e}");
+    }
+}
+
 const TOOLBARS: &str = "toolbars.json";
 
 /// Where the toolbars were left (brief 19), if saved.

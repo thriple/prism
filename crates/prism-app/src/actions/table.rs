@@ -311,6 +311,13 @@ pub const ACTIONS: &[RawAction] = &[
         when: "",
     },
     RawAction {
+        id: "file.savecomp",
+        name: "Save as Component…",
+        key: "",
+        proto_run: "",
+        when: "",
+    },
+    RawAction {
         id: "edit.lock",
         name: "Lock",
         key: "",
@@ -1913,6 +1920,7 @@ pub const MENUBAR: &[(&str, &[Item])] = &[
             Item::Separator,
             Item::Action("edit.glue"),
             Item::Action("edit.unglue"),
+            Item::Action("file.savecomp"),
             Item::Separator,
             Item::Action("edit.group"),
             Item::Action("edit.comp"),

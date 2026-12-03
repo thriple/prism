@@ -407,7 +407,9 @@ impl Session {
         if let Some(at) = self.glue_sign() {
             o.badges.push(Badge {
                 at,
-                offset: [18.0, -18.0],
+                // Up and left of the cursor: the snap labels sit to its
+                // right.
+                offset: [-20.0, -20.0],
                 kind: BadgeKind::Magnet,
                 color: self.style.selected,
             });

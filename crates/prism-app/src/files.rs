@@ -93,6 +93,35 @@ pub struct Files {
 /// Settings, PLAN 1.14).
 const VIEW_KEY: &str = "view";
 
+/// Right-click > Save as Component… (brief 62 part C): the one selected
+/// component written as a file of its own into the library folder (a
+/// download on the web).
+fn save_component(s: &Session, chrome: &mut Chrome) {
+    let Some(def) = s.selected_component() else {
+        chrome.status_note("Select one component to save it".into());
+        return;
+    };
+    let asm = s.document().assembly();
+    let name = asm
+        .def(def)
+        .and_then(|d| d.name.clone())
+        .unwrap_or_default();
+    let settings = Settings {
+        units: s.number.units,
+        ..Default::default()
+    };
+    let Some(bytes) = prism_file::library::component_file(asm, def, &settings, &app_name()) else {
+        return;
+    };
+    match crate::library::save_component(&name, &bytes) {
+        Ok(to) => {
+            chrome.status_note(format!("Saved {name} to {to}"));
+            chrome.library.listed = false;
+        }
+        Err(e) => chrome.status_note(format!("Could not save {name}: {e}")),
+    }
+}
+
 fn contents(s: &Session, extra: &Map<String, Value>) -> Contents {
     let c = s.camera();
     let mut extra = extra.clone();
@@ -265,6 +294,7 @@ impl Files {
             "file.save" => self.save(false, None, s, chrome),
             "file.saveas" => self.save(true, None, s, chrome),
             "file.docsettings" => self.settings_open = true,
+            "file.savecomp" => save_component(s, chrome),
             "file.import" | "exp.3mf" | "exp.gltf" | "exp.game" | "exp.step" | "exp.dxf" => {
                 self.transfer.action(id, s, chrome)
             }

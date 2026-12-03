@@ -164,7 +164,7 @@ struct App {
     health_version: Option<u64>,
     /// The tab and model version the Components window's pictures were
     /// last checked at.
-    thumbs_seen: Option<(usize, u64)>,
+    thumbs_seen: Option<(usize, u64, u64)>,
     /// The model version the Solids window's rows were made for.
     solids_version: Option<u64>,
     /// Screenshots the assistant asked for, taken after the next frame.
@@ -387,15 +387,29 @@ impl App {
         // changed, one drawn a frame until all show what they should.
         if chrome.components.is_some() {
             let s = &viewport.session;
-            let seen = (active_tab, s.version());
+            let seen = (active_tab, s.version(), chrome.library.generation);
             if self.thumbs_seen != Some(seen) {
                 let rows = s.component_rows();
-                let defs = rows.iter().map(|r| r.0.0).collect();
+                let lib = chrome.library.all();
+                let lib_key = |k: usize| crate::chrome::LIBRARY_PICTURE + k as u32;
+                let defs = rows
+                    .iter()
+                    .map(|r| r.0.0)
+                    .chain((0..lib.len()).map(lib_key))
+                    .collect();
                 gpu.keep_thumbs(&defs);
-                let stale = rows.iter().find_map(|(d, ..)| {
-                    let m = s.component_model(*d)?;
-                    (!gpu.thumb_current(d.0, &m)).then_some((d.0, m))
-                });
+                let stale = rows
+                    .iter()
+                    .find_map(|(d, ..)| {
+                        let m = s.component_model(*d)?;
+                        (!gpu.thumb_current(d.0, &m)).then_some((d.0, m))
+                    })
+                    .or_else(|| {
+                        lib.iter().enumerate().find_map(|(k, c)| {
+                            (!gpu.thumb_current(lib_key(k), &c.model))
+                                .then(|| (lib_key(k), c.model.clone()))
+                        })
+                    });
                 match stale {
                     Some((d, m)) => {
                         gpu.draw_thumb(d, &m, &s.style);
@@ -431,6 +445,15 @@ impl App {
                     glue: viewport.session.component_glue(def),
                 })
                 .collect();
+            // The Library tab lists the folders when first shown.
+            if chrome.components.as_ref().is_some_and(|w| w.library) && !chrome.library.listed {
+                chrome.library.list();
+            }
+            match crate::mesh_files::take_picked_library() {
+                Some(Ok(o)) => chrome.library.add_opened(&o.name, &o.bytes),
+                Some(Err(e)) => chrome.status_note(format!("Could not open: {e}")),
+                None => {}
+            }
             for op in std::mem::take(&mut chrome.component_ops) {
                 match op {
                     crate::chrome::ComponentOp::Place(d) => {
@@ -445,6 +468,21 @@ impl App {
                     }
                     crate::chrome::ComponentOp::Select(d) => {
                         viewport.session.select_component(prism_doc::DefId(d));
+                    }
+                    crate::chrome::ComponentOp::PlaceLibrary(k) => {
+                        if let Some(clip) = chrome.library.clip(k) {
+                            viewport.drive(prism_tools::Input::PlaceLibrary {
+                                clip: Box::new((*clip).clone()),
+                            });
+                        }
+                    }
+                    crate::chrome::ComponentOp::ListLibrary => chrome.library.list(),
+                    crate::chrome::ComponentOp::OpenLibraryFile => {
+                        match crate::mesh_files::pick_library() {
+                            Ok(Some(o)) => chrome.library.add_opened(&o.name, &o.bytes),
+                            Ok(None) => {}
+                            Err(e) => chrome.status_note(format!("Could not open: {e}")),
+                        }
                     }
                     crate::chrome::ComponentOp::Rename(d, name) => {
                         if !viewport

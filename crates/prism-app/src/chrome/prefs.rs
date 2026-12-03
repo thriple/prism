@@ -71,6 +71,53 @@ fn slider(ui: &mut egui::Ui, v: &mut f64, (lo, hi): (f64, f64), k: f64, label: &
     });
 }
 
+/// The folders the Components window's Library reads: the user's own, then
+/// the ones added here (brief 62 part C).
+fn library_folders(ui: &mut egui::Ui, folders: &mut Vec<String>) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if let Some(d) = crate::library::default_folder() {
+            ui.label(
+                RichText::new(d.display().to_string())
+                    .font(theme::mono())
+                    .color(color::INK),
+            );
+        }
+        let mut gone = None;
+        for (i, f) in folders.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(f).font(theme::mono()).color(color::INK));
+                if ui.add(SoftButton::new("Remove").small()).clicked() {
+                    gone = Some(i);
+                }
+            });
+        }
+        if let Some(i) = gone {
+            folders.remove(i);
+        }
+        if ui.add(SoftButton::new("Add Folder…").small()).clicked()
+            && let Some(f) = crate::library::pick_folder()
+            && !folders.contains(&f)
+        {
+            folders.push(f);
+        }
+        note(
+            ui,
+            "Window > Components > Library lists the components in the .prism \
+             files of these folders. Save as Component… writes into the first.",
+        );
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = folders;
+        note(
+            ui,
+            "The web version has no folders: open a .prism file from Window > \
+             Components > Library to place its components.",
+        );
+    }
+}
+
 pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
     let mut p = chrome.prefs;
     let mut preset = Preset::ALL
@@ -82,6 +129,7 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
     let names: Vec<&str> = LengthUnit::ALL.iter().map(|u| u.name()).collect();
     let presets: Vec<&str> = Preset::ALL.iter().map(|x| x.label()).collect();
     let tolerance = chrome.tolerance.clone();
+    let mut folders = chrome.library_folders.clone();
     let r = SoftDialog::new("Preferences")
         .subtitle("For every document")
         .show(ctx, chrome.prefs_open, |ui| {
@@ -172,6 +220,9 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
                  it is a quick fade. Effects in the menu bar turns it off.",
                     );
 
+                    heading(ui, "Components Library");
+                    library_folders(ui, &mut folders);
+
                     heading(ui, "Keyboard");
                     ui.add(SoftSelect::new(&mut preset, &presets, "Preset"));
                     note(ui, "A new preset replaces keys you changed yourself.");
@@ -186,6 +237,13 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
         });
     if r.close {
         chrome.prefs_open = false;
+    }
+    if folders != chrome.library_folders {
+        if chrome.persist {
+            crate::library::set_extra_folders(&folders);
+        }
+        chrome.library_folders = folders;
+        chrome.library.listed = false;
     }
     set(chrome, p);
     if preset != old_preset {

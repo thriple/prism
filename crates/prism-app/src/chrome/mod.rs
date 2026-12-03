@@ -46,7 +46,7 @@ use crate::actions::keymap::{KeyPress, Keymap, Platform, Preset};
 use crate::actions::registry::{Check, Entry, Run, Selection};
 use crate::actions::{self, Registry};
 use crate::storage;
-pub use components::{ComponentDrag, ComponentOp, ComponentRow};
+pub use components::{ComponentDrag, ComponentOp, ComponentRow, LIBRARY_PICTURE};
 
 pub use hotkeys::HotkeysWindow;
 
@@ -129,8 +129,13 @@ pub struct Chrome {
     pub component_rows: Vec<components::ComponentRow>,
     /// What the Components window asked for, for the app to pass on.
     pub component_ops: Vec<components::ComponentOp>,
-    /// Each component's picture, once drawn (brief 57 part 1).
+    /// Each component's picture, once drawn (brief 57 part 1); library
+    /// components' under `components::LIBRARY_PICTURE` plus their key.
     pub component_pictures: std::collections::BTreeMap<u32, egui::TextureId>,
+    /// The components library as last listed (brief 62 part C).
+    pub library: crate::library::Library,
+    /// The extra library folders (Preferences).
+    pub(crate) library_folders: Vec<String>,
     /// Outliner, Entity Info and Tags: which are open, their data, and
     /// what they asked for.
     pub(crate) panels: panels::Panels,
@@ -195,6 +200,7 @@ impl Chrome {
             .unwrap_or_else(|| Keymap::from_preset(Preset::SketchUp, &reg));
         let mut c = Self::with_keymap(platform, keymap);
         c.persist = true;
+        c.library_folders = crate::library::extra_folders();
         let mcp = storage::load_mcp()
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_else(|| {
@@ -245,6 +251,8 @@ impl Chrome {
             components: None,
             component_rows: Vec::new(),
             component_pictures: Default::default(),
+            library: Default::default(),
+            library_folders: Vec::new(),
             component_ops: Vec::new(),
             panels: Default::default(),
             panel_data: Default::default(),

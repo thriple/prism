@@ -60,11 +60,11 @@ Built in three parts, each tested, documented and pushed on its own.
 - Golden case: `docs/acceptance/` gets a glued window cutting a wall.
 
 ## Acceptance
-- [ ] A window component glued to a wall cuts its opening and slides along it (PLAN 6.0's check).
-- [ ] You can see before clicking whether a component will glue, and gluing can be switched off.
-- [ ] The leftovers in `docs/feature-map.md` C marked for this chunk are done.
-- [ ] The library places components from other files.
-- [ ] PLAN 6.0 updated, NOTES lists what is left, DECISIONS #42/#43 updated (Cut opening edits geometry).
+- [x] A window component glued to a wall cuts its opening and slides along it (PLAN 6.0's check).
+- [x] You can see before clicking whether a component will glue, and gluing can be switched off.
+- [x] The leftovers in `docs/feature-map.md` C marked for this chunk are done.
+- [x] The library places components from other files.
+- [x] PLAN 6.0 updated, NOTES lists what is left, DECISIONS #42/#43 updated (Cut opening edits geometry).
 
 ## Open questions (defaults used until the owner decides)
 - **Is the opening real geometry or only drawn?** Default: real (above). SketchUp only draws it; real geometry means Push/Pull and export see the hole, at the cost of the wall's face changing when the window moves.

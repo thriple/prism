@@ -400,6 +400,7 @@ impl Registry {
                         }
                         None if r.id == "edit.explode"
                             || r.id == "edit.unglue"
+                            || r.id == "file.savecomp"
                             || r.id == "edit.unique"
                             || r.id == "edit.lock"
                             || r.id == "edit.unlock"
@@ -639,6 +640,7 @@ pub fn context_menu(sel: Selection) -> Vec<Entry> {
         A("edit.remove_feature"),
         A("edit.unique"),
         A("edit.unglue"),
+        A("file.savecomp"),
         A("edit.glue"),
         Sub(
             "Axes",

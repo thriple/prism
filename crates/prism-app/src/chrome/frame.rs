@@ -133,10 +133,11 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) -> Layout {
             for (at, text, c) in &chrome.viewport_labels {
                 pill(&painter, *at, text, *c);
             }
-            for (at, kind, c) in &chrome.viewport_badges {
+            for (at, kind, _) in &chrome.viewport_badges {
                 match kind {
+                    // The glue sign is in the accent colour (brief 62).
                     prism_view::overlay::BadgeKind::Magnet => {
-                        prism_ui::widgets::badge::magnet_badge(&painter, *at, *c)
+                        prism_ui::widgets::badge::magnet_badge(&painter, *at, color::ACCENT)
                     }
                 }
             }

@@ -38,6 +38,8 @@
 
 **New: windows and doors glue to walls.** Set what a component glues to in Entity Info or the Components window (any face, horizontal, vertical or sloped faces) and whether it cuts an opening. Moving or placing it over such a face lays it flat on the face, and a magnet badge at the cursor tells you before you click. A glued window slides along its wall, and its opening is a real hole in the wall that moves with it; pulling the wall takes the window along. Erase or Unglue closes the hole; Explode keeps it. Edit > Glue Components turns gluing off.
 
+**New: a components library.** Window > Components has a Library tab listing the components in the Prism files of your Documents/Prism/Components folder (add more folders in Preferences). Click Place, or drag a picture into the view: a window glues to a wall and cuts its opening just like one of your own. Placing it again reuses the copy already in your model. Right-click a component and choose Save as Component… to add it to your library. A file that does not open is listed greyed with the reason. On the web, Open a File… lists a file's components for the session.
+
 **Fixed: two fillets meeting at a corner along a curve.** Filleting a curved edge (a cove) together with a straight one that meets it at a sharp corner left a small ledge where the straight round stopped short. The two rounds now run on until they meet each other cleanly, as at the corner of a box.
 
 **New: chamfers meeting at a point.** Chamfering all the edges at a pyramid's tip (or any point where the chamfers' edges meet on one plane) now cuts the tip off with one flat face, and each chamfer stays a flat face running exactly onto it. It used to be refused.

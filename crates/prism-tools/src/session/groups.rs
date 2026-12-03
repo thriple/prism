@@ -597,6 +597,21 @@ impl Session {
     }
 
     /// Select every instance of a component in the open group.
+    /// The component of the one selected instance, if one component is all
+    /// that is selected (Save as Component, brief 62 part C).
+    pub fn selected_component(&self) -> Option<prism_doc::DefId> {
+        if self.groups.len() != 1 || !self.selection.is_empty() {
+            return None;
+        }
+        let i = *self.groups.iter().next()?;
+        let (_, inst) = self.doc.assembly().find_instance(i)?;
+        self.doc
+            .assembly()
+            .def(inst.def)
+            .is_some_and(|d| d.is_component())
+            .then_some(inst.def)
+    }
+
     pub fn select_component(&mut self, def: prism_doc::DefId) {
         let asm = self.doc.assembly();
         let here = asm
