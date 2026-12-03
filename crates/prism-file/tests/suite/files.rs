@@ -797,3 +797,50 @@ fn live_shells_round_trip() {
     let back = prism_file::read(&bytes).expect("reads");
     assert_eq!(back.assembly, c.assembly);
 }
+
+/// A component copied through the system clipboard's text and pasted back
+/// into the document it came from places a new instance of the same
+/// definition, not a renamed copy (Groups & Components 2, part B).
+#[test]
+fn a_component_pasted_through_the_clipboard_text_is_reused() {
+    use prism_doc::{Command, Document, ROOT};
+    let mut d = Document::new();
+    d.run(Command::Rect {
+        x0: 0.0,
+        y0: 0.0,
+        x1: 1.0,
+        y1: 1.0,
+        z: 0.0,
+    });
+    let m = d.model();
+    let sel = prism_ops::Selection {
+        edges: m.edges().map(|(id, _)| id).collect(),
+        faces: m.faces().map(|(id, _)| id).collect(),
+        ..Default::default()
+    };
+    let c = d.assembly().next_instance();
+    d.run(Command::MakeComponent {
+        selection: sel,
+        instances: Default::default(),
+        name: "Tile".into(),
+    });
+    let clip = d.assembly().clip(
+        ROOT,
+        &prism_math::DAffine3::IDENTITY,
+        Model::new(),
+        &[c].into(),
+    );
+    let text = prism_file::clip::to_text(&clip, "test");
+    let back = prism_file::clip::from_text(&text).expect("a clip");
+    let mut asm = d.assembly().clone();
+    assert!(asm.paste(
+        ROOT,
+        &back,
+        &prism_math::DAffine3::from_translation(DVec3::new(3.0, 0.0, 0.0))
+    ));
+    assert_eq!(asm.components().len(), 1, "the same definition");
+    let defs: std::collections::BTreeSet<_> =
+        asm.root().instances.values().map(|i| i.def).collect();
+    assert_eq!(asm.root().instances.len(), 2);
+    assert_eq!(defs.len(), 1);
+}
