@@ -6,13 +6,16 @@
 //! playhead, and either a row of keys for each track (the camera and the
 //! sun) or, with Graph on, the graph editor: the track's values as curves.
 //!
-//! - Click or drag on the ruler to scrub.
+//! - Click or drag on the ruler to scrub. Dragging the playhead or keys
+//!   near or past an edge scrolls the timeline that way.
 //! - Click a key to select it, Shift-click to add or take it away, drag a
 //!   box over empty space to select the keys in it. Drag a selected key to
 //!   move every selected key.
 //! - Right-click a key for its ease (for every selected key), Delete,
 //!   Copy and Paste. Delete or Backspace, Ctrl+C, Ctrl+V (at the playhead)
 //!   and Ctrl+A work while the timeline has the focus.
+//! - Double-click a key (or right-click, Edit Values…) to type its step
+//!   and values; hours read as 19:30 or 19.5.
 //! - The + beside a track sets a key at the playhead.
 //! - The wheel zooms about the pointer, Shift and the wheel pans, Fit shows
 //!   it all.
@@ -61,6 +64,8 @@ pub struct View {
     hidden: Vec<(TrackKind, usize)>,
     /// The timeline was clicked last (it takes Delete, Ctrl+C...).
     focused: bool,
+    /// A key's values being typed in.
+    edit: Option<KeyEdit>,
     /// Where the graph editor drew its handles and points (for tests).
     #[cfg(test)]
     spots: Vec<(&'static str, usize, f64, Pos2)>,
@@ -77,6 +82,7 @@ impl Default for View {
             // when asked for.
             hidden: vec![(TrackKind::Sun, 1)],
             focused: false,
+            edit: None,
             #[cfg(test)]
             spots: Vec::new(),
         }
@@ -107,8 +113,26 @@ enum Drag {
     },
 }
 
+/// A key's step and values as typed: `texts[0]` is the step, then one per
+/// channel.
+#[derive(Clone, Debug)]
+struct KeyEdit {
+    track: TrackKind,
+    at: f64,
+    texts: Vec<String>,
+    /// Where it opens (its bottom left corner).
+    pos: Pos2,
+    /// Opened this frame (the click that opened it does not close it).
+    fresh: bool,
+    /// The texts that did not read as numbers.
+    bad: Vec<usize>,
+}
+
 /// The fewest steps the timeline zooms in to.
 const MIN_SPAN: f64 = 2.0;
+
+/// How far in from the track area's edges a drag starts to scroll it.
+const EDGE: f32 = 16.0;
 
 /// Points a wheel notch counts as.
 const WHEEL_LINE: f32 = 40.0;
@@ -205,6 +229,110 @@ fn panned(span: (f64, f64), by: f64, length: f64) -> (f64, f64) {
 }
 
 /// A track's keys: time and ease.
+/// The span scrolled while a drag holds the pointer at `x`, near or past
+/// the track area's edge, for `dt` seconds: faster the further past.
+/// None when the pointer is clear of the edges or nothing is hidden.
+fn edge_scroll(
+    span: (f64, f64),
+    length: f64,
+    x: f32,
+    scale: &Scale,
+    dt: f32,
+) -> Option<(f64, f64)> {
+    let (lo, hi) = (scale.left + EDGE, scale.left + scale.width - EDGE);
+    let over = if x < lo {
+        x - lo
+    } else if x > hi {
+        x - hi
+    } else {
+        return None;
+    };
+    // Two spans a second at 80 px past the edge zone, never stopped dead.
+    let k = f64::from((over / 80.0).clamp(-1.0, 1.0));
+    let k = k.signum() * k.abs().max(0.1);
+    let moved = panned(span, k * 2.0 * (span.1 - span.0) * f64::from(dt), length);
+    (moved != span).then_some(moved)
+}
+
+/// An hour as typed: "19:30" or "19.5".
+fn read_hours(s: &str) -> Option<f64> {
+    let s = s.trim();
+    match s.split_once(':') {
+        Some((h, m)) => {
+            let h: f64 = h.trim().parse().ok()?;
+            let m: f64 = m.trim().parse().ok()?;
+            (h >= 0.0 && (0.0..60.0).contains(&m)).then_some(h + m / 60.0)
+        }
+        None => s.parse().ok().filter(|v: &f64| v.is_finite()),
+    }
+}
+
+/// An hour shown as h:mm.
+fn show_hours(h: f64) -> String {
+    let m = (h * 60.0).round() as i64;
+    format!("{}:{:02}", m / 60, m % 60)
+}
+
+/// The key editor for `key`, filled with its values.
+fn open_edit(tl: &Timeline, key: KeyRef, pos: Pos2) -> KeyEdit {
+    let (track, at) = key;
+    let mut texts = vec![format!("{}", at as i64)];
+    for c in 0..channels(track).len() {
+        let v = value_at(tl, track, c, at).unwrap_or(0.0);
+        texts.push(match (track, c) {
+            (TrackKind::Sun, 0) => show_hours(v),
+            (TrackKind::Sun, _) => format!("{}", v.round() as i64),
+            _ => fmt_value(v),
+        });
+    }
+    KeyEdit {
+        track,
+        at,
+        texts,
+        pos,
+        fresh: true,
+        bad: Vec::new(),
+    }
+}
+
+/// The ops that set a key to the values typed in `e`; or the texts that
+/// do not read as numbers.
+fn edit_ops(tl: &Timeline, e: &KeyEdit, length: f64) -> Result<Vec<TimelapseOp>, Vec<usize>> {
+    let read = |i: usize| -> Option<f64> {
+        let s = e.texts[i].trim();
+        if e.track == TrackKind::Sun && i == 1 {
+            read_hours(s)
+        } else {
+            s.parse::<f64>().ok().filter(|v| v.is_finite())
+        }
+    };
+    let bad: Vec<usize> = (0..e.texts.len()).filter(|&i| read(i).is_none()).collect();
+    if !bad.is_empty() {
+        return Err(bad);
+    }
+    let mut ops = Vec::new();
+    for c in 0..e.texts.len() - 1 {
+        let value = read(c + 1).unwrap_or_default();
+        let now = value_at(tl, e.track, c, e.at).unwrap_or(f64::NAN);
+        if (value - now).abs() > 1e-9 || now.is_nan() {
+            ops.push(TimelapseOp::SetKeyValue {
+                track: e.track,
+                at: e.at,
+                channel: c,
+                value,
+            });
+        }
+    }
+    let step = read(0).unwrap_or(e.at).round().clamp(0.0, length);
+    if step != e.at {
+        ops.push(TimelapseOp::MoveKeys {
+            keys: vec![(e.track, e.at)],
+            by: step - e.at,
+        });
+    }
+    Ok(ops)
+}
+
 fn keys_of(t: &TimelapsePanel, track: TrackKind) -> &[(f64, Ease)] {
     match track {
         TrackKind::Camera => &t.camera,
@@ -455,7 +583,8 @@ fn body(
     if (scrub.clicked() || scrub.dragged())
         && let Some(p) = scrub.interact_pointer_pos()
     {
-        let at = scale.t(p.x).clamp(0.0, length);
+        let x = p.x.clamp(scale.left, scale.left + scale.width);
+        let at = scale.t(x).clamp(0.0, length);
         if (at - t.time).abs() > 0.25 {
             ops.push(TimelapseOp::SeekTime(at));
         }
@@ -534,6 +663,25 @@ fn body(
         }
     }
 
+    // Dragging the playhead, keys or points near or past an edge scrolls
+    // the timeline that way.
+    let dragging = scrub.dragged()
+        || (matches!(view.drag, Some(Drag::Keys { .. } | Drag::Point { .. }))
+            && ui.input(|i| i.pointer.primary_down()));
+    if dragging
+        && let Some(p) = ui.input(|i| i.pointer.latest_pos())
+        && let Some(moved) = edge_scroll(
+            span,
+            length,
+            p.x,
+            &scale,
+            ui.input(|i| i.stable_dt).min(0.1),
+        )
+    {
+        view.span = Some(moved);
+        ui.ctx().request_repaint();
+    }
+
     // The playhead, over everything in the well.
     let x = scale.x(t.time);
     if x >= area.left() && x <= area.right() {
@@ -553,6 +701,114 @@ fn body(
             color::WARN,
             Stroke::NONE,
         ));
+    }
+    editor(ui.ctx(), t, view, ops);
+}
+
+/// The key editor: the step and each value of one key, typed in. Enter or
+/// Apply sets them; Esc, Cancel or a click elsewhere leaves them.
+fn editor(ctx: &Context, t: &TimelapsePanel, view: &mut View, ops: &mut Vec<TimelapseOp>) {
+    let Some(mut e) = view.edit.take() else {
+        return;
+    };
+    if !keys_of(t, e.track).iter().any(|k| k.0 == e.at) {
+        return;
+    }
+    let names = channels(e.track);
+    let mut done = false;
+    let mut apply = false;
+    let label_w = 64.0;
+    let field_w = 84.0;
+    let resp = Area::new(Id::unique("timeline key editor"))
+        .order(Order::Foreground)
+        .pivot(Align2::LEFT_BOTTOM)
+        .fixed_pos(e.pos)
+        .constrain(true)
+        .show(ctx, |ui| {
+            let bg = ui.painter().add(Shape::Noop);
+            let inner = egui::Frame::new()
+                .inner_margin(egui::Margin::same(size::MENU_PAD as i8 + 4))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+                    ui.label(
+                        egui::RichText::new(match e.track {
+                            TrackKind::Camera => "Camera key",
+                            TrackKind::Sun => "Sun key",
+                        })
+                        .font(theme::small())
+                        .color(color::INK_BRIGHT),
+                    );
+                    let mut row = |ui: &mut egui::Ui, i: usize, name: &str, e: &mut KeyEdit| {
+                        ui.add_sized(
+                            vec2(label_w, size::FIELD_HEIGHT),
+                            egui::Label::new(egui::RichText::new(name).font(theme::small()).color(
+                                if e.bad.contains(&i) {
+                                    color::WARN
+                                } else {
+                                    color::MUTED
+                                },
+                            )),
+                        );
+                        let f = prism_ui::widgets::field(ui, &mut e.texts[i], "", field_w);
+                        if e.fresh && i == 1 {
+                            f.request_focus();
+                        }
+                        if f.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            apply = true;
+                        }
+                    };
+                    ui.horizontal(|ui| row(ui, 0, "Step", &mut e));
+                    match e.track {
+                        TrackKind::Camera => {
+                            for k in 0..3 {
+                                ui.horizontal(|ui| {
+                                    row(ui, k + 1, names[k], &mut e);
+                                    row(ui, k + 4, names[k + 3], &mut e);
+                                });
+                            }
+                        }
+                        TrackKind::Sun => {
+                            ui.horizontal(|ui| {
+                                row(ui, 1, names[0], &mut e);
+                                row(ui, 2, names[1], &mut e);
+                            });
+                        }
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.add(SoftButton::new("Apply").small()).clicked() {
+                            apply = true;
+                        }
+                        if ui.add(SoftButton::new("Cancel").small()).clicked() {
+                            done = true;
+                        }
+                    });
+                });
+            let mut shapes = Vec::new();
+            prism_ui::widgets::menu::card(&mut shapes, inner.response.rect);
+            ui.painter().set(bg, Shape::Vec(shapes));
+        });
+    let rect = resp.response.rect;
+    let (esc, clicked_away) = ctx.input(|i| {
+        (
+            i.key_pressed(egui::Key::Escape),
+            i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rect.contains(p)),
+        )
+    });
+    if apply {
+        match edit_ops(&t.timeline, &e, t.length.max(1.0)) {
+            Ok(more) => {
+                ops.extend(more);
+                done = true;
+            }
+            Err(bad) => e.bad = bad,
+        }
+    }
+    if esc || (clicked_away && !e.fresh) {
+        done = true;
+    }
+    e.fresh = false;
+    if !done {
+        view.edit = Some(e);
     }
 }
 
@@ -747,11 +1003,19 @@ fn key_response(
             view.selected = vec![key];
         }
     }
+    if resp.double_clicked() {
+        view.selected = vec![key];
+        view.edit = Some(open_edit(&t.timeline, key, resp.rect.center_top()));
+    }
     resp.context_menu(|ui| {
         if !view.selected.contains(&key) {
             view.selected = vec![key];
         }
         let keys = view.selected.clone();
+        if ui.add(SoftButton::new("Edit Values…").small()).clicked() {
+            view.edit = Some(open_edit(&t.timeline, key, resp.rect.center_top()));
+            ui.close();
+        }
         for e in [Ease::Linear, Ease::Smooth, Ease::Hold] {
             if ui
                 .add(SoftButton::new(ease_name(e)).small().selected(e == ease))
@@ -1405,6 +1669,77 @@ mod tests {
         assert_eq!(panned((10.0, 30.0), 500.0, 100.0), (80.0, 100.0));
     }
 
+    #[test]
+    fn a_drag_at_an_edge_scrolls_that_way() {
+        let s = Scale {
+            left: 100.0,
+            width: 500.0,
+            from: 20.0,
+            to: 40.0,
+        };
+        let span = (20.0, 40.0);
+        // Clear of the edges: nothing.
+        assert_eq!(edge_scroll(span, 100.0, 350.0, &s, 0.1), None);
+        // Past the right edge: later steps come into view, faster further out.
+        let near = edge_scroll(span, 100.0, 600.0, &s, 0.1).unwrap();
+        let far = edge_scroll(span, 100.0, 800.0, &s, 0.1).unwrap();
+        assert!(near.0 > 20.0 && far.0 > near.0, "{near:?} {far:?}");
+        assert!((far.1 - far.0 - 20.0).abs() < 1e-9, "the zoom stays");
+        // Past the left edge: back toward the start, stopping there.
+        let back = edge_scroll(span, 100.0, 0.0, &s, 10.0).unwrap();
+        assert_eq!(back, (0.0, 20.0));
+        assert_eq!(edge_scroll((0.0, 20.0), 100.0, 0.0, &s, 0.1), None);
+        // All of it shown: nothing to scroll.
+        assert_eq!(edge_scroll((0.0, 100.0), 100.0, 800.0, &s, 0.1), None);
+    }
+
+    #[test]
+    fn hours_read_and_show_as_clock_times() {
+        assert_eq!(read_hours("19:30"), Some(19.5));
+        assert_eq!(read_hours(" 7.25 "), Some(7.25));
+        assert_eq!(read_hours("7:75"), None);
+        assert_eq!(read_hours("dusk"), None);
+        assert_eq!(show_hours(19.5), "19:30");
+        assert_eq!(show_hours(6.0), "6:00");
+    }
+
+    #[test]
+    fn typed_values_become_ops_for_what_changed() {
+        use prism_doc::timeline::SunKey;
+        let mut tl = Timeline::default();
+        tl.sun.set(
+            4.0,
+            SunKey {
+                day: 172.0,
+                hours: 9.0,
+            },
+            Ease::Smooth,
+        );
+        let mut e = open_edit(&tl, (TrackKind::Sun, 4.0), Pos2::ZERO);
+        assert_eq!(e.texts, vec!["4", "9:00", "172"]);
+        // Nothing changed: nothing to do.
+        assert_eq!(edit_ops(&tl, &e, 10.0), Ok(vec![]));
+        e.texts = vec!["6".into(), "17:15".into(), "172".into()];
+        assert_eq!(
+            edit_ops(&tl, &e, 10.0),
+            Ok(vec![
+                TimelapseOp::SetKeyValue {
+                    track: TrackKind::Sun,
+                    at: 4.0,
+                    channel: 0,
+                    value: 17.25
+                },
+                TimelapseOp::MoveKeys {
+                    keys: vec![(TrackKind::Sun, 4.0)],
+                    by: 2.0
+                },
+            ])
+        );
+        // Not numbers: which ones, and nothing done.
+        e.texts = vec!["x".into(), "9".into(), "".into()];
+        assert_eq!(edit_ops(&tl, &e, 10.0), Err(vec![0, 2]));
+    }
+
     fn panel() -> TimelapsePanel {
         TimelapsePanel {
             open: true,
@@ -1666,6 +2001,88 @@ mod driven {
             matches!(r.ops.as_slice(), [TimelapseOp::KeysEase { keys, ease: Ease::Custom { .. } }] if keys == &vec![(TrackKind::Sun, 0.0)]),
             "{:?}",
             r.ops
+        );
+    }
+
+    fn click(r: &mut Rig, p: Pos2) {
+        r.frame(vec![Event::PointerMoved(p)]);
+        for pressed in [true, false] {
+            r.frame(vec![Event::PointerButton {
+                pos: p,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            }]);
+        }
+    }
+
+    #[test]
+    fn a_double_clicked_key_takes_typed_values() {
+        let mut r = Rig::new(graph_panel());
+        r.frame(vec![]);
+        let p = r.at(5.0, 1);
+        click(&mut r, p);
+        click(&mut r, p);
+        r.frame(vec![]);
+        let e = r.view.edit.as_ref().expect("the editor opens");
+        assert_eq!(e.texts, vec!["5", "18:00", "172"]);
+        // The hour field has the focus: type over it and press Enter.
+        r.frame(vec![
+            Event::Key {
+                key: egui::Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            },
+            Event::Text("20:30".into()),
+        ]);
+        r.frame(vec![Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        }]);
+        r.frame(vec![]);
+        assert_eq!(
+            r.ops,
+            vec![TimelapseOp::SetKeyValue {
+                track: TrackKind::Sun,
+                at: 5.0,
+                channel: 0,
+                value: 20.5
+            }]
+        );
+        assert!(r.view.edit.is_none(), "closed once applied");
+    }
+
+    #[test]
+    fn scrubbing_past_the_edge_scrolls_the_timeline() {
+        let mut r = Rig::new(panel());
+        r.view.span = Some((0.0, 4.0));
+        r.frame(vec![]);
+        let ruler_y = RECT.top() + size::TIMELINE_PAD + size::TIMELINE_ROW + size::MENU_PAD + 6.0;
+        let from = pos2(400.0, ruler_y);
+        r.frame(vec![Event::PointerMoved(from)]);
+        r.frame(vec![Event::PointerButton {
+            pos: from,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Default::default(),
+        }]);
+        r.frame(vec![Event::PointerMoved(pos2(500.0, ruler_y))]);
+        r.frame(vec![Event::PointerMoved(pos2(900.0, ruler_y))]);
+        for _ in 0..20 {
+            r.frame(vec![]);
+        }
+        let span = r.view.span.unwrap();
+        assert!(span.0 > 0.5, "scrolled right: {span:?}");
+        assert!((span.1 - span.0 - 4.0).abs() < 1e-9, "same zoom");
+        assert!(
+            matches!(r.ops.last(), Some(TimelapseOp::SeekTime(at)) if *at > 3.0),
+            "the playhead stays at the edge: {:?}",
+            r.ops.last()
         );
     }
 }
