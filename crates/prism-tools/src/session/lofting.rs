@@ -14,6 +14,8 @@
 //! - Sides that almost close a ring: a tip says where it is open and the
 //!   edges that would close it are highlighted; a click takes them (on the
 //!   side being picked if they join it, else as a side).
+//! - Curves selected when the tool starts become its sides (owner,
+//!   2026-12-03), split and ordered as `loft_from_selection` says.
 //! - Esc steps back one side; with none, it leaves the tool.
 //! - Right after a loft, the presets (smooth or straight, rows) change it.
 //!   Smooth or straight only shapes a loft through three or more sections,
@@ -203,6 +205,82 @@ impl Session {
         } else {
             self.loft_pick_from(e);
         }
+        self.loft_update();
+    }
+
+    /// Starting the tool with curves selected: they become its sides
+    /// (owner, 2026-12-03), split as clicks would split them (a run of
+    /// selected edges that turns no sharper than the threshold is one
+    /// side). Sides that stand apart are put in order the way the old
+    /// Loft command guessed it: from the one furthest from the middle of
+    /// them all, each next the nearest. A ring is filled whatever the order.
+    pub(super) fn loft_from_selection(&mut self) {
+        let mut left: BTreeSet<EdgeId> = self.selection.edges.clone();
+        if left.is_empty() || !self.lofting.is_empty() {
+            return;
+        }
+        let model = self.work_model();
+        let turn = self.loft_turn_rad();
+        let mut picked: Vec<Vec<EdgeId>> = Vec::new();
+        while let Some(&e) = left.iter().next() {
+            let run = sides::chain(model, e, turn);
+            let side = match run.iter().position(|k| *k == e) {
+                Some(at) => {
+                    let (mut lo, mut hi) = (at, at);
+                    while lo > 0 && left.contains(&run[lo - 1]) {
+                        lo -= 1;
+                    }
+                    while hi + 1 < run.len() && left.contains(&run[hi + 1]) {
+                        hi += 1;
+                    }
+                    run[lo..=hi].to_vec()
+                }
+                None => vec![e],
+            };
+            for k in &side {
+                left.remove(k);
+            }
+            picked.push(side);
+        }
+        let middle = |side: &Vec<EdgeId>| {
+            let pts: Vec<DVec3> = side
+                .iter()
+                .filter_map(|e| model.edge(*e))
+                .flat_map(|x| [model.vertex(x.a), model.vertex(x.b)])
+                .collect();
+            pts.iter().sum::<DVec3>() / pts.len().max(1) as f64
+        };
+        let mids: Vec<DVec3> = picked.iter().map(middle).collect();
+        let centre = mids.iter().sum::<DVec3>() / mids.len() as f64;
+        let mut rest: Vec<usize> = (0..picked.len()).collect();
+        let first = rest
+            .iter()
+            .copied()
+            .max_by(|a, b| {
+                mids[*a]
+                    .distance(centre)
+                    .total_cmp(&mids[*b].distance(centre))
+                    .then(b.cmp(a))
+            })
+            .unwrap_or(0);
+        rest.retain(|i| *i != first);
+        let mut order = vec![first];
+        while !rest.is_empty() {
+            let last = mids[order[order.len() - 1]];
+            let (k, _) = rest
+                .iter()
+                .enumerate()
+                .min_by(|(_, a), (_, b)| {
+                    mids[**a]
+                        .distance(last)
+                        .total_cmp(&mids[**b].distance(last))
+                        .then(a.cmp(b))
+                })
+                .expect("not empty");
+            order.push(rest.remove(k));
+        }
+        self.loft_last = None;
+        self.lofting.sides = order.into_iter().map(|i| picked[i].clone()).collect();
         self.loft_update();
     }
 

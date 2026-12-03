@@ -610,7 +610,8 @@ impl Session {
 
     /// The selected live shell's handle: its definition, index, where the
     /// handle's line starts (the middle of the first face shelled, as it
-    /// was), the face's normal and the thickness. Only with the Shell tool,
+    /// was, or the nearest point of a curved one), the face's normal there
+    /// (both in world coordinates) and the thickness. Only with the Shell tool,
     /// and nothing being sized.
     fn shell_anchor(&self) -> Option<(DefId, usize, DVec3, DVec3, f64)> {
         if self.tool != SHELL || self.shell_op.is_some() {
@@ -628,8 +629,45 @@ impl Session {
         else {
             return None;
         };
-        let f = faces.first().filter(|f| f.normal != DVec3::ZERO)?;
-        Some((def, index, f.centre, f.normal, *thickness))
+        let f = faces.first()?;
+        // The feature is kept in the group's own coordinates; the handle is
+        // drawn and dragged in the world's. The normal is carried through
+        // the group's transform unscaled, so a thickness measured along it
+        // stays in the group's units.
+        let world = |c: DVec3, n: DVec3| {
+            (
+                self.to_world.transform_point3(c),
+                self.to_world.transform_vector3(n),
+            )
+        };
+        if f.normal != DVec3::ZERO {
+            let (c, n) = world(f.centre, f.normal);
+            return Some((def, index, c, n, *thickness));
+        }
+        // A curved first face (owner's session 12, a freeform hull): the
+        // handle stands on the surface nearest the face's middle, along the
+        // face's normal there, which is how far its offset moves.
+        let (centre, t) = (f.centre, *thickness);
+        let stack = asm.def(def)?.stack.as_ref()?;
+        let before = self.before(def, index, stack);
+        let id = before
+            .face(f.id)
+            .is_some_and(|_| {
+                prism_doc::FaceRef::of(&before, f.id)
+                    .is_some_and(|r| r.centre.distance(centre) <= before.tol().dist)
+            })
+            .then_some(f.id)
+            .or_else(|| {
+                before.faces().map(|(id, _)| id).find(|id| {
+                    prism_doc::FaceRef::of(&before, *id)
+                        .is_some_and(|r| r.centre.distance(centre) <= before.tol().dist)
+                })
+            })?;
+        let surface = &before.face(id)?.surface;
+        let at = surface.project(centre);
+        let normal = surface.normal_at(at).try_normalize()?;
+        let (at, normal) = world(at, normal);
+        Some((def, index, at, normal, t))
     }
 
     /// A press on the thickness handle starts dragging it. True if it did.
@@ -673,6 +711,9 @@ impl Session {
                 h.size = t;
                 h.rims = Some(rims);
             }
+            // Made in the group's own coordinates; drawn in the world's.
+            let mut m = m;
+            prism_ops::transform::affine(&mut m, &self.to_world);
             self.set_preview(Some(m));
         }
         self.overlay_dirty = true;

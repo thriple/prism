@@ -63,7 +63,7 @@ Consequences for the design:
 - Select geometry and choose Make Group.
 - Copies of a group are independent at once: editing one never changes another. Only components have linked instances (DECISIONS #22). The group isolates its geometry: nothing inside sticks to, splits or merges with geometry outside.
 - Double-click opens the group for editing. Everything else fades and can't be edited, and a dashed box shows the editing context.
-- Esc (when no tool operation is in progress) or clicking outside closes it, one level at a time. Groups can be nested, and the outliner shows the hierarchy.
+- Esc (when no tool operation is in progress) or clicking outside closes it, one level at a time. With something selected, the first click outside only deselects; the next closes it (owner, 2026-12-03). Groups can be nested, and the outliner shows the hierarchy.
 
 **Components:**
 - A named definition with any number of instances. Editing one instance updates all of them live, and the others highlight while you edit.

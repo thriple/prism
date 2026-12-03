@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 
 use prism_doc::{Change, Command, DefId, InstanceId};
 use prism_math::DVec3;
-use prism_ops::validate::validate;
+use prism_ops::validate::closed_volume;
 
 use super::Session;
 use super::clip::LOCKED;
@@ -561,10 +561,12 @@ impl Session {
     }
 
     /// The selected groups' volume, or "—" when one is not a closed solid.
-    /// Worked out once for each selection and model.
+    /// Worked out once for each selection and document revision (not each
+    /// view change: owner's session 12 lagged while zooming).
     fn volume_of(&self) -> String {
+        let revision = self.doc.revision();
         if let Some((v, ids, text)) = &*self.inspector_volume.borrow()
-            && *v == self.version
+            && *v == revision
             && *ids == self.groups
         {
             return text.clone();
@@ -580,17 +582,13 @@ impl Session {
                 total = None;
                 break;
             };
-            let checks = validate(&def.model);
-            let one = (!checks.is_empty())
-                .then(|| checks.iter().map(|c| c.volume).sum::<Option<f64>>())
-                .flatten();
+            let one = closed_volume(&def.model);
             total = total
                 .zip(one)
                 .map(|(t, v)| t + v * world.matrix3.determinant().abs());
         }
         let text = total.map_or("—".to_owned(), |v| self.volume_text(v));
-        *self.inspector_volume.borrow_mut() =
-            Some((self.version, self.groups.clone(), text.clone()));
+        *self.inspector_volume.borrow_mut() = Some((revision, self.groups.clone(), text.clone()));
         text
     }
 

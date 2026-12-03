@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::f64::consts::PI;
 
 use prism_math::DVec3;
-use prism_ops::validate::{SolidCheck, heal, validate};
+use prism_ops::validate::{SolidCheck, closed_volume, heal, validate};
 use prism_ops::{add_arc, add_circle, add_rect, add_segment, check, face_at, follow, push_pull};
 use prism_topo::Model;
 
@@ -45,6 +45,19 @@ fn a_box_is_a_valid_solid_with_its_volume() {
     let c = one(&boxed());
     valid(&c, 24.0);
     assert_eq!(c.kernel_skipped, None, "the kernel checked it");
+}
+
+/// The Inspector's cheap volume: the same as Validate's for a closed
+/// solid, none for an open one or an empty model.
+#[test]
+fn closed_volume_matches_validate_and_needs_a_closed_model() {
+    let mut m = boxed();
+    close(closed_volume(&m).expect("closed"), 24.0);
+    close(closed_volume(&m).unwrap(), one(&m).volume.unwrap());
+    let top = face_at(&m, v(1.0, 1.0, 4.0)).unwrap();
+    m.remove_face(top);
+    assert_eq!(closed_volume(&m), None);
+    assert_eq!(closed_volume(&Model::new()), None);
 }
 
 #[test]

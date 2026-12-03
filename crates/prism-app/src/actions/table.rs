@@ -1007,13 +1007,6 @@ pub const ACTIONS: &[RawAction] = &[
     },
     RawAction {
         id: "tool.loft",
-        name: "Loft Tool",
-        key: "",
-        proto_run: "",
-        when: "",
-    },
-    RawAction {
-        id: "surf.loft",
         name: "Loft",
         key: "",
         proto_run: "",
@@ -2141,7 +2134,6 @@ pub const MENUBAR: &[(&str, &[Item])] = &[
                 "Surface",
                 &[
                     Item::Action("tool.loft"),
-                    Item::Action("surf.loft"),
                     Item::Action("surf.revolve"),
                     Item::Action("surf.sweep"),
                     Item::Action("surf.patch"),
@@ -2386,7 +2378,6 @@ pub const DOCK: &[(&str, &[&str])] = &[
             "tool.prim",
             "surf.revolve",
             "tool.loft",
-            "surf.loft",
             "surf.sweep",
             "tool.shell",
             "tool.subd",
@@ -2581,10 +2572,6 @@ pub const ICONS: &[(&str, &str)] = &[
     (
         "tool.loft",
         "<path d=\"M4 18c3-9 13-9 16 0\"/><path d=\"M4 18c4-3 12-3 16 0\" stroke-dasharray=\"2 2\"/><path d=\"M12 6v3\"/><circle cx=\"4\" cy=\"18\" r=\"1.4\"/><circle cx=\"20\" cy=\"18\" r=\"1.4\"/>",
-    ),
-    (
-        "surf.loft",
-        "<ellipse cx=\"12\" cy=\"6\" rx=\"5\" ry=\"2\"/><ellipse cx=\"12\" cy=\"18\" rx=\"8\" ry=\"2.6\"/><path d=\"M7 6.2L4 17.5M17 6.2l3 11.3\"/>",
     ),
     (
         "surf.sweep",

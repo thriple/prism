@@ -107,12 +107,16 @@ picture):
 - The kit's look (Motion Kit, Soft glass, dark) stays: the icons sit on the
   embossed buttons as they do now.
 
-## Questions for the owner (defaults used until answered)
+## The owner's answers (2026-12-03)
 
-1. Colour on one part of each icon, or on the whole icon? **Default: one
-   part (two tones).**
-2. Colour in menus too, or only on the dock and the tool hint panel?
-   **Default: toned down in menus.**
-3. Does the palette above feel right, or do you want fewer colours (for
-   example one for making things, one for changing them, one for viewing)?
-   **Default: one per toolset, tuned in the sample picture.**
+1. **Colour on the whole icon where that suits it,** else on the part the
+   tool changes (two tones). The soft fill and the tinted strokes can both
+   be the toolset colour on a simple icon.
+2. **Colour only on the toolbar docks.** Menus, context menus and command
+   search keep the ink icons.
+3. **As many or as few colours as look good:** each toolset has one
+   dominant colour by quantity; a second accent inside an icon is fine.
+   The table in section 2 is the starting point, tuned in the sample.
+
+These replace the defaults in section 3 ("Menus and command search" now
+stay ink).

@@ -71,6 +71,24 @@ pub fn pieces(model: &Model) -> Vec<BTreeSet<FaceId>> {
     out.into_values().collect()
 }
 
+/// The volume the model's faces enclose, when every edge with a face has
+/// exactly two (closed, no fans), the same volume [`validate`] gives; None
+/// for an open model or one with no faces. Cheap: no crossing or kernel
+/// checks (the Inspector's Volume row; the full check took 6.7 s on the
+/// owner's shelled hull, session 12).
+pub fn closed_volume(model: &Model) -> Option<f64> {
+    model.faces().next()?;
+    if model.edge_faces().values().any(|fs| fs.len() != 2) {
+        return None;
+    }
+    Some(
+        model
+            .faces()
+            .map(|(f, _)| health::face_volume(model, f))
+            .sum(),
+    )
+}
+
 /// Validate every piece of faces in the model.
 pub fn validate(model: &Model) -> Vec<SolidCheck> {
     let r = health::check(model);

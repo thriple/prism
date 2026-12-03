@@ -65,6 +65,7 @@ impl Driver {
             start: None,
             jobs: true,
             steps: true,
+            loft_selection: true,
         };
         let old = std::mem::replace(&mut self.s, Session::replay(&r));
         self.s.ease = false;
@@ -1847,6 +1848,47 @@ fn a_click_on_geometry_outside_closes_the_group() {
     act(&mut d, "edit.desel");
     double_click(&mut d, DVec3::new(1.0, 0.0, 1.0));
     assert_eq!(d.s.open_path(), [g]);
+    d.click(DVec3::new(5.0, 1.0, 0.0));
+    assert!(d.s.open_path().is_empty());
+}
+
+/// Owner, 2026-12-03: a click outside the open group with something
+/// selected only clears the selection; the next click leaves the group
+/// (one click too many used to leave every group at once).
+#[test]
+fn a_click_outside_clears_the_selection_before_it_leaves_the_group() {
+    let mut d = Driver::empty();
+    let g = grouped_box(&mut d);
+    rect_on_ground(&mut d, 4.0, 0.0, 6.0, 2.0);
+    d.tool(SELECT);
+    act(&mut d, "edit.desel");
+    double_click(&mut d, DVec3::new(1.0, 0.0, 1.0));
+    assert_eq!(d.s.open_path(), [g]);
+    // On empty space.
+    d.wait(1.0);
+    d.click(DVec3::new(1.0, 1.0, 2.0));
+    assert_eq!(d.s.selection().faces.len(), 1, "the top picked");
+    d.wait(1.0);
+    d.click(DVec3::new(-6.0, -6.0, 0.0));
+    assert_eq!(d.s.open_path(), [g], "still open");
+    assert_eq!(
+        d.s.selection(),
+        &prism_ops::Selection::default(),
+        "nothing selected"
+    );
+    d.wait(1.0);
+    d.click(DVec3::new(-6.0, -6.0, 0.0));
+    assert!(d.s.open_path().is_empty(), "the second click leaves");
+    // On geometry outside the group.
+    double_click(&mut d, DVec3::new(1.0, 0.0, 1.0));
+    assert_eq!(d.s.open_path(), [g]);
+    d.wait(1.0);
+    d.click(DVec3::new(1.0, 1.0, 2.0));
+    d.wait(1.0);
+    d.click(DVec3::new(5.0, 1.0, 0.0));
+    assert_eq!(d.s.open_path(), [g], "still open");
+    assert_eq!(d.s.selection(), &prism_ops::Selection::default());
+    d.wait(1.0);
     d.click(DVec3::new(5.0, 1.0, 0.0));
     assert!(d.s.open_path().is_empty());
 }
@@ -6026,6 +6068,76 @@ fn a_square_ring_is_one_patch_and_two_curves_loft() {
     valid(&d);
     undo(&mut d);
     assert_eq!(d.faces(), 0, "one undo step");
+}
+
+/// Owner, 2026-12-03: the Loft tool takes the curves already selected as
+/// its sides (the old Draw > Surface > Loft left the menu). Curves apart are
+/// put in order by where they are; a selected square becomes a ring of
+/// four sides.
+#[test]
+fn the_loft_tool_takes_the_selected_curves_as_its_sides() {
+    use prism_tools::session::LOFT;
+    let curve = |y: f64, z: f64| {
+        let pts: Vec<DVec3> = [[0.0, 0.0], [1.0, 1.0], [2.0, -0.5], [3.0, 0.0]]
+            .iter()
+            .map(|[x, dz]| DVec3::new(*x, y, z + dz))
+            .collect();
+        prism_geom::Nurbs::open(&pts, 3).unwrap()
+    };
+    let mut m = prism_topo::Model::new();
+    // Drawn out of order: the middle one last.
+    prism_ops::add_spline(&mut m, &curve(0.0, 0.0));
+    prism_ops::add_spline(&mut m, &curve(6.0, 0.5));
+    prism_ops::add_spline(&mut m, &curve(3.0, 1.0));
+    let mut d = Driver::new(Document::with_model(m));
+    d.look(Camera {
+        eye: DVec3::new(1.5, -6.0, 9.0),
+        target: DVec3::new(1.5, 3.0, 0.0),
+    });
+    d.tool(SELECT);
+    act(&mut d, "edit.selall");
+    d.tool(LOFT);
+    let p = d.s.loft_panel().unwrap();
+    assert_eq!(p.sides, vec![1, 1, 1]);
+    assert_eq!(p.makes.as_deref(), Some("Loft through 3 sections"));
+    let ys: Vec<f64> = {
+        let m = d.s.model();
+        d.s.loft_sides()
+            .iter()
+            .map(|side| m.vertex(m.edge(side[0]).unwrap().a).y)
+            .collect()
+    };
+    assert!(ys == [0.0, 3.0, 6.0] || ys == [6.0, 3.0, 0.0], "{ys:?}");
+    key(&mut d, Key::Enter);
+    assert_eq!(d.faces(), 2, "a face between each two sections");
+    valid(&d);
+
+    // A square selected: a ring of four sides.
+    let mut m = prism_topo::Model::new();
+    let sq = [
+        DVec3::ZERO,
+        DVec3::new(3.0, 0.0, 0.5),
+        DVec3::new(3.0, 3.0, 0.0),
+        DVec3::new(0.0, 3.0, 0.5),
+    ];
+    for i in 0..4 {
+        prism_ops::add_segment(&mut m, sq[i], sq[(i + 1) % 4]);
+    }
+    let mut d = Driver::new(Document::with_model(m));
+    d.tool(SELECT);
+    act(&mut d, "edit.selall");
+    d.tool(LOFT);
+    let p = d.s.loft_panel().unwrap();
+    assert_eq!(p.sides, vec![1, 1, 1, 1]);
+    assert_eq!(p.makes.as_deref(), Some("Fill a ring of 4 sides"));
+    key(&mut d, Key::Enter);
+    assert_eq!(d.faces(), 1);
+    valid(&d);
+
+    // Nothing selected: no sides, as before.
+    let mut d = Driver::empty();
+    d.tool(LOFT);
+    assert!(d.s.loft_panel().unwrap().sides.is_empty());
 }
 
 #[test]

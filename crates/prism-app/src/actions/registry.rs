@@ -264,8 +264,8 @@ fn run_of(id: &str, proto_run: &str) -> Run {
         // Freeform NURBS part 3: cage editing.
         || id == "cage.edit"
         || id == "cage.add"
-        // Freeform NURBS part 4.
-        || id == "surf.loft"
+        // Freeform NURBS part 4 (Loft left the menu 2026-12-03: the Loft
+        // tool takes the selected curves).
         || id == "surf.revolve"
         // Freeform NURBS part 5.
         || id == "surf.sweep"

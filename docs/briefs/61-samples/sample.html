@@ -1,0 +1,72 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Icon sample</title>
+<style>
+:root{--surface:#2a2c33;--ink:#e6e8ee;--muted:#8b909c;--accent:#02ceff;
+--draw:#f5c04a;--edit:#ff7a6b;--construct:#52d6a2;--shapes:#ef7ccb;--solid:#ffa04a;}
+body{margin:0;background:var(--surface);color:var(--ink);font:13px/1.4 Inter,system-ui,sans-serif;padding:24px 28px;width:980px}
+h1{font-size:17px;font-weight:600;margin:0 0 4px}
+p{color:var(--muted);margin:0 0 18px}
+.row{display:flex;align-items:center;gap:14px;margin:10px 0}
+.label{width:118px;color:var(--muted);font-size:12px}
+.btn{width:44px;height:44px;border-radius:12px;background:var(--surface);
+box-shadow:4px 4px 9px rgba(0,0,0,.55),-3px -3px 7px rgba(255,255,255,.045);display:flex;align-items:center;justify-content:center;position:relative}
+.big .btn{width:88px;height:88px;border-radius:22px}
+.btn svg{width:22px;height:22px}
+.big .btn svg{width:44px;height:44px}
+svg{fill:none;stroke:var(--ink);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;overflow:visible}
+.names{display:flex;gap:14px;margin-left:132px}
+.names div{width:44px;text-align:center;font-size:10px;color:var(--muted)}
+.big + .names div,.names.big2 div{width:88px}
+.sw{display:flex;gap:18px;margin:6px 0 18px 132px}
+.sw span{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.sw i{width:12px;height:12px;border-radius:4px;display:inline-block}
+.active::after{content:"";position:absolute;top:5px;right:5px;width:5px;height:5px;border-radius:50%;background:var(--accent)}
+.big .active::after{top:9px;right:9px;width:8px;height:8px}
+.grey svg{opacity:.36}
+.grey svg *{stroke:var(--ink)!important}
+.grey svg .f{fill:var(--ink)!important}
+hr{border:0;height:1px;background:rgba(255,255,255,.06);margin:16px 0}
+</style></head><body>
+<h1>Icon sample (brief 61): before and after</h1>
+<p>Eight icons from five toolsets, on the dock's buttons. 22 px is the dock size; the large rows are doubled to show the drawing.</p>
+<div class="sw">
+<span><i style="background:var(--draw)"></i>Draw</span><span><i style="background:var(--edit)"></i>Edit</span>
+<span><i style="background:var(--construct)"></i>Construct</span><span><i style="background:var(--shapes)"></i>Shapes</span>
+<span><i style="background:var(--solid)"></i>Solid</span></div>
+<div id="out"></div>
+<script>
+const before={
+line:'<path d="M6 18L18 6"/><circle cx="5" cy="19" r="1.8"/><circle cx="19" cy="5" r="1.8"/>',
+rect:'<rect x="4" y="7" width="16" height="11" rx="1.5"/>',
+push:'<path d="M5 13l7 3.5 7-3.5v4.5L12 21l-7-3.5z"/><path d="M5 13l7 3.5 7-3.5"/><path d="M12 12V3M9 6l3-3 3 3"/>',
+move:'<path d="M12 3v18M3 12h18M9.5 5.5L12 3l2.5 2.5M9.5 18.5L12 21l2.5-2.5M5.5 9.5L3 12l2.5 2.5M18.5 9.5L21 12l-2.5 2.5"/>',
+tape:'<rect x="3" y="8" width="18" height="8" rx="1.5"/><path d="M7 8v3M11 8v4M15 8v3"/>',
+section:'<path d="M3 15l9-5 9 5-9 5z"/><path d="M12 4v8"/>',
+loft:'<path d="M4 18c3-9 13-9 16 0"/><path d="M4 18c4-3 12-3 16 0" stroke-dasharray="2 2"/><path d="M12 6v3"/><circle cx="4" cy="18" r="1.4"/><circle cx="20" cy="18" r="1.4"/>',
+union:'<circle cx="9" cy="12" r="5.5"/><circle cx="15" cy="12" r="5.5"/>'};
+const D='var(--draw)',E='var(--edit)',C='var(--construct)',S='var(--shapes)',O='var(--solid)';
+const after={
+// Draw: whole icon in colour.
+line:`<path d="M6.2 17.8L17.8 6.2" stroke="${D}"/><circle class="f" cx="5" cy="19" r="2.1" fill="${D}" stroke="none"/><circle class="f" cx="19" cy="5" r="2.1" fill="${D}" stroke="none"/>`,
+rect:`<rect class="f" x="4" y="6.5" width="16" height="11" rx="1.5" fill="${D}" fill-opacity=".2" stroke="${D}"/><circle class="f" cx="4" cy="17.5" r="1.6" fill="${D}" stroke="none"/><circle class="f" cx="20" cy="6.5" r="1.6" fill="${D}" stroke="none"/>`,
+// Edit: the object in ink, the part that changes in colour.
+push:`<path d="M4.5 14.5l7.5 3.8 7.5-3.8"/><path d="M4.5 14.5v3.2l7.5 3.8 7.5-3.8v-3.2"/><path d="M12 18.3v3.2"/><path class="f" d="M4.5 14.5L12 10.7l7.5 3.8L12 18.3z" fill="${E}" fill-opacity=".28" stroke="${E}"/><path d="M12 13V3M9 6l3-3 3 3" stroke="${E}"/>`,
+move:`<rect class="f" x="9" y="9" width="6" height="6" rx="1" fill="${E}" fill-opacity=".25" stroke="var(--ink)"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4" stroke="${E}"/><path d="M9.8 4.7L12 2.5l2.2 2.2M9.8 19.3L12 21.5l2.2-2.2M4.7 9.8L2.5 12l2.2 2.2M19.3 9.8L21.5 12l-2.2 2.2" stroke="${E}"/>`,
+// Construct: the measure or the plane in colour.
+tape:`<rect x="2.5" y="7" width="10" height="10" rx="2.5"/><circle cx="7.5" cy="12" r="2"/><path d="M12.5 15.5H21.5" stroke="${C}"/><path d="M15.5 15.5v-2.5M18.5 15.5v-2.5M21.5 15.5v-3.5" stroke="${C}"/>`,
+section:`<path class="f" d="M3 14.5l9-5 9 5-9 5z" fill="${C}" fill-opacity=".28" stroke="${C}"/><path d="M12 3.5v6.5"/><path d="M9.5 6l2.5-2.5L14.5 6"/>`,
+// Shapes: sections in ink, the surface made between them in colour.
+loft:`<path class="f" d="M7 7.2L3.8 16.8c0 1.5 3.7 2.7 8.2 2.7s8.2-1.2 8.2-2.7L17 7.2c0 1.1-2.2 2-5 2s-5-.9-5-2z" fill="${S}" fill-opacity=".26" stroke="none"/><path d="M7 7.2L3.8 16.8M17 7.2l3.2 9.6" stroke="${S}"/><ellipse cx="12" cy="7.2" rx="5" ry="2"/><ellipse cx="12" cy="16.8" rx="8.2" ry="2.7"/>`,
+// Solid: whole icon, the result in colour.
+union:`<path class="f" d="M12 7.6A5.5 5.5 0 1 1 12 16.4A5.5 5.5 0 1 1 12 7.6z" fill="${O}" fill-opacity=".26" stroke="${O}"/><path d="M12 7.6a5.5 5.5 0 0 1 0 8.8" stroke="${O}" stroke-opacity=".45" stroke-dasharray="1.6 1.8"/>`};
+const order=['line','rect','push','move','tape','section','loft','union'];
+const names={line:'Line',rect:'Rectangle',push:'Push/Pull',move:'Move',tape:'Tape',section:'Section',loft:'Loft',union:'Union'};
+function row(label,set,cls='',btn=''){
+ return `<div class="row ${cls}"><div class="label">${label}</div>`+order.map((k,i)=>`<div class="btn ${typeof btn==='function'?btn(k,i):btn}"><svg viewBox="0 0 24 24">${set[k]}</svg></div>`).join('')+'</div>';}
+const nm=(c='')=>`<div class="names ${c}">`+order.map(k=>`<div>${names[k]}</div>`).join('')+'</div>';
+let h='';
+h+=row('Now',before)+row('New',after)+nm();
+h+=row('New, states',after,'',(k,i)=>i==2?'active':(i==5?'grey':''));
+h+='<div class="names"><div></div><div></div><div>active</div><div></div><div></div><div>greyed</div></div><hr>';
+h+=row('Now, doubled',before,'big')+row('New, doubled',after,'big')+nm('big2');
+document.getElementById('out').innerHTML=h;
+</script></body></html>

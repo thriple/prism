@@ -282,8 +282,10 @@ impl Session {
             let style = RimStyle::Flush(plane);
             drag.refused = None;
             match self.rim_at(&drag, style) {
-                Ok(m) => {
+                Ok(mut m) => {
                     drag.proposed = Some(style);
+                    // Made in the group's own coordinates; drawn in the world's.
+                    prism_ops::transform::affine(&mut m, &self.to_world);
                     self.set_preview(Some(m));
                 }
                 Err(why) => {

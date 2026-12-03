@@ -434,6 +434,11 @@ pub struct Recording {
     /// recordings place points where the cursor was.
     #[serde(default)]
     pub steps: bool,
+    /// Recorded since the Loft tool takes the curves selected when it
+    /// starts as its sides (owner, 2026-12-03). Older recordings start it
+    /// with no sides.
+    #[serde(default)]
+    pub loft_selection: bool,
 }
 
 /// What a session holds besides the model that changes how inputs are
@@ -651,6 +656,9 @@ pub struct Session {
     /// Whether freehand input rounds to the zoom's step (off only to
     /// replay recordings made before it).
     view_steps: bool,
+    /// Whether the Loft tool takes the selected curves as its sides when
+    /// it starts (off only to replay older recordings).
+    loft_selection: bool,
     rim_cache: rims::RimCell,
     rim_drag: Option<rims::RimDrag>,
     /// A component just made, waiting for its name (brief 50 part 1).
@@ -1005,6 +1013,7 @@ impl Session {
             job: None,
             sync_jobs: false,
             view_steps: true,
+            loft_selection: true,
             rim_cache: std::cell::RefCell::new(None),
             rim_drag: None,
             naming: None,
@@ -1492,6 +1501,7 @@ impl Session {
             }),
             jobs: true,
             steps: self.view_steps,
+            loft_selection: self.loft_selection,
         });
         self.rec_seen = (self.doc.revision(), self.doc.log().count());
         self.rec_view = Some(self.view_state());
@@ -1548,6 +1558,7 @@ impl Session {
         s.shell_outside = r.shell_outside;
         s.sync_jobs = !r.jobs;
         s.view_steps = r.steps;
+        s.loft_selection = r.loft_selection;
         if let Some(st) = &r.start {
             s.number = NumberFormat {
                 decimal: st.decimal,
@@ -1873,6 +1884,9 @@ impl Session {
         }
         if booleans::is_solid_tool(id) {
             self.solid_tool_picked();
+        }
+        if id == LOFT && self.loft_selection {
+            self.loft_from_selection();
         }
         self.overlay_dirty = true;
         self.dirty = true;
@@ -2253,6 +2267,8 @@ impl Session {
 
     fn load(&mut self, doc: Document) {
         self.doc = doc;
+        // Caches keyed on the old document's revision.
+        self.inspector_volume.take();
         self.ctx.clear();
         self.groups.clear();
         self.selection = Selection::default();
@@ -2860,7 +2876,11 @@ impl Session {
                 let pre = self.saved.pop().unwrap_or_default();
                 let _ = b.pre;
                 let dragged = (b.now - b.down).abs().max_element() >= BOX_MIN;
-                if !dragged && b.empty && !b.shift && !b.ctrl {
+                // A click on empty space leaves the open group, but first
+                // only clears what was selected (owner, 2026-12-03: one
+                // click too many left every group at once).
+                let had = pre != Selection::default() || !b.groups.is_empty();
+                if !dragged && b.empty && !b.shift && !b.ctrl && !had {
                     self.close_group();
                 }
                 if dragged {
@@ -2939,7 +2959,14 @@ impl Session {
         // outside the open group closes it (PLAN 1.2).
         match hit.and_then(|h| self.owner(h)) {
             Some(Owner::Outside) => {
-                self.close_group();
+                // As a click on empty space: what is selected is cleared
+                // first, and the next click leaves the group.
+                if self.selection != Selection::default() || !groups_before.is_empty() {
+                    self.set_selection(Selection::default());
+                    self.set_groups(BTreeSet::new());
+                } else {
+                    self.close_group();
+                }
                 return;
             }
             Some(Owner::Child(g)) => {
