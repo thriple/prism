@@ -900,3 +900,42 @@ fn an_edge_beside_a_freeform_face_rounds() {
         }
     }
 }
+
+/// Brief 58 step 3's check: three chamfers at a box corner meet in one flat
+/// triangle through the points `d` in from both edges on each face.
+#[test]
+fn three_chamfers_at_a_corner_meet_in_a_flat_triangle() {
+    let (l, d) = (2.0, 0.2);
+    let mut m = cube(l);
+    let p = v(l, l, l);
+    let edges: BTreeSet<EdgeId> = [v(0.0, l, l), v(l, 0.0, l), v(l, l, 0.0)]
+        .iter()
+        .map(|q| edge(&m, *q, p))
+        .collect();
+    round_edges(&mut m, &edges, d, false).unwrap();
+    clean(&m);
+    // No point is left where the corner was, nor anywhere unused (it
+    // could be snapped to).
+    assert!(vertex_at(&m, p).is_none(), "the corner is cut off");
+    let used: BTreeSet<_> = m.edges().flat_map(|(_, e)| [e.a, e.b]).collect();
+    assert_eq!(m.vertices().count(), used.len(), "no loose points");
+    let k = l - d;
+    let want = [v(k, k, l), v(k, l, k), v(l, k, k)];
+    let facets: Vec<_> = m
+        .faces()
+        .filter(|(_, f)| f.plane().is_some() && f.outer.len() == 3)
+        .filter(|(_, f)| {
+            f.outer
+                .iter()
+                .all(|x| want.iter().any(|w| w.distance(m.vertex(*x)) < 1e-9))
+        })
+        .collect();
+    assert_eq!(facets.len(), 1, "one flat triangle at the corner");
+    // Three prisms d²/2 along the edges up to the corner's cube of side d;
+    // in that cube what is kept is where the facet leaves it (a+b+c ≥ 2d,
+    // a, b, c the distances in from the faces), a simplex of d³/6 seen
+    // from the far corner.
+    let cut = l * l * l - volume(&m);
+    let want = 3.0 * (d * d / 2.0) * (l - d) + d * d * d * 5.0 / 6.0;
+    assert!((cut - want).abs() < 1e-9, "{cut} {want}");
+}

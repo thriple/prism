@@ -79,11 +79,25 @@ pub fn round_edges_noted(
     size: f64,
     fillet: bool,
 ) -> Result<(Vec<FaceId>, Option<&'static str>), &'static str> {
+    // Points that are ends of edges now: any of them that no edge uses
+    // after the round (a corner the kernel's round cut off) goes, so it
+    // cannot be snapped to.
+    let used =
+        |m: &Model| -> BTreeSet<VertexId> { m.edges().flat_map(|(_, e)| [e.a, e.b]).collect() };
+    let before = used(model);
     // Counted steps, not time, so the same round always comes out the same
     // (brief 58: a round never freezes the program).
     let (r, ran_out, _) = crate::budget::within(steps_for(edges.len()), || {
         round_edges_budgeted(model, edges, size, fillet)
     });
+    if r.is_ok() {
+        let now = used(model);
+        for v in before.difference(&now) {
+            if model.vertices().any(|(id, _)| id == *v) {
+                model.remove_vertex(*v);
+            }
+        }
+    }
     match r {
         Err(_) if ran_out => Err(BUSY),
         r => r,
