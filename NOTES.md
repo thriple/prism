@@ -5671,3 +5671,8 @@ CI's random undo test (`undo_everything::undo_all_then_redo_all`, macOS run of f
   - Window > Timeline (`win.timeline`): opens the Timelapse window and, if steps are recorded, the playback, so the timeline shows. The Window menu's windows are in alphabetical order (owner); Preferences, Keyboard Shortcuts and Next/Previous Document stay at the bottom.
   - Push/Pull took untouched faces: a post with an arm pulled up from its top with Ctrl (the face between them kept, its edges with 3 faces). Pulling the arm's end out (event 4826) removed the post's front (with a hole) and one side. `solid::keep_boundary` tested them (they touch the swept block along an edge), and the winding of the stacked shells read them as solid on neither side. A face that was there before and meets the swept block only along a line or at a point cannot change sides: it is no longer tested. Tests: `pulling_a_stacked_blocks_side_leaves_the_block_below_whole` (prism-ops), `owner_session_11` (the recording, `tests/data/owner-session-11.json`).
   - Left: a pull whose block really overlaps a face of such a stack still goes by that winding; stacked blocks with the face between them kept can still be misread there.
+- **Owner's next timeline edits (2026-12-03, "can wait til I say"):** not started.
+  - Steps a second as a slider, not a row of buttons.
+  - A plain add-key button on the timeline: an icon, no text, with a tooltip.
+  - The timeline's Done button goes.
+  - Auto keyframing for hinges, joints and the like: moving one sets or edits a key at the playhead, instead of pressing a button each time.
