@@ -1564,6 +1564,67 @@ impl Assembly {
         Some(def)
     }
 
+    /// Move the instance at the end of `path` into the definition `into`
+    /// leads to (the root for none), keeping it where it is in the world.
+    /// Refused (false) into itself or anything inside it, into where it
+    /// already is, or for a path that is not there.
+    pub fn move_into(&mut self, path: &[InstanceId], into: &[InstanceId]) -> bool {
+        let Some((&i, parent)) = path.split_last() else {
+            return false;
+        };
+        if into.starts_with(path) {
+            return false;
+        }
+        let (Some(from), Some(to)) = (self.context_def(parent), self.context_def(into)) else {
+            return false;
+        };
+        let Some(inst) = self.def(from).and_then(|d| d.instances.get(&i)).cloned() else {
+            return false;
+        };
+        if from == to || to == inst.def || self.def_contains(inst.def, to) {
+            return false;
+        }
+        let (Some(w_from), Some(w_to)) = (self.world_of(parent), self.world_of(into)) else {
+            return false;
+        };
+        let transform = w_to.inverse() * w_from * inst.transform;
+        if !transform.is_finite() {
+            return false;
+        }
+        if let Some(d) = self.def_mut_live(from) {
+            d.instances.remove(&i);
+        }
+        if let Some(d) = self.def_mut_live(to) {
+            d.instances.insert(
+                i,
+                Instance {
+                    def: inst.def,
+                    transform,
+                },
+            );
+        }
+        self.prune();
+        true
+    }
+
+    /// Whether definition `a` places `b`, however deep.
+    pub fn def_contains(&self, a: DefId, b: DefId) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut todo = vec![a];
+        while let Some(d) = todo.pop() {
+            if !seen.insert(d) {
+                continue;
+            }
+            for inst in self.def(d).into_iter().flat_map(|x| x.instances.values()) {
+                if inst.def == b {
+                    return true;
+                }
+                todo.push(inst.def);
+            }
+        }
+        false
+    }
+
     /// From the coordinates inside a path to the world.
     pub fn world_of(&self, path: &[InstanceId]) -> Option<DAffine3> {
         let mut def = ROOT;

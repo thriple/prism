@@ -641,6 +641,8 @@ impl Session {
                         .map(str::to_owned)
                         .or(kind.clone())
                         .unwrap_or_else(|| "Group".to_owned()),
+                    component: kind.is_some(),
+                    tags: asm.tags_of(*last),
                     kind: kind.unwrap_or_else(|| "Group".to_owned()),
                     depth: path.len() - 1,
                     shown: path.iter().all(|i| asm.is_shown(*i)),
@@ -656,6 +658,25 @@ impl Session {
             }
         }
         out
+    }
+
+    /// The Outliner's drag (brief 62): the group or component at `path`
+    /// into the one at `into` (the top level for none), in one step,
+    /// staying where it is. Refused into itself or anything inside it, and
+    /// for the open group or one it is in.
+    pub fn move_into(&mut self, path: &[InstanceId], into: &[InstanceId]) -> bool {
+        if path.is_empty() || self.ctx.starts_with(path) {
+            return false;
+        }
+        self.cancel();
+        let ok = self.run(Command::MoveInto {
+            path: path.to_vec(),
+            into: into.to_vec(),
+        });
+        if ok {
+            self.groups.clear();
+        }
+        ok
     }
 
     /// The live features of the loose geometry at the top level.
@@ -1394,6 +1415,10 @@ pub struct OutlineRow {
     pub label: String,
     /// "Group" or the component's name.
     pub kind: String,
+    /// A component's instance (not a group).
+    pub component: bool,
+    /// The tags it is on.
+    pub tags: Vec<prism_doc::TagId>,
     /// Shown: neither it nor a parent is hidden (tags included).
     pub shown: bool,
     /// Hidden on purpose (its eye is closed).
@@ -1405,6 +1430,50 @@ pub struct OutlineRow {
     pub open: bool,
     /// Its live fillets and chamfers.
     pub features: Vec<FeatureItem>,
+}
+
+/// What the Outliner shows (brief 62): rows whose name holds `text`
+/// (case aside), and only components, only hidden ones, or only those on
+/// `tag`. Empty: everything.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OutlineFilter {
+    pub text: String,
+    pub components_only: bool,
+    pub hidden_only: bool,
+    pub tag: Option<prism_doc::TagId>,
+}
+
+impl OutlineFilter {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    fn keeps(&self, r: &OutlineRow) -> bool {
+        let text = self.text.trim().to_lowercase();
+        (text.is_empty()
+            || r.label.to_lowercase().contains(&text)
+            || r.kind.to_lowercase().contains(&text))
+            && (!self.components_only || r.component)
+            && (!self.hidden_only || !r.shown)
+            && self.tag.is_none_or(|t| r.tags.contains(&t))
+    }
+}
+
+/// The rows `filter` keeps, each with its parents (so it is clear where it
+/// is), in the Outliner's order.
+pub fn filter_outline(rows: &[OutlineRow], filter: &OutlineFilter) -> Vec<OutlineRow> {
+    if filter.is_empty() {
+        return rows.to_vec();
+    }
+    let kept: Vec<&Vec<InstanceId>> = rows
+        .iter()
+        .filter(|r| filter.keeps(r))
+        .map(|r| &r.path)
+        .collect();
+    rows.iter()
+        .filter(|r| kept.iter().any(|k| k.starts_with(&r.path)))
+        .cloned()
+        .collect()
 }
 
 /// One live feature in the Outliner.

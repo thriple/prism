@@ -5710,7 +5710,7 @@ CI's random undo test (`undo_everything::undo_all_then_redo_all`, macOS run of f
 
 Brief: `docs/briefs/62-groups-and-components-2.md` (written 2026-12-03). Defaults for its open questions in DECISIONS #59. Part B first (it needs no decision); Part A waits for the owner's word on real or drawn openings.
 
-- **Part B, built:**
+- **Part B, built** (all its bullets now):
   - Explode selects what it exploded: the loose geometry it let out and the groups that were inside (`session/groups.rs::explode`; new ids, DECISIONS #52). Test `explode_selects_what_it_exploded`.
   - `x3` and `/4` typed after a Move copy repeat the selected groups and components too (`CopyInstances` with the count, in the same step as the geometry). Test `arrays_typed_after_a_copy_repeat_groups`.
   - The Eraser over a closed, unlocked group or component erases it whole, in the same step as the edges of that drag; Shift hides it instead. A loose edge in front wins. Marked groups draw in the erase colour while dragging. Shift leaves loose edges alone for now: hiding loose edges is the next item. Test `the_eraser_takes_closed_groups_and_shift_hides_them`.
@@ -5719,5 +5719,6 @@ Brief: `docs/briefs/62-groups-and-components-2.md` (written 2026-12-03). Default
   - Picking a ghost inside a visible group (Show Hidden on): the closed group is picked; once it is open, the ghost itself. This already worked through the scene's owners; tests `a_ghost_inside_a_group_picks_the_group_until_it_is_open` (a hidden face) and `a_ghost_group_inside_a_group_picks_the_outer_until_it_is_open` (a hidden group, picked by its edges as ghosts are).
   - Paste reuses definitions: already so (`Assembly::bring` reuses a component with the same name and model). New test `a_component_pasted_through_the_clipboard_text_is_reused` checks it through the system clipboard's text, the path the app takes.
   - The Components window places instances by drag too: drag a component's picture into the viewport; the instance follows the cursor from the start of the drag (Place) and lands where it is let go (egui drag and drop, `ComponentDrag`; `viewport.rs` sends the move and the click). Place by button was already there. No app-level test harness for egui drags: the session side (Place, then a click) is what the session tests cover; checked by eye still to do. Gluing while placing comes with Part A.
+  - The Outliner: drag a row onto another to move that group or component into it, or onto "Drop here: top level" to take it out (command `MoveInto`, one undo step, keeps it where it is in the world; refused into itself or anything inside it, and for the open group). A search field keeps the rows whose name matches, with their parents; filter buttons: Components, Hidden, and one per tag (`OutlineFilter`, `filter_outline`). Tests `the_outliner_moves_groups_into_others_and_out`, `the_outliner_search_and_filters_keep_matches_and_their_parents`. The egui drag itself is checked by build only, like the Components window's.
   - Left over: Select All still takes hidden loose geometry; Shift with the Eraser does not hide loose edges yet.
 

@@ -2094,6 +2094,128 @@ fn a_ghost_group_inside_a_group_picks_the_outer_until_it_is_open() {
     );
 }
 
+/// The Outliner's drag (Groups & Components 2, part B): a group moved
+/// into another, and out to the top again, stays where it is in the
+/// world, in one undo step each; never into itself.
+#[test]
+fn the_outliner_moves_groups_into_others_and_out() {
+    let mut d = Driver::empty();
+    let a = grouped_box(&mut d);
+    // A copy of it, 3 m along red.
+    d.tool(MOVE);
+    d.click(DVec3::new(0.0, 0.0, 0.0));
+    d.send(Input::CtrlTap);
+    d.hover(DVec3::new(4.0, 0.2, 0.0));
+    d.send(Input::Key { key: Key::Right });
+    d.typed("3");
+    let b =
+        *d.s.document()
+            .assembly()
+            .def(prism_doc::ROOT)
+            .expect("root")
+            .instances
+            .keys()
+            .find(|i| **i != a)
+            .expect("the copy");
+    let top = |d: &Driver| {
+        let asm = d.s.document().assembly();
+        asm.def(prism_doc::ROOT).map_or(0, |r| r.instances.len())
+    };
+    let world_b = d.s.document().assembly().world_of(&[b]).expect("b");
+    assert!(d.s.move_into(&[b], &[a]));
+    assert_eq!(top(&d), 1, "b is inside a");
+    let asm = d.s.document().assembly();
+    assert!(
+        asm.world_of(&[a, b])
+            .expect("inside")
+            .abs_diff_eq(world_b, 1e-12)
+    );
+    // Not into itself, nor into what is inside it.
+    assert!(!d.s.move_into(&[a], &[a, b]));
+    assert!(!d.s.move_into(&[a], &[a]));
+    // Out to the top again.
+    assert!(d.s.move_into(&[a, b], &[]));
+    assert_eq!(top(&d), 2);
+    assert!(
+        d.s.document()
+            .assembly()
+            .world_of(&[b])
+            .expect("b")
+            .abs_diff_eq(world_b, 1e-12)
+    );
+    undo(&mut d);
+    assert_eq!(top(&d), 1, "one undo each");
+    undo(&mut d);
+    assert_eq!(top(&d), 2);
+    valid(&d);
+}
+
+/// The Outliner's search and filters keep the rows that match, with their
+/// parents (Groups & Components 2, part B).
+#[test]
+fn the_outliner_search_and_filters_keep_matches_and_their_parents() {
+    use prism_tools::session::{OutlineFilter, filter_outline};
+    let mut d = Driver::empty();
+    let inner = grouped_box(&mut d);
+    act(&mut d, "edit.group");
+    let outer = *d.s.selected_groups().iter().next().expect("outer");
+    d.s.name_instance(inner, "Door");
+    d.s.name_instance(outer, "House");
+    let rows = d.s.outline();
+    assert_eq!(rows.len(), 2);
+    let labels = |f: &OutlineFilter| -> Vec<String> {
+        filter_outline(&rows, f)
+            .into_iter()
+            .map(|r| r.label)
+            .collect()
+    };
+    let all = OutlineFilter::default();
+    assert_eq!(labels(&all), ["House", "Door"]);
+    let door = OutlineFilter {
+        text: "dOO".into(),
+        ..Default::default()
+    };
+    assert_eq!(labels(&door), ["House", "Door"], "the match and its parent");
+    let house = OutlineFilter {
+        text: "house".into(),
+        ..Default::default()
+    };
+    assert_eq!(labels(&house), ["House"]);
+    let none = OutlineFilter {
+        text: "window".into(),
+        ..Default::default()
+    };
+    assert!(labels(&none).is_empty());
+    let components = OutlineFilter {
+        components_only: true,
+        ..Default::default()
+    };
+    assert!(labels(&components).is_empty(), "groups only here");
+    // Hidden only, and by tag.
+    d.s.set_hidden(inner, true);
+    d.s.inspector_set("tag", "Walls").ok();
+    let rows = d.s.outline();
+    let hidden = OutlineFilter {
+        hidden_only: true,
+        ..Default::default()
+    };
+    let got: Vec<String> = filter_outline(&rows, &hidden)
+        .into_iter()
+        .map(|r| r.label)
+        .collect();
+    assert_eq!(got, ["House", "Door"]);
+    let walls = d.s.tag_rows()[0].0;
+    let tagged = OutlineFilter {
+        tag: Some(walls),
+        ..Default::default()
+    };
+    let got: Vec<String> = filter_outline(&rows, &tagged)
+        .into_iter()
+        .map(|r| r.label)
+        .collect();
+    assert_eq!(got.len(), 1, "the one put on Walls: {got:?}");
+}
+
 /// The Eraser over a closed group erases it whole, in one undo step;
 /// Shift hides it instead (Groups & Components 2, part B).
 #[test]

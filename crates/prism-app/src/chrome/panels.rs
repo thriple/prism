@@ -25,6 +25,8 @@ pub enum PanelOp {
     /// level) and its index.
     SelectFeature(Vec<InstanceId>, usize),
     Open(Vec<InstanceId>),
+    /// The Outliner's drag: a group into another (the top level for none).
+    MoveInto(Vec<InstanceId>, Vec<InstanceId>),
     Hide(InstanceId, bool),
     Name(InstanceId, String),
     Tag(prism_tools::TagOp),
@@ -136,6 +138,8 @@ pub struct PanelData {
 #[derive(Clone, Debug, Default)]
 pub struct Panels {
     pub outliner: bool,
+    /// The Outliner's search text and filters (brief 62).
+    pub outline_filter: prism_tools::session::OutlineFilter,
     /// The groups whose Features row is open in the Outliner (empty path
     /// for the top level).
     pub features_open: std::collections::BTreeSet<Vec<InstanceId>>,
@@ -390,10 +394,15 @@ fn features_rows(
     }
 }
 
+/// An Outliner row being dragged: its path (egui's drag and drop payload).
+#[derive(Clone, Debug)]
+struct OutlineDrag(Vec<InstanceId>);
+
 fn outliner(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<PanelOp>) {
     if !p.outliner {
         return;
     }
+    let rows = prism_tools::session::filter_outline(&data.outline, &p.outline_filter);
     let r = SideCard::new("Outliner")
         .subtitle(match data.outline.len() {
             0 => "No groups yet".to_owned(),
@@ -401,11 +410,50 @@ fn outliner(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<PanelOp
             n => format!("{n} groups and components"),
         })
         .show(ui, p.folded.contains("Outliner"), |ui| {
+            // Search and filters (brief 62).
+            let f = &mut p.outline_filter;
+            field(ui, &mut f.text, "Search", 200.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add(
+                        SoftButton::new("Components")
+                            .small()
+                            .selected(f.components_only),
+                    )
+                    .clicked()
+                {
+                    f.components_only = !f.components_only;
+                }
+                if ui
+                    .add(SoftButton::new("Hidden").small().selected(f.hidden_only))
+                    .clicked()
+                {
+                    f.hidden_only = !f.hidden_only;
+                }
+                for (id, name, _, _) in &data.tags {
+                    let on = f.tag == Some(*id);
+                    if ui.add(SoftButton::new(name).small().selected(on)).clicked() {
+                        f.tag = (!on).then_some(*id);
+                    }
+                }
+            });
+            ui.add_space(size::MENU_PAD);
+            // While a row is dragged: a place to drop it at the top level.
+            let dragging = egui::DragAndDrop::has_payload_of_type::<OutlineDrag>(ui.ctx());
+            if dragging {
+                let top = ui.add(
+                    egui::Label::new(RichText::new("Drop here: top level").color(color::MUTED))
+                        .sense(egui::Sense::hover()),
+                );
+                if let Some(d) = top.dnd_release_payload::<OutlineDrag>() {
+                    ops.push(PanelOp::MoveInto(d.0.clone(), Vec::new()));
+                }
+            }
             egui::ScrollArea::vertical()
                 .max_height(360.0)
                 .show(ui, |ui| {
                     features_rows(ui, p, &[], 0, &data.top_features, ops);
-                    for row in &data.outline {
+                    for row in &rows {
                         ui.horizontal(|ui| {
                             ui.add_space(row.depth as f32 * 14.0);
                             let eye = if row.hidden { "○" } else { "●" };
@@ -427,11 +475,26 @@ fn outliner(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<PanelOp
                             } else {
                                 text.color(color::INK)
                             };
-                            let resp = ui.add(egui::Label::new(text).sense(egui::Sense::click()));
-                            if resp.double_clicked() {
+                            let resp =
+                                ui.add(egui::Label::new(text).sense(egui::Sense::click_and_drag()));
+                            // Drag a row onto another to move it in.
+                            resp.dnd_set_drag_payload(OutlineDrag(row.path.clone()));
+                            if let Some(d) = resp.dnd_release_payload::<OutlineDrag>() {
+                                if d.0 != row.path {
+                                    ops.push(PanelOp::MoveInto(d.0.clone(), row.path.clone()));
+                                }
+                            } else if resp.double_clicked() {
                                 ops.push(PanelOp::Open(row.path.clone()));
                             } else if resp.clicked() {
                                 ops.push(PanelOp::Select(row.path.clone()));
+                            }
+                            if dragging && resp.contains_pointer() {
+                                ui.painter().rect_stroke(
+                                    resp.rect.expand(2.0),
+                                    4.0,
+                                    egui::Stroke::new(1.0, color::ACCENT),
+                                    egui::StrokeKind::Outside,
+                                );
                             }
                             if row.label != row.kind {
                                 ui.label(
@@ -442,6 +505,9 @@ fn outliner(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<PanelOp
                             }
                         });
                         features_rows(ui, p, &row.path, row.depth + 1, &row.features, ops);
+                    }
+                    if rows.is_empty() && !data.outline.is_empty() {
+                        ui.label(RichText::new("Nothing matches").color(color::MUTED));
                     }
                 });
         });

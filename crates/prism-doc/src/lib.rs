@@ -209,6 +209,14 @@ pub enum Command {
         edges: BTreeSet<prism_topo::EdgeId>,
         soft: bool,
     },
+    /// Move the group or component at `path` (instances from the top) into
+    /// the one at `into` (the top level for none), keeping where it is in
+    /// the world (the Outliner's drag, brief 62). Refused into itself or
+    /// anything inside it.
+    MoveInto {
+        path: Vec<InstanceId>,
+        into: Vec<InstanceId>,
+    },
     /// Hide these loose edges and faces, or (with `hidden` false) show them
     /// again (Edit > Hide on loose geometry).
     HideLoose {
@@ -888,6 +896,7 @@ impl Command {
                     .map_or("Edit", |c| c.name())
             }
             Command::MakeGroup { .. } => "Make Group",
+            Command::MoveInto { .. } => "Move Into Group",
             Command::Explode { .. } => "Explode",
             Command::MakeComponent { .. } => "Make Component",
             Command::MakeUnique { .. } => "Make Unique",
@@ -1464,6 +1473,9 @@ impl Command {
             Command::Explode { instance } => {
                 asm.explode(ctx, *instance);
             }
+            Command::MoveInto { path, into } => {
+                asm.move_into(path, into);
+            }
             Command::Boolean { op, first, second } => {
                 let _ = asm.boolean(ctx, *op, *first, *second);
             }
@@ -1645,6 +1657,7 @@ impl Command {
                 asm.is_locked(*first) || asm.is_locked(*second)
             }
             Command::OuterShell { instances } => any(instances),
+            Command::MoveInto { path, into } => asm.path_locked(path) || asm.path_locked(into),
             Command::AddHole { body, .. } => asm.is_locked(*body),
             Command::Taper { instance, .. } | Command::AddDeform { instance, .. } => {
                 asm.is_locked(*instance)
@@ -1987,6 +2000,7 @@ impl Command {
             Command::In { .. }
             | Command::Batch { .. }
             | Command::MakeGroup { .. }
+            | Command::MoveInto { .. }
             | Command::Boolean { .. }
             | Command::OuterShell { .. }
             | Command::Explode { .. }

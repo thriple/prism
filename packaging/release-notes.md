@@ -34,6 +34,8 @@
 
 **New: drag a component in.** Drag a component's picture from the Components window into the view to place a copy where you let go.
 
+**New: the Outliner can rearrange and search.** Drag a row onto another to put that group inside it, or onto "top level" to take it out. A search box and Components, Hidden and tag filters narrow the list.
+
 **Fixed: two fillets meeting at a corner along a curve.** Filleting a curved edge (a cove) together with a straight one that meets it at a sharp corner left a small ledge where the straight round stopped short. The two rounds now run on until they meet each other cleanly, as at the corner of a box.
 
 **New: chamfers meeting at a point.** Chamfering all the edges at a pyramid's tip (or any point where the chamfers' edges meet on one plane) now cuts the tip off with one flat face, and each chamfer stays a flat face running exactly onto it. It used to be refused.

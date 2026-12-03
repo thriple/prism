@@ -529,6 +529,13 @@ impl App {
                     crate::chrome::PanelOp::Select(path) => s.select_path(&path),
                     crate::chrome::PanelOp::SelectFeature(path, i) => s.select_feature_at(&path, i),
                     crate::chrome::PanelOp::Open(path) => s.open_path_to(&path),
+                    crate::chrome::PanelOp::MoveInto(path, into) => {
+                        if !s.move_into(&path, &into) {
+                            chrome.status_note(
+                                "It cannot go there: not into itself or what is inside it".into(),
+                            );
+                        }
+                    }
                     crate::chrome::PanelOp::Hide(id, hidden) => s.set_hidden(id, hidden),
                     crate::chrome::PanelOp::Name(id, name) => s.name_instance(id, &name),
                     crate::chrome::PanelOp::Tag(t) => {
