@@ -562,6 +562,18 @@ impl Chrome {
                     }
                     "win.materials" => self.panels.materials = true,
                     "win.timelapse" => self.panels.timelapse = true,
+                    // The timeline shows while the recording plays back:
+                    // open the playback (and its window) at once.
+                    "win.timeline" => {
+                        self.panels.timelapse = true;
+                        self.panels.folded.remove("Timelapse");
+                        let t = &self.panel_data.timelapse;
+                        if !t.open && t.steps > 0 {
+                            self.panel_ops.push(panels::PanelOp::Timelapse(
+                                prism_tools::session::TimelapseOp::Open,
+                            ));
+                        }
+                    }
                     "view.edittoolbars" => self.toolbars.editing = true,
                     "view.toolbars" => self.toolbars.window = true,
                     "help.mcp" => self.mcp_open = true,

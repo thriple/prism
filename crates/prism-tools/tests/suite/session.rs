@@ -12048,6 +12048,8 @@ fn a_timelapse_moves_the_camera_and_the_sun_and_puts_them_back() {
     d.s.timelapse_input(TimelapseOp::Path(CameraPath::Turntable));
     d.s.timelapse_input(TimelapseOp::Speed(1.0));
     d.s.timelapse_input(TimelapseOp::Play);
+    // The first tick after Play starts the clock.
+    d.wait(0.05);
     let a = d.s.camera();
     d.wait(1.5);
     let b = d.s.camera();
@@ -12101,4 +12103,48 @@ fn a_timelapse_moves_the_camera_and_the_sun_and_puts_them_back() {
     d.s.timelapse_input(TimelapseOp::Close);
     assert_eq!(d.s.view_style(), &view);
     assert!(d.s.camera().eye.distance(home.eye) < 1e-9);
+}
+
+/// Owner, 2026-12-03: Play after the playhead stopped at the end started
+/// at step 5 (5 steps a second), and Play after scrubbing back ran
+/// straight to the end. The timeline's buttons reach the session stamped
+/// with the last event's time, which is stale while the pointer is over
+/// the panels: the time before Play must not count as playing.
+#[test]
+fn play_starts_where_the_playhead_is_however_long_it_sat() {
+    use prism_tools::session::TimelapseOp;
+    let mut d = Driver::empty();
+    d.s.record_modeling(true);
+    for k in 0..10 {
+        let x = k as f64 * 3.0;
+        rect_on_ground(&mut d, x, 0.0, x + 2.0, 2.0);
+    }
+    d.s.record_modeling(false);
+    d.tool(SELECT);
+    d.s.timelapse_input(TimelapseOp::Open);
+    d.s.timelapse_input(TimelapseOp::Speed(5.0));
+    d.s.timelapse_input(TimelapseOp::Play);
+    for _ in 0..200 {
+        d.wait(0.05);
+    }
+    let p = d.s.timelapse_panel();
+    assert!(!p.playing, "stopped at the end");
+    assert_eq!(p.time, p.length);
+    // Sat at the end for a while, then Play: from the start.
+    d.t += 3.0;
+    d.s.timelapse_input(TimelapseOp::Play);
+    d.wait(0.05);
+    let p = d.s.timelapse_panel();
+    assert!(p.playing);
+    assert!(p.time < 1.0, "from the start, not {}", p.time);
+    // Scrubbed back a while later, then Play: from there.
+    d.s.timelapse_input(TimelapseOp::Pause);
+    d.t += 2.0;
+    d.s.timelapse_input(TimelapseOp::SeekTime(3.0));
+    d.t += 2.0;
+    d.s.timelapse_input(TimelapseOp::Play);
+    d.wait(0.05);
+    let p = d.s.timelapse_panel();
+    assert!(p.playing, "still playing");
+    assert!((3.0..4.0).contains(&p.time), "from step 3, not {}", p.time);
 }

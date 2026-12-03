@@ -227,6 +227,10 @@ pub(super) struct Playback {
     /// Where it is, in frames (fractional while playing).
     pos: f64,
     playing: bool,
+    /// Play was just pressed: the next tick starts the clock and does not
+    /// move on (the button's event carries the last event's time, stale
+    /// while the pointer was over the panels).
+    starting: bool,
     speed: f64,
     show_undone: bool,
     /// The frame drawn, and the document it was built from (to step on
@@ -262,6 +266,7 @@ impl Playback {
             frames,
             pos: 0.0,
             playing: false,
+            starting: false,
             speed,
             show_undone,
             shown: None,
@@ -510,6 +515,7 @@ impl Session {
                         p.pos = 0.0;
                     }
                     p.playing = true;
+                    p.starting = true;
                 }
                 self.show_frame();
             }
@@ -788,6 +794,9 @@ impl Session {
     pub(super) fn timelapse_time(&mut self, dt: f64) {
         let Some(p) = &mut self.playback else { return };
         if !p.playing {
+            return;
+        }
+        if std::mem::take(&mut p.starting) {
             return;
         }
         p.pos += dt * p.speed;

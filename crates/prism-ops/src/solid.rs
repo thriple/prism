@@ -277,6 +277,26 @@ pub fn keep_boundary(model: &mut Model, touched: &BTreeSet<VertexId>, swept: Opt
         if (fhi + pad).cmplt(lo).any() || (hi + pad).cmplt(flo).any() {
             continue;
         }
+        // A face that was there before and meets the swept block only along
+        // a line or at a point: every point of it is off the block, so the
+        // edit leaves which side the solid is on as it was. Not tested: a
+        // shell the winding reads badly (two boxes stacked with the face
+        // between them kept) would lose untouched walls (owner's session
+        // 11, 2026-12-03: an arm on a post pulled out took the post's
+        // front and side away).
+        if let Some(sw) = swept
+            && sw.all_ids.contains(id)
+        {
+            let (blo, bhi) = sw.bounds();
+            let thick = (fhi.min(bhi) - flo.max(blo))
+                .to_array()
+                .iter()
+                .filter(|d| **d > tol.dist)
+                .count();
+            if thick < 2 {
+                continue;
+            }
+        }
         // The first point on the face where both sides give a clear answer.
         let sides = shell::interior(model, *id)
             .into_iter()

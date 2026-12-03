@@ -497,3 +497,41 @@ fn a_new_loop_pushed_in_leaves_a_face_inside() {
     let h = prism_ops::health::check(&m);
     assert_eq!((h.watertight, h.leaky), (1, 0), "{h:?}");
 }
+
+/// Owner's session 11 (2026-12-03): a post with an arm on top, the arm
+/// pulled up from the post's top with Ctrl so the face between them stayed.
+/// Pulling the arm's end out took away the post's front and side, which it
+/// only touches along an edge.
+#[test]
+fn pulling_a_stacked_blocks_side_leaves_the_block_below_whole() {
+    let mut m = cube();
+    let top = prism_ops::face_at(&m, v(2.0, 2.0, 4.0)).expect("top");
+    prism_ops::push_pull(&mut m, top, 1.5, true);
+    let side = prism_ops::face_at(&m, v(4.0, 2.0, 4.75)).expect("upper side");
+    prism_ops::push_pull(&mut m, side, 2.0, false);
+    // Every wall of the box below is still there.
+    for p in [
+        v(2.0, 0.0, 2.0),
+        v(4.0, 2.0, 2.0),
+        v(2.0, 4.0, 2.0),
+        v(0.0, 2.0, 2.0),
+        v(2.0, 2.0, 0.0),
+    ] {
+        assert!(prism_ops::face_at(&m, p).is_some(), "a wall at {p:?}");
+    }
+    // The arm reaches out to x = 6, with a face under the part that hangs
+    // over, and no edge left with one face.
+    assert!(prism_ops::face_at(&m, v(6.0, 2.0, 4.75)).is_some());
+    assert!(prism_ops::face_at(&m, v(5.0, 2.0, 4.0)).is_some());
+    let ef = m.edge_faces();
+    for (id, e) in m.edges() {
+        let n = ef.get(&id).map_or(0, |f| f.len());
+        assert!(
+            n >= 2,
+            "edge {:?}-{:?} has {n} face",
+            m.vertex(e.a),
+            m.vertex(e.b)
+        );
+    }
+    assert_eq!(check::problems(&m), Vec::<String>::new());
+}
