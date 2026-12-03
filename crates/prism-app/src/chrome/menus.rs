@@ -171,7 +171,7 @@ fn keyboard(
             _ => {}
         }
         if right && let MenuKind::Bar(i) = open.kind {
-            let n = chrome.reg.menubar().len();
+            let n = bar_count(chrome, ctx);
             chrome.open_menu(MenuKind::Bar((i + 1) % n));
             return true;
         }
@@ -183,7 +183,7 @@ fn keyboard(
                 l.open_sub = None;
             }
         } else if let MenuKind::Bar(i) = open.kind {
-            let n = chrome.reg.menubar().len();
+            let n = bar_count(chrome, ctx);
             chrome.open_menu(MenuKind::Bar((i + n - 1) % n));
             return true;
         }
@@ -373,4 +373,12 @@ fn level(
             out,
         );
     }
+}
+
+/// How many menu titles the bar shows (a narrow window moves the rest into
+/// "More"), so the arrow keys step through those only.
+fn bar_count(chrome: &Chrome, ctx: &Context) -> usize {
+    ctx.data(|d| d.get_temp::<Vec<BarTitle>>(Id::unique("menu-bar-titles")))
+        .map_or(chrome.reg.menubar().len(), |t| t.len())
+        .max(1)
 }

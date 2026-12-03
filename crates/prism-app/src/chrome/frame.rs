@@ -7,6 +7,7 @@ use prism_ui::widgets::SoftToggle;
 
 use super::DocEvent;
 use super::{Chrome, Layout, MenuKind, OpenMenu, dock};
+use crate::actions::registry::Entry;
 use egui::epaint::RectShape;
 
 pub(super) fn show(chrome: &mut Chrome, ctx: &Context) -> Layout {
@@ -31,7 +32,7 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) -> Layout {
     };
     let body_bottom = status.top();
     // The left rail: no space when it is empty either.
-    let left_w = dock::left_width(chrome);
+    let left_w = dock::left_width(chrome, vec2(screen.width(), body_bottom - body_top));
     let dock_rect = Rect::from_min_max(
         pos2(screen.left() + g, body_top),
         pos2(screen.left() + g + left_w, body_bottom),
@@ -218,25 +219,37 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) -> Layout {
                 p.galley(chip.center() - g.size() * 0.5, g, color::INK_BRIGHT);
                 left_end = chip.left();
             }
-            let hint = p.layout(
+            // One line: a narrow window cuts the hint short with "…" and
+            // shows it whole on hover (owner, 2026-12-03).
+            let colour = if chrome.status_warn {
+                color::WARN
+            } else {
+                color::MUTED
+            };
+            let wide = (left_end - rect.left() - 3.0 * size::TOP_BAR_PAD).max(50.0);
+            let mut job = egui::text::LayoutJob::simple_singleline(
                 chrome.status.clone(),
                 theme::body(),
-                if chrome.status_warn {
-                    color::WARN
-                } else {
-                    color::MUTED
-                },
-                (left_end - rect.left() - 3.0 * size::TOP_BAR_PAD).max(50.0),
+                colour,
             );
-            let first = hint.rows.first().map(|r| r.row.size.y).unwrap_or(0.0);
-            p.galley(
-                pos2(
-                    rect.left() + size::TOP_BAR_PAD,
-                    rect.center().y - first * 0.5,
-                ),
-                hint,
-                color::MUTED,
+            job.wrap = egui::text::TextWrapping {
+                max_width: wide,
+                max_rows: 1,
+                break_anywhere: true,
+                overflow_character: Some('…'),
+            };
+            let hint = p.layout_job(job);
+            let at = pos2(
+                rect.left() + size::TOP_BAR_PAD,
+                rect.center().y - hint.size().y * 0.5,
             );
+            let cut = hint.elided;
+            let area = Rect::from_min_size(at, hint.size());
+            p.galley(at, hint, colour);
+            if cut {
+                ui.interact(area, Id::unique("status-hint"), Sense::hover())
+                    .on_hover_text(chrome.status.clone());
+            }
         });
 
     Layout {
@@ -361,16 +374,74 @@ fn top_bar(chrome: &mut Chrome, ctx: &Context, rect: Rect) {
             );
             ui.painter().extend(shapes);
 
+            // A narrow window (owner, 2026-12-03): first the corner
+            // switches lose their labels, then the menu titles tighten, then
+            // the app's name goes, and last the menus that still do not fit
+            // move into a "More" menu at the end.
+            let menus = chrome.reg.menubar();
+            let widths = |pad: f32| -> Vec<f32> {
+                menus
+                    .iter()
+                    .map(|(name, _)| {
+                        ui.painter()
+                            .layout_no_wrap((*name).to_owned(), theme::body_medium(), color::INK)
+                            .size()
+                            .x
+                            + 2.0 * pad
+                    })
+                    .collect()
+            };
+            let name_w = ui
+                .painter()
+                .layout_no_wrap("Prism".to_owned(), theme::title(), color::INK)
+                .size()
+                .x
+                + size::TOP_BAR_PAD;
+            let row = |ws: &[f32]| ws.iter().map(|w| w + size::MENU_BAR_GAP).sum::<f32>();
+            let room = |labels: bool| corner_left(ui, bar, labels) - bar.left() - size::TOP_BAR_PAD;
+            let full = widths(size::MENU_BAR_BUTTON_PAD);
+            let tight = widths(size::MENU_BAR_BUTTON_PAD * 0.5);
+            let (labels, pad, show_name) = if name_w + row(&full) <= room(true) {
+                (true, size::MENU_BAR_BUTTON_PAD, true)
+            } else if name_w + row(&full) <= room(false) {
+                (false, size::MENU_BAR_BUTTON_PAD, true)
+            } else if name_w + row(&tight) <= room(false) {
+                (false, size::MENU_BAR_BUTTON_PAD * 0.5, true)
+            } else {
+                (false, size::MENU_BAR_BUTTON_PAD * 0.5, false)
+            };
+            let ws = widths(pad);
+            let space = room(labels) - if show_name { name_w } else { 0.0 };
+            let more_w = ui
+                .painter()
+                .layout_no_wrap(MORE.to_owned(), theme::body_medium(), color::INK)
+                .size()
+                .x
+                + 2.0 * pad;
+            let shown = if row(&ws) <= space {
+                ws.len()
+            } else {
+                let mut used = more_w + size::MENU_BAR_GAP;
+                ws.iter()
+                    .take_while(|w| {
+                        used += *w + size::MENU_BAR_GAP;
+                        used <= space
+                    })
+                    .count()
+            };
+
             let mut x = bar.left() + size::TOP_BAR_PAD;
-            let title = ui.painter().text(
-                pos2(x, bar.center().y),
-                Align2::LEFT_CENTER,
-                "Prism",
-                theme::title(),
-                color::INK,
-            );
-            x = title.right() + size::TOP_BAR_PAD;
-            corner_toggles(chrome, ui, bar);
+            if show_name {
+                let title = ui.painter().text(
+                    pos2(x, bar.center().y),
+                    Align2::LEFT_CENTER,
+                    "Prism",
+                    theme::title(),
+                    color::INK,
+                );
+                x = title.right() + size::TOP_BAR_PAD;
+            }
+            corner_toggles(chrome, ui, bar, labels);
 
             let open_bar = match &chrome.menu {
                 Some(OpenMenu {
@@ -380,13 +451,13 @@ fn top_bar(chrome: &mut Chrome, ctx: &Context, rect: Rect) {
                 _ => None,
             };
             let mut titles = Vec::new();
-            for (i, (name, _)) in chrome.reg.menubar().iter().enumerate() {
+            for (i, (name, _)) in menus.iter().enumerate().take(shown) {
                 let galley = ui.painter().layout_no_wrap(
                     (*name).to_owned(),
                     theme::body_medium(),
                     color::INK,
                 );
-                let w = galley.size().x + 2.0 * size::MENU_BAR_BUTTON_PAD;
+                let w = galley.size().x + 2.0 * pad;
                 let r = Rect::from_center_size(
                     pos2(x + w * 0.5, bar.center().y),
                     vec2(w, size::MENU_BAR_BUTTON_HEIGHT),
@@ -424,6 +495,35 @@ fn top_bar(chrome: &mut Chrome, ctx: &Context, rect: Rect) {
                 }
                 titles.push(BarTitle { rect: r });
             }
+            if shown < menus.len() {
+                let galley =
+                    ui.painter()
+                        .layout_no_wrap(MORE.to_owned(), theme::body_medium(), color::INK);
+                let r = Rect::from_center_size(
+                    pos2(x + more_w * 0.5, bar.center().y),
+                    vec2(more_w, size::MENU_BAR_BUTTON_HEIGHT),
+                );
+                let resp = ui.interact(r, Id::unique("menu-bar-more"), Sense::click());
+                let ink = if resp.hovered() {
+                    color::INK_BRIGHT
+                } else {
+                    color::INK
+                };
+                ui.painter()
+                    .galley(r.center() - galley.size() * 0.5, galley, ink);
+                if resp.clicked() {
+                    let entries = menus[shown..]
+                        .iter()
+                        .map(|(name, items)| Entry::Sub(name, Entry::from_items(items)))
+                        .collect();
+                    chrome.menu = None;
+                    chrome.open_menu(MenuKind::Context {
+                        at: r.left_bottom() + vec2(0.0, size::MENU_GAP),
+                        heading: String::new(),
+                        entries,
+                    });
+                }
+            }
             ctx.data_mut(|d| d.insert_temp(Id::unique("menu-bar-titles"), titles));
         });
 }
@@ -431,9 +531,10 @@ fn top_bar(chrome: &mut Chrome, ctx: &Context, rect: Rect) {
 /// The top right corner of the menu bar (brief 60, the owner's layout):
 /// Record Modeling in the corner, red while it records, and View > Effects
 /// beside it. Each runs the same action as its menu.
-fn corner_toggles(chrome: &mut Chrome, ui: &mut egui::Ui, bar: Rect) {
+fn corner_toggles(chrome: &mut Chrome, ui: &mut egui::Ui, bar: Rect, labels: bool) {
     let y = bar.center().y;
     let right = bar.right() - size::TOP_BAR_PAD;
+    let label = |l: &'static str| if labels { l } else { "" };
     let recording = chrome.is_on("rec.model");
     let r = soft_switch(
         chrome,
@@ -441,7 +542,7 @@ fn corner_toggles(chrome: &mut Chrome, ui: &mut egui::Ui, bar: Rect) {
         right,
         y,
         "rec.model",
-        "Record",
+        label("Record"),
         "Record Modeling: keeps every edit you make, to play back as a timelapse. \
          Off until you press it; press again to stop.",
     );
@@ -457,9 +558,37 @@ fn corner_toggles(chrome: &mut Chrome, ui: &mut egui::Ui, bar: Rect) {
         dot - size::RECORD_DOT - size::TOP_BAR_PAD,
         y,
         "view.effects",
-        "Effects",
+        label("Effects"),
         "Effects: a short line animation when an edit finishes",
     );
+}
+
+/// The title of the menu that holds the menus a narrow window has no room
+/// for.
+const MORE: &str = "More";
+
+/// Where the corner switches start, from the left (see `corner_toggles`).
+fn corner_left(ui: &egui::Ui, bar: Rect, labels: bool) -> f32 {
+    let one = |label: &str| {
+        let text = if labels {
+            ui.painter()
+                .layout_no_wrap(label.to_owned(), theme::body(), color::INK)
+                .size()
+                .x
+                + size::ROW_GAP * 1.6
+        } else {
+            0.0
+        };
+        text + size::TOGGLE[0]
+    };
+    bar.right()
+        - size::TOP_BAR_PAD
+        - one("Record")
+        - size::ROW_GAP
+        - size::RECORD_DOT
+        - size::TOP_BAR_PAD
+        - one("Effects")
+        - size::TOP_BAR_PAD
 }
 
 /// The kit's switch for action `id`, its right end at `right`: returns
@@ -478,7 +607,11 @@ fn soft_switch(
         .painter()
         .layout_no_wrap(label.to_owned(), theme::body(), color::INK);
     let [w, h] = size::TOGGLE;
-    let width = galley.size().x + size::ROW_GAP * 1.6 + w;
+    let width = if label.is_empty() {
+        w
+    } else {
+        galley.size().x + size::ROW_GAP * 1.6 + w
+    };
     let r = Rect::from_min_size(pos2(right - width, y - h * 0.5), vec2(width, h));
     let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(r));
     let resp = inner

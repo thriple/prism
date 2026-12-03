@@ -15,6 +15,7 @@ pub struct ToolButton<'a> {
     active: bool,
     enabled: bool,
     tint: Option<egui::Color32>,
+    size: Option<egui::Vec2>,
 }
 
 impl<'a> ToolButton<'a> {
@@ -25,6 +26,7 @@ impl<'a> ToolButton<'a> {
             active: false,
             enabled: true,
             tint: None,
+            size: None,
         }
     }
 
@@ -46,6 +48,13 @@ impl<'a> ToolButton<'a> {
         self
     }
 
+    /// A wider or taller button than the square default (a toolbar's short
+    /// last line shares its space this way); the icon stays centred.
+    pub fn size(mut self, size: egui::Vec2) -> Self {
+        self.size = Some(size);
+        self
+    }
+
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
@@ -60,7 +69,7 @@ impl Widget for ToolButton<'_> {
         } else {
             Sense::hover()
         };
-        let (rect, response) = ui.allocate_exact_size(vec2(side, side), sense);
+        let (rect, response) = ui.allocate_exact_size(self.size.unwrap_or(vec2(side, side)), sense);
         let down = self.enabled && (response.is_pointer_button_down_on() || self.active);
         let target = if !self.enabled {
             depth::DOCK_DISABLED

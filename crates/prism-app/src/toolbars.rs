@@ -222,6 +222,26 @@ pub fn grid(n: usize, lines: usize, vertical: bool) -> (Vec<(usize, usize)>, (us
     (cells, size)
 }
 
+/// Like `grid`, but every line is full: the buttons of a last, short line
+/// widen to share it (owner, 2026-12-03: toolbars fill the dock's space).
+/// For each button: its place along the toolbar, and where it starts across
+/// and how wide it is there, in cells.
+pub fn spans(n: usize, lines: usize) -> Vec<(usize, f32, f32)> {
+    let lines = lines.max(1);
+    let full = n / lines * lines;
+    (0..n)
+        .map(|k| {
+            let along = k / lines;
+            if k < full {
+                (along, (k % lines) as f32, 1.0)
+            } else {
+                let span = lines as f32 / (n - full) as f32;
+                (along, (k - full) as f32 * span, span)
+            }
+        })
+        .collect()
+}
+
 /// A rectangle in points: left, top, width, height.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Box2 {
@@ -450,6 +470,25 @@ mod view_toolbar {
                 prism_ui::icon::Icon::parse(svg).unwrap_or_else(|e| panic!("{id}: {e}"));
             }
         }
+    }
+
+    #[test]
+    fn a_short_last_line_is_shared_by_its_buttons() {
+        // Seven buttons two across: three full lines, and one wide button.
+        use crate::toolbars::spans;
+        let s = spans(7, 2);
+        assert_eq!(s[5], (2, 1.0, 1.0));
+        assert_eq!(s[6], (3, 0.0, 2.0));
+        // Three across, five buttons: the last two share three cells.
+        let s = spans(5, 3);
+        assert_eq!(s[3], (1, 0.0, 1.5));
+        assert_eq!(s[4], (1, 1.5, 1.5));
+        // Even counts are plain.
+        assert!(spans(6, 2).iter().all(|c| c.2 == 1.0));
+        // Fewer buttons than the dock is wide: they share the one line.
+        assert_eq!(spans(1, 3), vec![(0, 0.0, 3.0)]);
+        let s = spans(3, 4);
+        assert!(s.iter().all(|c| c.0 == 0 && (c.2 - 4.0 / 3.0).abs() < 1e-6));
     }
 
     /// Brief 61: an icon with coloured parts sits in a toolset that has a

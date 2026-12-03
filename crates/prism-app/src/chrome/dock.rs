@@ -10,7 +10,7 @@ use prism_ui::widgets::{SoftButton, ToolButton, tooltip};
 use super::{Chrome, MenuKind, Source};
 use crate::actions::keymap::{Chord, Mods, key_label};
 use crate::actions::registry::Entry;
-use crate::toolbars::{Box2, Dock, Layout, docked_thickness, fit, grid, snap};
+use crate::toolbars::{Box2, Dock, Layout, docked_thickness, fit, grid, snap, spans};
 
 // The scroll bar floats inside the side padding, so it never covers the
 // buttons or needs a horizontal scroll bar. Checked when compiling.
@@ -131,10 +131,44 @@ pub fn width(cols: usize) -> f32 {
     2.0 * size::DOCK_PAD_X + cols * B + (cols - 1.0).max(0.0) * G
 }
 
-/// The left rail's width: as its thickest toolbar; a thin strip while a
-/// toolbar is dragged and the rail is empty; none otherwise.
-pub fn left_width(chrome: &Chrome) -> f32 {
-    match thickness(chrome, Dock::Left) {
+/// The most columns the rail grows to when the window is short.
+const RAIL_MAX_LINES: usize = 4;
+
+/// How many buttons across the left rail is, in a space `avail` points
+/// (its whole height, the window's width): as its thickest toolbar, and
+/// more when the window is too short to show every toolbar without
+/// scrolling, up to four, and never more than a quarter of the window wide
+/// (owner, 2026-12-03: toolbars fill the space they have).
+fn rail_lines(chrome: &Chrome, avail: Vec2) -> usize {
+    let base = thickness(chrome, Dock::Left);
+    if base == 0 {
+        return 0;
+    }
+    let names = chrome.toolbars.layout.in_dock(Dock::Left);
+    let title = if chrome.toolbars.editing {
+        TITLE + G
+    } else {
+        0.0
+    };
+    let tall = |k: usize| {
+        let bars: f32 = names
+            .iter()
+            .map(|n| block(ids_of(chrome, n).len(), k, true, G).y + title)
+            .sum();
+        bars + (names.len().max(1) - 1) as f32 * (2.0 * G + size::DOCK_GROUP_GAP)
+    };
+    let room = avail.y - 2.0 * size::DOCK_PAD_Y;
+    let mut k = base;
+    while k < RAIL_MAX_LINES && tall(k) > room && width(k + 1) <= avail.x * 0.25 {
+        k += 1;
+    }
+    k
+}
+
+/// The left rail's width in a space `avail` (see `rail_lines`); a thin
+/// strip while a toolbar is dragged and the rail is empty; none otherwise.
+pub fn left_width(chrome: &Chrome, avail: Vec2) -> f32 {
+    match rail_lines(chrome, avail) {
         0 if chrome.toolbars.drag.is_some() => DROP_STRIP,
         0 => 0.0,
         t => width(t),
@@ -161,7 +195,7 @@ fn top_flow(chrome: &Chrome, width: f32) -> (Vec<(String, Rect)>, f32) {
     let (mut x, mut y) = (0.0, 0.0);
     for name in t.layout.in_dock(Dock::Top) {
         let n = ids_of(chrome, name).len();
-        let s = block(n, lines_of(chrome, name), false, G);
+        let s = block(n, rows, false, G);
         if x > 0.0 && x + s.x > width {
             x = 0.0;
             y += line_h + TOP_SPACING * 0.5;
@@ -246,13 +280,24 @@ fn buttons(
     tip_beside: Rect,
     hits: &mut Hits,
 ) {
-    let (cells, _) = grid(ids.len(), lines, vertical);
-    for (id, (c, r)) in ids.iter().zip(cells) {
-        let at = rect.min + vec2(c as f32 * (B + gap), r as f32 * (B + gap));
+    let step = B + gap;
+    for (id, (along, start, span)) in ids.iter().zip(spans(ids.len(), lines)) {
+        let (at, size) = if vertical {
+            (
+                rect.min + vec2(start * step, along as f32 * step),
+                vec2(span * step - gap, B),
+            )
+        } else {
+            (
+                rect.min + vec2(along as f32 * step, start * step),
+                vec2(B, span * step - gap),
+            )
+        };
         let label = hint(chrome.keymap.primary(id).as_ref());
         let resp = ui.put(
-            Rect::from_min_size(at, vec2(B, B)),
+            Rect::from_min_size(at, size),
             ToolButton::new(chrome.icons.get(id))
+                .size(size)
                 .hint(&label)
                 .tint(toolset_tint(id))
                 .active(chrome.checked(id))
@@ -416,6 +461,9 @@ fn show_left(chrome: &mut Chrome, ctx: &Context, rect: Rect, hits: &mut Hits) {
         .map(str::to_owned)
         .collect();
     let mut drawn = Vec::new();
+    // Every toolbar in the rail is as thick as the rail, so none leaves a
+    // column empty (owner, 2026-12-03).
+    let left_lines = rail_lines(chrome, vec2(ctx.viewport_rect().width(), rect.height())).max(1);
     Area::new(Id::unique("dock"))
         .order(Order::Background)
         .fixed_pos(rect.min)
@@ -464,7 +512,7 @@ fn show_left(chrome: &mut Chrome, ctx: &Context, rect: Rect, hits: &mut Hits) {
                             divider(ui, d.left_center(), d.right_center());
                         }
                         let ids = ids_of(chrome, name);
-                        let lines = lines_of(chrome, name);
+                        let lines = left_lines;
                         let s = block(ids.len(), lines, true, G);
                         let w = inner.width();
                         if editing {
@@ -495,6 +543,7 @@ fn show_top(chrome: &mut Chrome, ctx: &Context, rect: Rect, hits: &mut Hits) {
     let inner = rect.shrink(TOP_PAD);
     let (bars, _) = top_flow(chrome, inner.width());
     let editing = chrome.toolbars.editing;
+    let top_lines = thickness(chrome, Dock::Top).max(1);
     let mut drawn = Vec::new();
     Area::new(Id::unique("top-dock"))
         .order(Order::Background)
@@ -524,17 +573,7 @@ fn show_top(chrome: &mut Chrome, ctx: &Context, rect: Rect, hits: &mut Hits) {
                 } else {
                     r
                 };
-                buttons(
-                    ui,
-                    chrome,
-                    ids,
-                    buttons_rect,
-                    lines_of(chrome, name),
-                    false,
-                    G,
-                    r,
-                    hits,
-                );
+                buttons(ui, chrome, ids, buttons_rect, top_lines, false, G, r, hits);
                 drawn.push((name.clone(), r));
             }
         });

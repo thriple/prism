@@ -29,7 +29,12 @@ impl Widget for SoftToggle<'_> {
             .painter()
             .layout_no_wrap(self.label.clone(), theme::body(), color::INK);
         let [w, h] = size::TOGGLE;
-        let gap = size::ROW_GAP * 1.6;
+        // No label, no gap: the switch alone (a narrow menu bar).
+        let gap = if self.label.is_empty() {
+            0.0
+        } else {
+            size::ROW_GAP * 1.6
+        };
         let want = vec2(galley.size().x + gap + w, h);
         let (rect, mut response) = ui.allocate_exact_size(want, Sense::click());
         if response.clicked() {

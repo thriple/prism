@@ -8,6 +8,8 @@
 
 **New: tool icons with colour.** Every tool on the toolbars is redrawn, and each toolset has its own colour: amber for drawing, coral for editing, mint for measuring and guides, pink for shapes, orange for solids, and so on. The coloured part shows what the tool makes or changes. Menus and command search keep the plain icons.
 
+**Changed: toolbars fill their space.** Each toolset now fills the full width of the toolbar dock, and a set that does not divide evenly widens its last buttons instead of leaving gaps. When the window is too short to show every tool, the left toolbar grows to up to four columns (never more than a quarter of the window). In a narrow window the menu bar folds the menus that do not fit into a More menu, and the Effects and Record switches drop their labels.
+
 **Changed: one Loft.** Draw > Surface has one Loft now, the tool. Select the curves first and start it: they become its sides at once (a ring of curves fills, curves apart loft through in order), and Enter makes it. You can still click edges to pick sides as before.
 
 **Changed: the Window menu is in alphabetical order** (Preferences, Keyboard Shortcuts and the document switching stay at the bottom).
