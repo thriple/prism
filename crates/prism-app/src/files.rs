@@ -84,6 +84,9 @@ pub struct Files {
     /// steps its file holds, and whether it was recording last frame.
     rec_written: usize,
     rec_was_on: bool,
+    /// The timeline its file holds (a key set in the Timelapse window
+    /// makes it unwritten too).
+    rec_timeline: prism_doc::timeline::Timeline,
 }
 
 /// The key the view style is saved under in the file's settings (View
@@ -156,6 +159,7 @@ impl Files {
             quit: false,
             rec_written: 0,
             rec_was_on: false,
+            rec_timeline: Default::default(),
             base: Base {
                 bytes: base,
                 log_len: session.document().log().count(),
@@ -378,6 +382,7 @@ impl Files {
         {
             Ok(rec) => {
                 self.rec_written = rec.len();
+                self.rec_timeline = rec.timeline.clone();
                 s.set_modeling_recording(rec);
             }
             Err(e) => chrome.status_note(format!("The modeling recording was not read: {e}")),
@@ -391,13 +396,16 @@ impl Files {
         let (Some(path), Some(rec)) = (&self.path, s.modeling_recording()) else {
             return;
         };
-        if rec.is_empty() || rec.len() == self.rec_written {
+        if rec.is_empty() || (rec.len() == self.rec_written && rec.timeline == self.rec_timeline) {
             return;
         }
         let bytes = prism_file::recording::write_recording(rec, app_version());
         let rec_path = prism_file::recording::recording_path(path);
         match doc_files::write_beside(&rec_path, &bytes) {
-            Ok(()) => self.rec_written = rec.len(),
+            Ok(()) => {
+                self.rec_written = rec.len();
+                self.rec_timeline = rec.timeline.clone();
+            }
             Err(e) => chrome.status_note(format!("The modeling recording was not saved: {e}")),
         }
     }

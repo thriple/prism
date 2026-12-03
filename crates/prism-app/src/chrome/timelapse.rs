@@ -3,7 +3,7 @@
 //! the Record switch in the top right corner makes the recording.
 
 use egui::{RichText, Ui};
-use prism_tools::session::TimelapseOp;
+use prism_tools::session::{CameraPath, TimelapseOp};
 use prism_ui::theme::{color, size};
 use prism_ui::widgets::{SideCard, SoftButton, SoftSlider};
 
@@ -100,10 +100,96 @@ pub(super) fn card(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<
             {
                 ops.push(PanelOp::Timelapse(TimelapseOp::ShowUndone(!t.show_undone)));
             }
+            ui.add_space(size::MENU_PAD);
+            ui.label("Camera");
+            ui.horizontal_wrapped(|ui| {
+                for (label, path, tip) in [
+                    (
+                        "Still",
+                        CameraPath::Still,
+                        "Where you put it: orbit, pan and zoom as usual",
+                    ),
+                    (
+                        "Turntable",
+                        CameraPath::Turntable,
+                        "Once round the finished model",
+                    ),
+                    (
+                        "Follow",
+                        CameraPath::Follow,
+                        "Eases toward what each step changed",
+                    ),
+                    ("Keyed", CameraPath::Keyed, "Along the camera keys you set"),
+                ] {
+                    if ui
+                        .add(SoftButton::new(label).small().selected(t.path == path))
+                        .on_hover_text(tip)
+                        .clicked()
+                    {
+                        ops.push(PanelOp::Timelapse(TimelapseOp::Path(path)));
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                if ui
+                    .add(SoftButton::new("Key this view").small())
+                    .on_hover_text(
+                        "A camera key at this step, from the view now (Keyed follows them)",
+                    )
+                    .clicked()
+                {
+                    ops.push(PanelOp::Timelapse(TimelapseOp::CameraKey));
+                }
+                if t.camera_keys > 0
+                    && ui
+                        .add(SoftButton::new("Clear").small())
+                        .on_hover_text("Take away every camera key")
+                        .clicked()
+                {
+                    ops.push(PanelOp::Timelapse(TimelapseOp::ClearCameraKeys));
+                }
+            });
+            muted(ui, &format!("{} camera keys", t.camera_keys));
+            ui.add_space(size::MENU_PAD);
+            ui.label("Sun");
+            ui.horizontal(|ui| {
+                let day = t.sun_keys > 0;
+                if ui
+                    .add(SoftButton::new("One day").small().selected(day))
+                    .on_hover_text("Sunrise at the first step to sunset at the last, with shadows")
+                    .clicked()
+                {
+                    ops.push(PanelOp::Timelapse(TimelapseOp::OneDay(true)));
+                }
+                if day
+                    && ui
+                        .add(SoftButton::new("No sun").small())
+                        .on_hover_text("Take away every sun key (the view's own light)")
+                        .clicked()
+                {
+                    ops.push(PanelOp::Timelapse(TimelapseOp::OneDay(false)));
+                }
+            });
             muted(
                 ui,
-                "The camera still moves while it plays. Camera paths and the sun come next.",
+                &match t.sun_hours {
+                    Some(h) => format!(
+                        "The hour at this step: {:02}:{:02}",
+                        h as u32,
+                        ((h.fract()) * 60.0).round() as u32
+                    ),
+                    None => "The hour at this step (sets a sun key)".to_owned(),
+                },
             );
+            let mut hours = t.sun_hours.unwrap_or(12.0) as f32;
+            if ui
+                .add(SoftSlider::new(&mut hours, 0.0..=24.0, "Hour at this step").step(0.25))
+                .on_hover_text("A sun key at this step: the time of day here")
+                .changed()
+            {
+                ops.push(PanelOp::Timelapse(TimelapseOp::SunKey(f64::from(hours))));
+            }
+            muted(ui, &format!("{} sun keys", t.sun_keys));
         },
     );
     if after_card(ui, &mut p.folded, "Timelapse", resp) {

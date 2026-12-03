@@ -10,7 +10,10 @@
 //! plays the same frames.
 
 use prism_doc::recorder::{Recording, Step};
+use prism_doc::timeline::{CameraKey, Ease, SunKey};
 use prism_doc::{Assembly, Document};
+use prism_math::DVec3;
+use prism_view::Camera;
 use serde::{Deserialize, Serialize};
 
 use super::{Input, Key, Session};
@@ -19,6 +22,21 @@ use super::{Input, Key, Session};
 pub const SPEED: f64 = 10.0;
 /// The slowest and fastest speeds, steps a second.
 pub const SPEEDS: (f64, f64) = (0.5, 1000.0);
+
+/// How the camera moves while a timelapse plays (brief 60 Part 4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CameraPath {
+    /// Where the person puts it (orbit, pan and zoom as usual).
+    #[default]
+    Still,
+    /// Once round the finished model over the whole playback.
+    Turntable,
+    /// Eases toward what each step changed, from the starting view's
+    /// direction.
+    Follow,
+    /// Along the camera keys set on the timeline.
+    Keyed,
+}
 
 /// A change from the Timelapse window (recorded as `Input::Timelapse`).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -35,6 +53,16 @@ pub enum TimelapseOp {
     Speed(f64),
     /// Show work that was later undone (off: only the path that stayed).
     ShowUndone(bool),
+    /// How the camera moves.
+    Path(CameraPath),
+    /// A camera key at the step shown, from the camera now.
+    CameraKey,
+    ClearCameraKeys,
+    /// The sun from sunrise to sunset over the whole playback (on), or no
+    /// sun keys (off).
+    OneDay(bool),
+    /// A sun key at the step shown: this hour of the day (keeps the day).
+    SunKey(f64),
 }
 
 /// What the Timelapse window shows.
@@ -54,6 +82,12 @@ pub struct TimelapsePanel {
     pub steps: usize,
     /// Recording now (the Record toggle).
     pub recording: bool,
+    pub path: CameraPath,
+    /// Camera keys and sun keys on the timeline.
+    pub camera_keys: usize,
+    pub sun_keys: usize,
+    /// The sun's hour at the step shown, when it has keys.
+    pub sun_hours: Option<f64>,
 }
 
 /// The playback in progress.
@@ -71,10 +105,25 @@ pub(super) struct Playback {
     /// from without starting again).
     shown: Option<usize>,
     cursor: Option<(usize, usize, Document)>,
+    path: CameraPath,
+    /// The camera and view settings before it opened (put back on close),
+    /// and the finished model's box (what the turntable and the follow
+    /// frame).
+    home: Camera,
+    view_before: prism_view::ViewStyle,
+    bounds: Option<(DVec3, DVec3)>,
+    /// Where the follow camera is looking, and where it is heading.
+    follow: Option<(DVec3, DVec3)>,
 }
 
 impl Playback {
-    fn new(rec: Recording, show_undone: bool, speed: f64) -> Playback {
+    fn new(
+        rec: Recording,
+        show_undone: bool,
+        speed: f64,
+        home: Camera,
+        view: prism_view::ViewStyle,
+    ) -> Playback {
         let frames = frames_of(&rec, show_undone);
         Playback {
             rec,
@@ -85,6 +134,68 @@ impl Playback {
             show_undone,
             shown: None,
             cursor: None,
+            path: CameraPath::Still,
+            home,
+            view_before: view,
+            bounds: None,
+            follow: None,
+        }
+    }
+
+    /// The timeline's time at the playback's place: the recording's own
+    /// step number (counted over every segment), between two frames as far
+    /// as it is between them. Keys stay at their steps whatever frames are
+    /// shown.
+    fn time(&self) -> f64 {
+        let step = |k: usize| -> f64 {
+            self.frames.get(k).map_or(0.0, |&(seg, state)| {
+                let before: usize = self.rec.segments[..seg].iter().map(|s| s.steps.len()).sum();
+                (before + state) as f64
+            })
+        };
+        let k = self.frame();
+        let frac = (self.pos - k as f64).clamp(0.0, 1.0);
+        let (a, b) = (
+            step(k),
+            step((k + 1).min(self.frames.len().saturating_sub(1))),
+        );
+        a + (b - a) * frac
+    }
+
+    /// Where the camera goes now, by the path chosen (None: left alone).
+    fn camera(&self, aspect: f64) -> Option<Camera> {
+        let (lo, hi) = self.bounds?;
+        let centre = lo.lerp(hi, 0.5);
+        match self.path {
+            CameraPath::Still => None,
+            CameraPath::Turntable => {
+                // Framed on the finished model from the starting view's
+                // height, once round over the playback.
+                let fit = self.home.extents(lo, hi, aspect);
+                let turn = std::f64::consts::TAU * self.pos / self.frames.len().max(1) as f64;
+                Some(
+                    Camera {
+                        eye: centre + (fit.eye - fit.target),
+                        target: centre,
+                    }
+                    .orbit(centre, turn, 0.0),
+                )
+            }
+            CameraPath::Follow => {
+                let (at, _) = self.follow?;
+                let fit = self.home.extents(lo, hi, aspect);
+                // Half the distance that fits the whole model: close enough
+                // to see the work, far enough to see where it is.
+                let back = (fit.eye - fit.target) * 0.6;
+                Some(Camera {
+                    eye: at + back,
+                    target: at,
+                })
+            }
+            CameraPath::Keyed => self.rec.timeline.camera.at(self.time()).map(|k| Camera {
+                eye: k.eye,
+                target: k.target,
+            }),
         }
     }
 
@@ -163,6 +274,10 @@ impl Session {
                 step: p.step_name(),
                 steps,
                 recording,
+                path: p.path,
+                camera_keys: p.rec.timeline.camera.keys().len(),
+                sun_keys: p.rec.timeline.sun.keys().len(),
+                sun_hours: p.rec.timeline.sun.at(p.time()).map(|k| k.hours),
             },
             None => TimelapsePanel {
                 speed: SPEED,
@@ -190,11 +305,22 @@ impl Session {
                     self.ctx.clear();
                     self.build_scene();
                 }
-                self.playback = Some(Playback::new(rec, false, SPEED));
+                let mut p = Playback::new(rec, false, SPEED, self.camera(), self.view.clone());
+                // The finished model (the document as it is) frames the
+                // turntable and the follow camera.
+                p.bounds = self.scene.bounds;
+                self.playback = Some(p);
                 self.show_frame();
             }
             TimelapseOp::Close => {
-                if self.playback.take().is_some() {
+                if let Some(p) = self.playback.take() {
+                    // The camera and the sun as they were.
+                    if p.path != CameraPath::Still {
+                        self.camera = p.home;
+                        self.motion = None;
+                    }
+                    self.view = p.view_before;
+                    self.style = self.view.apply(&prism_view::style::Style::default());
                     self.playback_scene = None;
                     self.version += 1;
                     self.highlight_dirty = true;
@@ -234,16 +360,117 @@ impl Session {
                     // Stay at the same place in the recording, as near as
                     // the new list of frames has it.
                     let at = p.frames.get(p.frame()).copied();
-                    *p = Playback::new(p.rec.clone(), on, p.speed);
+                    let mut q =
+                        Playback::new(p.rec.clone(), on, p.speed, p.home, p.view_before.clone());
+                    q.path = p.path;
+                    q.bounds = p.bounds;
+                    *p = q;
                     if let Some(at) = at {
                         p.pos = p.frames.iter().position(|f| *f >= at).unwrap_or(0) as f64;
                     }
                 }
                 self.show_frame();
             }
+            TimelapseOp::Path(path) => {
+                if let Some(p) = &mut self.playback {
+                    p.path = path;
+                    p.follow = None;
+                    if path == CameraPath::Still {
+                        self.camera = p.home;
+                        self.motion = None;
+                    }
+                }
+                self.timelapse_view();
+            }
+            TimelapseOp::CameraKey => {
+                let cam = self.camera();
+                if let Some(p) = &mut self.playback {
+                    let at = p.time();
+                    p.rec.timeline.camera.set(
+                        at,
+                        CameraKey {
+                            eye: cam.eye,
+                            target: cam.target,
+                        },
+                        Ease::Smooth,
+                    );
+                }
+                self.keep_timeline();
+            }
+            TimelapseOp::ClearCameraKeys => {
+                if let Some(p) = &mut self.playback {
+                    p.rec.timeline.camera = Default::default();
+                }
+                self.keep_timeline();
+            }
+            TimelapseOp::OneDay(on) => {
+                if let Some(p) = &mut self.playback {
+                    if on {
+                        let end = p.rec.len() as f64;
+                        // Midsummer in the north, sunrise to sunset.
+                        p.rec.timeline.one_day(172.0, 6.0, 19.0, end);
+                    } else {
+                        p.rec.timeline.sun = Default::default();
+                    }
+                }
+                self.keep_timeline();
+                self.timelapse_view();
+            }
+            TimelapseOp::SunKey(hours) => {
+                if let Some(p) = &mut self.playback
+                    && hours.is_finite()
+                {
+                    let at = p.time();
+                    let day = p.rec.timeline.sun.at(at).map_or(172.0, |k| k.day);
+                    let hours = hours.clamp(0.0, 24.0);
+                    p.rec
+                        .timeline
+                        .sun
+                        .set(at, SunKey { day, hours }, Ease::Linear);
+                }
+                self.keep_timeline();
+                self.timelapse_view();
+            }
         }
+        // The camera and the sun follow wherever it now is.
+        self.timelapse_view();
         self.overlay_dirty = true;
         self.dirty = true;
+    }
+
+    /// The playback's timeline edited: the document's recording keeps it
+    /// (saved with it).
+    fn keep_timeline(&mut self) {
+        if let Some(p) = &self.playback {
+            self.doc.set_timeline(p.rec.timeline.clone());
+        }
+    }
+
+    /// The camera and the sun for where the playback is.
+    fn timelapse_view(&mut self) {
+        let aspect = self.view().aspect();
+        let Some(p) = &self.playback else { return };
+        if let Some(cam) = p.camera(aspect) {
+            self.camera = cam;
+            self.motion = None;
+            self.dirty = true;
+        }
+        // The sun from its keys while it plays; the view's own otherwise.
+        let mut v = p.view_before.clone();
+        if let Some(k) = p.rec.timeline.sun.at(p.time()) {
+            let (month, day) = month_day(k.day);
+            v.sun = true;
+            v.shadows = true;
+            v.month = month;
+            v.day = day;
+            v.hours = k.hours;
+        }
+        if v != self.view {
+            self.view = v;
+            self.style = self.view.apply(&prism_view::style::Style::default());
+            self.version += 1;
+            self.dirty = true;
+        }
     }
 
     /// Time passed while playing: move on, and draw the frame reached.
@@ -253,12 +480,17 @@ impl Session {
             return;
         }
         p.pos += dt * p.speed;
+        // The follow camera eases toward where the work is.
+        if let Some((at, goal)) = &mut p.follow {
+            *at = at.lerp(*goal, 1.0 - (-dt * 3.0).exp());
+        }
         let last = p.frames.len().saturating_sub(1) as f64;
         if p.pos >= last {
             p.pos = last;
             p.playing = false;
         }
         self.show_frame();
+        self.timelapse_view();
     }
 
     /// Draw the frame the playback is at, if it is not drawn already.
@@ -271,6 +503,23 @@ impl Session {
         let Some(asm) = p.model_at(k) else { return };
         p.shown = Some(k);
         let scene = self.scene_of(&asm);
+        // Where this step worked: the faces it made (the follow camera's
+        // goal).
+        let before: std::collections::BTreeSet<_> = self
+            .playback_scene
+            .as_ref()
+            .map(|s| s.faces.iter().map(|f| f.id).collect())
+            .unwrap_or_default();
+        let made = scene.faces.iter().filter(|f| !before.contains(&f.id)).fold(
+            None,
+            |b: Option<(DVec3, DVec3)>, f| {
+                Some(b.map_or((f.lo, f.hi), |(lo, hi)| (lo.min(f.lo), hi.max(f.hi))))
+            },
+        );
+        if let (Some(p), Some((lo, hi))) = (&mut self.playback, made) {
+            let goal = lo.lerp(hi, 0.5);
+            p.follow = Some((p.follow.map_or(goal, |(at, _)| at), goal));
+        }
         self.playback_scene = Some(scene);
         self.version += 1;
         self.highlight_dirty = true;
@@ -307,4 +556,17 @@ impl Session {
             .filter(|p| p.playing)
             .map(|_| self.time)
     }
+}
+
+/// The month and day of day `doy` of a year that is not a leap year.
+fn month_day(doy: f64) -> (u32, u32) {
+    const LENGTHS: [u32; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let mut left = (doy.round().clamp(1.0, 365.0)) as u32;
+    for (m, len) in LENGTHS.iter().enumerate() {
+        if left <= *len {
+            return (m as u32 + 1, left);
+        }
+        left -= len;
+    }
+    (12, 31)
 }

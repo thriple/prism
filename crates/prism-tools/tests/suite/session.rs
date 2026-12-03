@@ -11859,3 +11859,78 @@ fn a_recording_plays_back_without_touching_the_document() {
     assert_eq!(d.s.document().assembly(), &doc);
     assert_eq!(d.s.display_scene().faces.len(), faces_now);
 }
+
+#[test]
+fn a_timelapse_moves_the_camera_and_the_sun_and_puts_them_back() {
+    use prism_tools::session::{CameraPath, TimelapseOp};
+    let mut d = Driver::empty();
+    d.s.record_modeling(true);
+    rect_on_ground(&mut d, 0.0, 0.0, 2.0, 2.0);
+    d.tool(PUSH);
+    d.click(DVec3::new(1.0, 1.0, 0.0));
+    d.hover(DVec3::new(1.0, 1.0, 0.5));
+    d.typed("1");
+    rect_on_ground(&mut d, 4.0, 0.0, 6.0, 2.0);
+    d.s.record_modeling(false);
+    d.tool(SELECT);
+    let home = d.s.camera();
+    let view = d.s.view_style().clone();
+    d.s.timelapse_input(TimelapseOp::Open);
+    // Turntable: the camera turns as it plays, round the finished model.
+    d.s.timelapse_input(TimelapseOp::Path(CameraPath::Turntable));
+    d.s.timelapse_input(TimelapseOp::Speed(1.0));
+    d.s.timelapse_input(TimelapseOp::Play);
+    let a = d.s.camera();
+    d.wait(1.5);
+    let b = d.s.camera();
+    assert!(a.eye.distance(b.eye) > 0.1, "it turned: {a:?} {b:?}");
+    assert!((a.eye.distance(a.target) - b.eye.distance(b.target)).abs() < 1e-6);
+    d.s.timelapse_input(TimelapseOp::Pause);
+    // Camera keys: set at the first and last steps, followed exactly there.
+    d.s.timelapse_input(TimelapseOp::Path(CameraPath::Still));
+    d.s.timelapse_input(TimelapseOp::Seek(0));
+    let first = d.s.camera();
+    d.s.timelapse_input(TimelapseOp::CameraKey);
+    d.s.timelapse_input(TimelapseOp::Seek(3));
+    d.send(Input::Wheel {
+        x: 500.0,
+        y: 350.0,
+        notches: 3.0,
+    });
+    let last = d.s.camera();
+    d.s.timelapse_input(TimelapseOp::CameraKey);
+    assert_eq!(d.s.timelapse_panel().camera_keys, 2);
+    d.s.timelapse_input(TimelapseOp::Path(CameraPath::Keyed));
+    d.s.timelapse_input(TimelapseOp::Seek(0));
+    d.s.timelapse_input(TimelapseOp::Speed(1.0));
+    d.s.timelapse_input(TimelapseOp::Pause);
+    assert!(d.s.camera().eye.distance(first.eye) < 1e-9);
+    d.s.timelapse_input(TimelapseOp::Seek(3));
+    assert!(d.s.camera().eye.distance(last.eye) < 1e-6);
+    // One day: the sun from 6 to 19 with shadows while it plays.
+    d.s.timelapse_input(TimelapseOp::OneDay(true));
+    d.s.timelapse_input(TimelapseOp::Seek(0));
+    d.s.timelapse_input(TimelapseOp::Play);
+    d.wait(0.001);
+    assert!(d.s.view_style().sun && d.s.view_style().shadows);
+    assert!(
+        (d.s.view_style().hours - 6.0).abs() < 0.1,
+        "{}",
+        d.s.view_style().hours
+    );
+    d.wait(10.0);
+    assert!((d.s.view_style().hours - 19.0).abs() < 1e-9);
+    // A sun key at a step sets the hour there.
+    d.s.timelapse_input(TimelapseOp::Seek(1));
+    d.s.timelapse_input(TimelapseOp::SunKey(9.0));
+    assert_eq!(d.s.timelapse_panel().sun_hours, Some(9.0));
+    // Kept with the document's recording, to be saved with it.
+    let kept = &d.s.modeling_recording().unwrap().timeline;
+    assert_eq!(kept.camera.keys().len(), 2);
+    assert!(kept.sun.keys().len() >= 2);
+    // Done: the camera and the view as they were.
+    d.s.timelapse_input(TimelapseOp::Path(CameraPath::Turntable));
+    d.s.timelapse_input(TimelapseOp::Close);
+    assert_eq!(d.s.view_style(), &view);
+    assert!(d.s.camera().eye.distance(home.eye) < 1e-9);
+}

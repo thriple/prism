@@ -349,6 +349,14 @@ impl Document {
         });
     }
 
+    /// How the recording plays back (its camera path and sun keys), kept
+    /// with it and saved with it.
+    pub fn set_timeline(&mut self, timeline: crate::timeline::Timeline) {
+        if let Some(r) = &mut self.recorder.0 {
+            r.recording.timeline = timeline;
+        }
+    }
+
     /// The session's time for the next steps recorded.
     pub fn set_time(&mut self, t: f64) {
         if let Some(r) = &mut self.recorder.0 {

@@ -114,7 +114,7 @@ pub use smart::BUDGET_MS as SMART_BUDGET_MS;
 pub use solids::{SolidOf, SolidRow};
 pub use texpos::{NOT_TEXTURED, TEXTURE};
 pub use texting::{MAX_TEXT, TEXT_TOOL, TextKind, TextPanel, TextSet, TextSettings, frame_on};
-pub use timelapse::{TimelapseOp, TimelapsePanel};
+pub use timelapse::{CameraPath, TimelapseOp, TimelapsePanel};
 pub use trimming::{PROJECT_FIRST, PROJECT_TOOL, TRIM_TOOL};
 pub use unfolding::{GROUP_ONLY, LAYFLAT_TOOL, UNFOLD_TOOL};
 pub use views::{LOOK, WALK, WINDOW};

@@ -101,4 +101,4 @@ Recorded as DECISIONS #55.
 2. The animation timeline (tracks, keys, smooth in-betweens), pure and tested.
 3. Part 3, playback; Part 6, the Timelapse window.
 4. Part 4, camera paths, and Part 5, sun keys, on the timeline.
-5. Part 7, export.
+5. Part 7, export: **on hold** (owner, 2026-12-03).
