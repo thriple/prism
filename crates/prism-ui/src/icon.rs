@@ -1,9 +1,14 @@
-//! Stroked line icons, read from the small SVG snippets the prototype uses
-//! (`<path>`, `<circle>`, `<rect>`, `<ellipse>`, with `rotate()` transforms and
-//! dashes). Each icon is turned into polylines once, in a 24 by 24 box, and
-//! drawn at any size.
+//! Line icons, read from small SVG snippets (`<path>`, `<circle>`, `<rect>`,
+//! `<ellipse>`, with `rotate()` transforms and dashes). Each icon is turned
+//! into polylines and filled shapes once, in a 24 by 24 box, and drawn at any
+//! size.
+//!
+//! Colour (brief 61): an element is drawn in ink unless it says
+//! `stroke="t"` or `fill="t"`, the toolset's colour. `stroke="none"` leaves
+//! the outline out; `fill="t"` or `fill="ink"` fills the shape, faded by
+//! `fill-opacity`. `opacity` and `stroke-opacity` fade the outline.
 
-use egui::{Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
+use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
 
 use crate::theme::size;
 
@@ -14,11 +19,26 @@ pub struct Line {
     pub closed: bool,
     /// Dash and gap lengths, if dashed.
     pub dash: Option<(f32, f32)>,
+    /// Drawn in the toolset's colour, not ink.
+    pub tint: bool,
+    /// How opaque (1 is solid).
+    pub alpha: f32,
 }
 
-/// An icon: its lines.
+/// One filled shape of an icon, in icon units.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fill {
+    pub points: Vec<Pos2>,
+    /// Filled in the toolset's colour, not ink.
+    pub tint: bool,
+    /// How opaque (1 is solid).
+    pub alpha: f32,
+}
+
+/// An icon: its filled shapes (drawn first) and its lines.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Icon {
+    pub fills: Vec<Fill>,
     pub lines: Vec<Line>,
 }
 
@@ -86,20 +106,65 @@ impl Icon {
                     }
                 }
             }
-            for mut line in lines {
-                line.dash = dash;
-                icon.lines.push(line);
+            let role = |key: &str| -> Result<Option<bool>, String> {
+                match attr(key).as_deref() {
+                    None if key == "stroke" => Ok(Some(false)),
+                    None | Some("none") => Ok(None),
+                    Some("t") => Ok(Some(true)),
+                    Some("ink") => Ok(Some(false)),
+                    Some(other) => Err(format!("unknown colour {other:?} (use t, ink or none)")),
+                }
+            };
+            let fade = |key: &str| num(key).unwrap_or(1.0).clamp(0.0, 1.0);
+            if let Some(tint) = role("fill")? {
+                for line in &lines {
+                    icon.fills.push(Fill {
+                        points: line.points.clone(),
+                        tint,
+                        alpha: fade("fill-opacity"),
+                    });
+                }
+            }
+            if let Some(tint) = role("stroke")? {
+                let alpha = fade("opacity") * fade("stroke-opacity");
+                for mut line in lines {
+                    line.dash = dash;
+                    line.tint = tint;
+                    line.alpha = alpha;
+                    icon.lines.push(line);
+                }
             }
         }
         Ok(icon)
     }
 
-    /// Draw the icon centred in `rect` (its larger side is the icon's size).
-    pub fn paint(&self, painter: &Painter, rect: Rect, color: egui::Color32) {
+    /// True if any part is drawn in the toolset's colour.
+    pub fn tinted(&self) -> bool {
+        self.lines.iter().any(|l| l.tint) || self.fills.iter().any(|f| f.tint)
+    }
+
+    /// Draw the icon centred in `rect` (its larger side is the icon's size),
+    /// all in one colour (menus, search, greyed out).
+    pub fn paint(&self, painter: &Painter, rect: Rect, color: Color32) {
+        self.paint_toned(painter, rect, color, color);
+    }
+
+    /// Draw the icon with its toolset colour `tint` on the parts marked `t`,
+    /// and `ink` on the rest (the dock).
+    pub fn paint_toned(&self, painter: &Painter, rect: Rect, ink: Color32, tint: Color32) {
         let scale = rect.width().min(rect.height()) / size::ICON_BOX;
         let origin = rect.center() - Vec2::splat(size::ICON_BOX * 0.5 * scale);
-        let stroke = Stroke::new(size::ICON_STROKE * scale, color);
+        let colour = |t: bool, alpha: f32| (if t { tint } else { ink }).gamma_multiply(alpha);
+        for fill in &self.fills {
+            let pts: Vec<Pos2> = fill
+                .points
+                .iter()
+                .map(|p| origin + p.to_vec2() * scale)
+                .collect();
+            fill_polygon(painter, pts, colour(fill.tint, fill.alpha));
+        }
         for line in &self.lines {
+            let stroke = Stroke::new(size::ICON_STROKE * scale, colour(line.tint, line.alpha));
             let mut pts: Vec<Pos2> = line
                 .points
                 .iter()
@@ -118,6 +183,72 @@ impl Icon {
             }
         }
     }
+}
+
+/// Fill a closed outline: smoothed edges when it is convex, else cut into
+/// triangles (ear clipping; icon outlines are simple and small).
+fn fill_polygon(painter: &Painter, mut pts: Vec<Pos2>, color: Color32) {
+    pts.dedup_by(|a, b| a.distance(*b) < 1e-3);
+    while pts.len() > 3 && pts[0].distance(pts[pts.len() - 1]) < 1e-3 {
+        pts.pop();
+    }
+    if pts.len() < 3 {
+        return;
+    }
+    let area: f32 = (0..pts.len())
+        .map(|i| {
+            let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+            a.x * b.y - b.x * a.y
+        })
+        .sum();
+    if area < 0.0 {
+        pts.reverse();
+    }
+    let turn = |a: Pos2, b: Pos2, c: Pos2| (b - a).x * (c - b).y - (b - a).y * (c - b).x;
+    let n = pts.len();
+    if (0..n).all(|i| turn(pts[i], pts[(i + 1) % n], pts[(i + 2) % n]) >= -1e-4) {
+        painter.add(Shape::convex_polygon(pts, color, Stroke::NONE));
+        return;
+    }
+    let mut mesh = egui::Mesh::default();
+    for p in &pts {
+        mesh.colored_vertex(*p, color);
+    }
+    for [a, b, c] in triangulate(&pts) {
+        mesh.add_triangle(a, b, c);
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
+/// Ear clipping of a simple polygon turning left (positive area).
+fn triangulate(pts: &[Pos2]) -> Vec<[u32; 3]> {
+    let turn = |a: Pos2, b: Pos2, c: Pos2| (b - a).x * (c - a).y - (b - a).y * (c - a).x;
+    let inside = |p: Pos2, a: Pos2, b: Pos2, c: Pos2| {
+        turn(a, b, p) >= 0.0 && turn(b, c, p) >= 0.0 && turn(c, a, p) >= 0.0
+    };
+    let mut left: Vec<usize> = (0..pts.len()).collect();
+    let mut out = Vec::new();
+    let mut guard = 0;
+    while left.len() > 3 && guard < pts.len() * pts.len() {
+        guard += 1;
+        let n = left.len();
+        let ear = (0..n).find(|&i| {
+            let (a, b, c) = (left[(i + n - 1) % n], left[i], left[(i + 1) % n]);
+            turn(pts[a], pts[b], pts[c]) > 0.0
+                && !left.iter().any(|&k| {
+                    let p = pts[k];
+                    p != pts[a] && p != pts[b] && p != pts[c] && inside(p, pts[a], pts[b], pts[c])
+                })
+        });
+        let Some(i) = ear else { break };
+        let (a, b, c) = (left[(i + n - 1) % n], left[i], left[(i + 1) % n]);
+        out.push([a as u32, b as u32, c as u32]);
+        left.remove(i);
+    }
+    if left.len() == 3 {
+        out.push([left[0] as u32, left[1] as u32, left[2] as u32]);
+    }
+    out
 }
 
 /// The value of `key="…"` in an element's attributes.
@@ -195,6 +326,8 @@ fn ellipse(c: Pos2, rx: f32, ry: f32) -> Line {
         points,
         closed: true,
         dash: None,
+        tint: false,
+        alpha: 1.0,
     }
 }
 
@@ -210,6 +343,8 @@ fn rounded_rect(r: Rect, rx: f32) -> Line {
             ],
             closed: true,
             dash: None,
+            tint: false,
+            alpha: 1.0,
         };
     }
     let mut points = Vec::new();
@@ -229,6 +364,8 @@ fn rounded_rect(r: Rect, rx: f32) -> Line {
         points,
         closed: true,
         dash: None,
+        tint: false,
+        alpha: 1.0,
     }
 }
 
@@ -262,6 +399,8 @@ fn path(d: &str) -> Result<Vec<Line>, String> {
                 points: std::mem::take(pts),
                 closed,
                 dash: None,
+                tint: false,
+                alpha: 1.0,
             });
         } else {
             pts.clear();
@@ -472,6 +611,41 @@ mod tests {
             pts.iter()
                 .all(|p| (p.distance(centre.to_pos2()) - 7.0).abs() < 1.5)
         );
+    }
+
+    #[test]
+    fn colour_roles_fills_and_fades() {
+        let icon = Icon::parse(
+            r#"<rect x="4" y="4" width="8" height="8" fill="t" fill-opacity=".25" stroke="t"/><circle cx="5" cy="5" r="2" fill="ink" stroke="none"/><path d="M1 1h4" opacity=".5"/>"#,
+        )
+        .expect("parses");
+        assert_eq!(icon.fills.len(), 2);
+        assert!(icon.fills[0].tint && (icon.fills[0].alpha - 0.25).abs() < 1e-6);
+        assert!(!icon.fills[1].tint && icon.fills[1].alpha == 1.0);
+        // The dot has no outline; the path is ink at half strength.
+        assert_eq!(icon.lines.len(), 2);
+        assert!(icon.lines[0].tint);
+        assert!(!icon.lines[1].tint && (icon.lines[1].alpha - 0.5).abs() < 1e-6);
+        assert!(icon.tinted());
+        assert!(!Icon::parse(r#"<path d="M1 1h4"/>"#).unwrap().tinted());
+        assert!(Icon::parse(r#"<path d="M1 1h4" stroke="red"/>"#).is_err());
+    }
+
+    #[test]
+    fn a_shape_that_is_not_convex_is_cut_into_triangles_that_cover_it() {
+        // An L: area 3 squares of 1.
+        let pts =
+            [(0., 0.), (2., 0.), (2., 1.), (1., 1.), (1., 2.), (0., 2.)].map(|(x, y)| pos2(x, y));
+        let tris = triangulate(&pts);
+        assert_eq!(tris.len(), 4);
+        let area: f32 = tris
+            .iter()
+            .map(|t| {
+                let [a, b, c] = t.map(|i| pts[i as usize]);
+                ((b - a).x * (c - a).y - (b - a).y * (c - a).x).abs() * 0.5
+            })
+            .sum();
+        assert!((area - 3.0).abs() < 1e-5, "{area}");
     }
 
     #[test]

@@ -2421,247 +2421,274 @@ pub const DOCK: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// Icon drawings: the inside of a 24 x 24 SVG, stroked, no fill.
+/// Icon drawings: the inside of a 24 x 24 SVG (brief 61). Strokes are ink
+/// unless `stroke="t"` (the toolset's colour on the dock); `fill="t"` or
+/// `fill="ink"` fills a shape, faded by `fill-opacity`. Drawn by
+/// `prism_ui::icon`.
 pub const ICONS: &[(&str, &str)] = &[
     (
         "view.xray",
-        "<path d=\"M12 3l8 4.5v9L12 21l-8-4.5v-9z\"/><path d=\"M4 7.5l8 4.5 8-4.5M12 12v9\"/><path d=\"M12 3v9M4 16.5l8-4.5 8 4.5\" opacity=\".45\"/>",
+        "<path d=\"M12 3l8 4.5v9L12 21l-8-4.5v-9z\" fill=\"t\" fill-opacity=\".12\" stroke=\"t\"/><path d=\"M4 7.5l8 4.5 8-4.5M12 12v9\" stroke=\"t\"/><path d=\"M12 3v9M4 16.5l8-4.5 8 4.5\" stroke=\"t\" stroke-dasharray=\"1.6 1.8\" opacity=\".6\"/>",
     ),
     (
         "view.wireframe",
-        "<path d=\"M12 3l8 4.5v9L12 21l-8-4.5v-9z\"/><path d=\"M4 7.5l8 4.5 8-4.5M12 12v9\"/>",
+        "<path d=\"M12 3l8 4.5v9L12 21l-8-4.5v-9z\" stroke=\"t\"/><path d=\"M4 7.5l8 4.5 8-4.5M12 12v9\" stroke=\"t\"/>",
     ),
     (
         "view.basecolour",
-        "<path d=\"M12 3l8 4.5v9L12 21l-8-4.5v-9z\"/><path d=\"M4 7.5l8 4.5 8-4.5M12 12v9\"/><path d=\"M6 10.5l4 2.3M6 13.5l4 2.3M6 16.5l3 1.7\" opacity=\".55\"/>",
+        "<path d=\"M12 3l8 4.5v9L12 21l-8-4.5v-9z\" fill=\"t\" fill-opacity=\".5\" stroke=\"none\"/><path d=\"M12 3l8 4.5v9L12 21l-8-4.5v-9z\"/><path d=\"M4 7.5l8 4.5 8-4.5M12 12v9\"/>",
     ),
     (
         "view.colour",
-        "<path d=\"M12 3l8 4.5v9L12 21l-8-4.5v-9z\"/><path d=\"M4 7.5l8 4.5 8-4.5M12 12v9\"/><circle cx=\"16\" cy=\"14.5\" r=\"2.2\"/><circle cx=\"8\" cy=\"14.5\" r=\"1.2\"/>",
+        "<path d=\"M12 3l8 4.5-8 4.5-8-4.5z\" fill=\"t\" fill-opacity=\".85\" stroke=\"none\"/><path d=\"M4 7.5l8 4.5v9l-8-4.5z\" fill=\"t\" fill-opacity=\".5\" stroke=\"none\"/><path d=\"M20 7.5l-8 4.5v9l8-4.5z\" fill=\"t\" fill-opacity=\".25\" stroke=\"none\"/><path d=\"M12 3l8 4.5v9L12 21l-8-4.5v-9z\"/><path d=\"M4 7.5l8 4.5 8-4.5M12 12v9\"/>",
     ),
     (
         "view.textures",
-        "<path d=\"M12 3l8 4.5v9L12 21l-8-4.5v-9z\"/><path d=\"M4 7.5l8 4.5 8-4.5M12 12v9\"/><path d=\"M5.5 10l5 2.8M5.5 13l5 2.8M7.5 9.2v8M10 10.6v8\" opacity=\".6\"/><path d=\"M14 13.5l4-2.2M14 16.5l4-2.2M16 12.4v6\" opacity=\".6\"/>",
+        "<path d=\"M12 3l8 4.5v9L12 21l-8-4.5v-9z\"/><path d=\"M4 7.5l8 4.5 8-4.5M12 12v9\"/><path d=\"M4 10.5l8 4.5M4 13.5l8 4.5M8 9.8v9M20 10.5l-8 4.5M20 13.5l-8 4.5M16 9.8v9M8 5.2l8 4.6M16 5.2l-8 4.6\" stroke=\"t\" opacity=\".75\"/>",
     ),
     (
         "view.hidden",
-        "<path d=\"M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z\"/><circle cx=\"12\" cy=\"12\" r=\"2.6\"/>",
+        "<path d=\"M12 3l8 4.5v9L12 21l-8-4.5v-9z\" stroke=\"t\"/><path d=\"M4 7.5l8 4.5 8-4.5\" stroke=\"t\"/><path d=\"M12 12v9\" stroke=\"t\"/><path d=\"M12 3v9M4 16.5l8-4.5 8 4.5\" stroke=\"t\" stroke-dasharray=\"1.2 2\" opacity=\".8\"/><circle cx=\"12\" cy=\"12\" r=\"1.5\" fill=\"t\" stroke=\"none\"/>",
     ),
     (
         "tool.select",
-        "<path d=\"M6 3l12 8-5.2 1.2L16 19l-2.6 1.2-3.2-6.8L6 17z\"/>",
+        "<path d=\"M6 3l12 8-5.2 1.2L16 19l-2.6 1.2-3.2-6.8L6 17z\" fill=\"ink\" fill-opacity=\".16\"/>",
     ),
     (
         "tool.line",
-        "<path d=\"M6 18L18 6\"/><circle cx=\"5\" cy=\"19\" r=\"1.8\"/><circle cx=\"19\" cy=\"5\" r=\"1.8\"/>",
+        "<path d=\"M6.2 17.8L17.8 6.2\" stroke=\"t\"/><circle cx=\"5\" cy=\"19\" r=\"2.1\" fill=\"t\" stroke=\"none\"/><circle cx=\"19\" cy=\"5\" r=\"2.1\" fill=\"t\" stroke=\"none\"/>",
     ),
     (
         "tool.rect",
-        "<rect x=\"4\" y=\"7\" width=\"16\" height=\"11\" rx=\"1.5\"/>",
+        "<rect x=\"4\" y=\"6.5\" width=\"16\" height=\"11\" rx=\"1.5\" fill=\"t\" fill-opacity=\".2\" stroke=\"t\"/><circle cx=\"4\" cy=\"17.5\" r=\"1.6\" fill=\"t\" stroke=\"none\"/><circle cx=\"20\" cy=\"6.5\" r=\"1.6\" fill=\"t\" stroke=\"none\"/>",
     ),
     (
         "tool.push",
-        "<path d=\"M5 13l7 3.5 7-3.5v4.5L12 21l-7-3.5z\"/><path d=\"M5 13l7 3.5 7-3.5\"/><path d=\"M12 12V3M9 6l3-3 3 3\"/>",
+        "<path d=\"M4.5 14.5l7.5 3.8 7.5-3.8\"/><path d=\"M4.5 14.5v3.2l7.5 3.8 7.5-3.8v-3.2\"/><path d=\"M12 18.3v3.2\"/><path d=\"M4.5 14.5L12 10.7l7.5 3.8L12 18.3z\" fill=\"t\" fill-opacity=\".25\" stroke=\"t\"/><path d=\"M12 13V3M9 6l3-3 3 3\" stroke=\"t\"/>",
     ),
     (
         "tool.move",
-        "<path d=\"M12 3v18M3 12h18M9.5 5.5L12 3l2.5 2.5M9.5 18.5L12 21l2.5-2.5M5.5 9.5L3 12l2.5 2.5M18.5 9.5L21 12l-2.5 2.5\"/>",
+        "<rect x=\"9\" y=\"9\" width=\"6\" height=\"6\" rx=\"1\" fill=\"t\" fill-opacity=\".25\"/><path d=\"M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4\" stroke=\"t\"/><path d=\"M9.8 4.7L12 2.5l2.2 2.2M9.8 19.3L12 21.5l2.2-2.2M4.7 9.8L2.5 12l2.2 2.2M19.3 9.8L21.5 12l-2.2 2.2\" stroke=\"t\"/>",
     ),
     (
         "tool.rotate",
-        "<path d=\"M19 12a7 7 0 1 1-2.2-5.1\"/><path d=\"M19 4v4h-4\"/>",
+        "<rect x=\"9.5\" y=\"9.5\" width=\"5\" height=\"5\" rx=\"1\" fill=\"t\" fill-opacity=\".25\"/><path d=\"M19 12a7 7 0 1 1-2.2-5.1\" stroke=\"t\"/><path d=\"M19 4v4h-4\" stroke=\"t\"/>",
     ),
     (
         "tool.scale",
-        "<rect x=\"4\" y=\"12\" width=\"8\" height=\"8\" rx=\"1\"/><path d=\"M15 4h5v5M20 4l-7 7\"/>",
+        "<rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" rx=\"1.5\" fill=\"t\" fill-opacity=\".14\" stroke=\"t\" stroke-dasharray=\"2 2\"/><rect x=\"4\" y=\"12\" width=\"8\" height=\"8\" rx=\"1\"/><path d=\"M13.5 10.5L19 5M15 5h4v4\" stroke=\"t\"/>",
     ),
     (
         "tool.erase",
-        "<path d=\"M5.5 14.5L14 6l5 5-8.5 8.5H7z\"/><path d=\"M10 10l5 5M13 19.5h7\"/>",
+        "<path d=\"M5.5 14.5L14 6l5 5-8.5 8.5H7z\"/><path d=\"M5.5 14.5l4.5-4.5 5 5-4.5 4.5H7z\" fill=\"ink\" fill-opacity=\".3\" stroke=\"none\"/><path d=\"M10 10l5 5M13 19.5h7\"/>",
     ),
     (
         "cam.orbit",
-        "<circle cx=\"12\" cy=\"12\" r=\"3\"/><ellipse cx=\"12\" cy=\"12\" rx=\"9\" ry=\"4\" transform=\"rotate(-25 12 12)\"/>",
+        "<circle cx=\"12\" cy=\"12\" r=\"3\" fill=\"t\" fill-opacity=\".25\" stroke=\"t\"/><ellipse cx=\"12\" cy=\"12\" rx=\"9\" ry=\"4\" transform=\"rotate(-25 12 12)\" stroke=\"t\"/>",
     ),
     (
         "cam.pan",
-        "<path d=\"M8 12V6.5a1.5 1.5 0 0 1 3 0V11m0-5a1.5 1.5 0 0 1 3 0v5m0-4a1.5 1.5 0 0 1 3 0v8a6 6 0 0 1-6 6h-.5a6 6 0 0 1-5-2.7L4.6 14a1.4 1.4 0 0 1 2.3-1.5L8 14\"/>",
+        "<path d=\"M8 12V6.5a1.5 1.5 0 0 1 3 0V11m0-5a1.5 1.5 0 0 1 3 0v5m0-4a1.5 1.5 0 0 1 3 0v8a6 6 0 0 1-6 6h-.5a6 6 0 0 1-5-2.7L4.6 14a1.4 1.4 0 0 1 2.3-1.5L8 14\" stroke=\"t\"/>",
     ),
     (
         "cam.extents",
-        "<path d=\"M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5\"/><rect x=\"9\" y=\"9\" width=\"6\" height=\"6\" rx=\"1\"/>",
+        "<path d=\"M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5\" stroke=\"t\"/><rect x=\"8.5\" y=\"8.5\" width=\"7\" height=\"7\" rx=\"1\" fill=\"t\" fill-opacity=\".25\" stroke=\"t\"/>",
     ),
     (
         "tool.paint",
-        "<path d=\"M5 11l6-6 7 7-6 6z\"/><path d=\"M18 15c1.5 2 2 3 2 4a2 2 0 0 1-4 0c0-1 .5-2 2-4z\"/>",
+        "<path d=\"M5 11l6-6 7 7-6 6z\"/><path d=\"M5 11h12\" opacity=\".5\"/><path d=\"M18 15c1.5 2 2 3 2 4a2 2 0 0 1-4 0c0-1 .5-2 2-4z\" fill=\"ink\" stroke=\"none\"/>",
     ),
-    ("tool.freehand", "<path d=\"M4 16c3-9 5 4 8-3s5-5 8-4\"/>"),
+    (
+        "tool.freehand",
+        "<path d=\"M4 16c3-9 5 4 8-3s5-5 8-4\" stroke=\"t\"/><circle cx=\"4\" cy=\"16\" r=\"1.8\" fill=\"t\" stroke=\"none\"/><circle cx=\"20\" cy=\"9\" r=\"1.8\" fill=\"t\" stroke=\"none\"/>",
+    ),
     (
         "tool.rrect",
-        "<rect x=\"6\" y=\"6.5\" width=\"12\" height=\"9\" rx=\"1\" transform=\"rotate(-20 12 11)\"/>",
+        "<rect x=\"6\" y=\"6.5\" width=\"12\" height=\"9\" rx=\"1\" transform=\"rotate(-20 12 11)\" fill=\"t\" fill-opacity=\".2\" stroke=\"t\"/><circle cx=\"7.9\" cy=\"17.3\" r=\"1.6\" fill=\"t\" stroke=\"none\"/><circle cx=\"16.1\" cy=\"4.7\" r=\"1.6\" fill=\"t\" stroke=\"none\"/>",
     ),
-    ("tool.circle", "<circle cx=\"12\" cy=\"12\" r=\"8\"/>"),
+    (
+        "tool.circle",
+        "<circle cx=\"12\" cy=\"12\" r=\"8\" fill=\"t\" fill-opacity=\".2\" stroke=\"t\"/><path d=\"M12 12h8\" stroke=\"t\"/><circle cx=\"12\" cy=\"12\" r=\"1.6\" fill=\"t\" stroke=\"none\"/>",
+    ),
     (
         "tool.polygon",
-        "<path d=\"M12 4l7.6 5.5-2.9 9H7.3l-2.9-9z\"/>",
+        "<path d=\"M12 4l7.6 5.5-2.9 9H7.3l-2.9-9z\" fill=\"t\" fill-opacity=\".2\" stroke=\"t\"/><circle cx=\"12\" cy=\"12.4\" r=\"1.6\" fill=\"t\" stroke=\"none\"/>",
     ),
     (
         "tool.arc",
-        "<path d=\"M5 18a9 9 0 0 1 14-10\"/><circle cx=\"5\" cy=\"18\" r=\"1.5\"/><circle cx=\"19\" cy=\"8\" r=\"1.5\"/>",
+        "<path d=\"M5 18a9 9 0 0 1 14-10\" stroke=\"t\"/><path d=\"M5 18L19 8\" stroke=\"t\" stroke-dasharray=\"1.6 1.8\" opacity=\".5\"/><circle cx=\"5\" cy=\"18\" r=\"1.8\" fill=\"t\" stroke=\"none\"/><circle cx=\"19\" cy=\"8\" r=\"1.8\" fill=\"t\" stroke=\"none\"/>",
     ),
     (
         "tool.curve",
-        "<path d=\"M3 15c4-9 6 6 9-1s6-7 9-5\"/><circle cx=\"3\" cy=\"15\" r=\"1.3\"/><circle cx=\"21\" cy=\"9\" r=\"1.3\"/>",
+        "<path d=\"M3 15c4-9 6 6 9-1s6-7 9-5\" stroke=\"t\"/><path d=\"M3 15l4-7M21 9l-4-1\" opacity=\".45\"/><circle cx=\"3\" cy=\"15\" r=\"1.7\" fill=\"t\" stroke=\"none\"/><circle cx=\"21\" cy=\"9\" r=\"1.7\" fill=\"t\" stroke=\"none\"/><circle cx=\"7\" cy=\"8\" r=\"1.2\" fill=\"ink\" stroke=\"none\"/><circle cx=\"17\" cy=\"8\" r=\"1.2\" fill=\"ink\" stroke=\"none\"/>",
     ),
     (
         "tool.offset",
-        "<rect x=\"3.5\" y=\"4.5\" width=\"17\" height=\"15\" rx=\"2\"/><rect x=\"8\" y=\"9\" width=\"8\" height=\"6\" rx=\"1\"/>",
+        "<rect x=\"3.5\" y=\"4.5\" width=\"17\" height=\"15\" rx=\"2\"/><rect x=\"8\" y=\"9\" width=\"8\" height=\"6\" rx=\"1\" fill=\"t\" fill-opacity=\".25\" stroke=\"t\"/><path d=\"M5.5 6.5l2.5 2.5\" stroke=\"t\"/>",
     ),
     (
         "tool.followme",
-        "<path d=\"M5 19c0-8 6-6 8-10s3-4 6-4\"/><rect x=\"2.5\" y=\"16\" width=\"5\" height=\"5\" rx=\"1\"/><path d=\"M16 3l3 2-2 3\"/>",
+        "<path d=\"M7 18c2-8 6-6 8-10s2-3 4-3\"/><rect x=\"2.5\" y=\"16\" width=\"5\" height=\"5\" rx=\"1\" fill=\"t\" fill-opacity=\".35\" stroke=\"t\"/><path d=\"M16 3l3 2-2 3\" stroke=\"t\"/>",
     ),
-    ("tool.fillet", "<path d=\"M5 5v8a6 6 0 0 0 6 6h8\"/>"),
+    (
+        "tool.fillet",
+        "<path d=\"M5 13a6 6 0 0 0 6 6H5z\" fill=\"t\" fill-opacity=\".25\" stroke=\"none\"/><path d=\"M5 4v9M11 19h9\"/><path d=\"M5 13a6 6 0 0 0 6 6\" stroke=\"t\"/>",
+    ),
     (
         "tool.trim",
-        "<path d=\"M4 12h9M13 5v14\"/><path d=\"M13 12h7\" stroke-dasharray=\"2 2\"/>",
+        "<path d=\"M4 12h9M13 5v14\"/><path d=\"M13 12h7\" stroke=\"t\" stroke-dasharray=\"2 2\"/><path d=\"M16 7l3 3M19 7l-3 3\" stroke=\"t\"/>",
     ),
     (
         "tool.tape",
-        "<rect x=\"3\" y=\"8\" width=\"18\" height=\"8\" rx=\"1.5\"/><path d=\"M7 8v3M11 8v4M15 8v3\"/>",
+        "<rect x=\"2.5\" y=\"7\" width=\"10\" height=\"10\" rx=\"2.5\"/><circle cx=\"7.5\" cy=\"12\" r=\"2\"/><path d=\"M12.5 15.5H21.5\" stroke=\"t\"/><path d=\"M15.5 15.5v-2.5M18.5 15.5v-2.5M21.5 15.5v-3.5\" stroke=\"t\"/>",
     ),
     (
         "tool.protractor",
-        "<path d=\"M3 18a9 9 0 0 1 18 0z\"/><path d=\"M12 18v-6M12 18l5-5\"/>",
+        "<path d=\"M12 18V11A7 7 0 0 1 16.95 13.05z\" fill=\"t\" fill-opacity=\".3\" stroke=\"none\"/><path d=\"M3 18a9 9 0 0 1 18 0z\"/><path d=\"M12 18v-7M12 18l5-5\" stroke=\"t\"/>",
     ),
     (
         "tool.dim",
-        "<path d=\"M4 8v8M20 8v8M4 12h16M7 10l-3 2 3 2M17 10l3 2-3 2\"/>",
+        "<path d=\"M4 7v10M20 7v10\"/><path d=\"M4.5 12h15M7 10l-2.5 2 2.5 2M17 10l2.5 2-2.5 2\" stroke=\"t\"/>",
     ),
-    ("tool.text", "<path d=\"M5 6h14M12 6v13M9 19h6\"/>"),
-    ("tool.axes", "<path d=\"M12 12V4M12 12l7 4M12 12l-7 4\"/>"),
+    (
+        "tool.text",
+        "<path d=\"M5 6h14M12 6v13M9 19h6\" stroke=\"t\"/>",
+    ),
+    (
+        "tool.axes",
+        "<path d=\"M12 12V4M12 12l7 4M12 12l-7 4\" stroke=\"t\"/><path d=\"M10 6l2-2 2 2\" stroke=\"t\"/><circle cx=\"12\" cy=\"12\" r=\"1.8\" fill=\"ink\" stroke=\"none\"/>",
+    ),
     (
         "tool.section",
-        "<path d=\"M3 15l9-5 9 5-9 5z\"/><path d=\"M12 4v8\"/>",
+        "<path d=\"M3 14.5l9-5 9 5-9 5z\" fill=\"t\" fill-opacity=\".28\" stroke=\"t\"/><path d=\"M12 3.5v6.5\"/><path d=\"M9.5 6l2.5-2.5L14.5 6\"/>",
     ),
-    ("tool.cplane", "<path d=\"M3 17l5-9h13l-5 9z\"/>"),
+    (
+        "tool.cplane",
+        "<path d=\"M3 18l5-8h13l-5 8z\" fill=\"t\" fill-opacity=\".25\" stroke=\"t\"/><path d=\"M12 14V4.5M10 6.5l2-2 2 2\"/>",
+    ),
     (
         "tool.project",
-        "<path d=\"M4 6c5 0 5 5 10 5\"/><path d=\"M3 20h18\"/><path d=\"M9 8v12M14 11v9\" stroke-dasharray=\"2 2\"/>",
+        "<path d=\"M4 5c5 0 5 5 10 5\"/><path d=\"M9 7.5V18M14 10v8\" stroke-dasharray=\"1.6 1.8\" opacity=\".55\"/><path d=\"M3 20.5h18\" opacity=\".5\"/><path d=\"M4 18c5 0 5 0 10 0\" stroke=\"t\"/>",
     ),
     (
         "cam.zoom",
-        "<circle cx=\"10.5\" cy=\"10.5\" r=\"6\"/><path d=\"M15 15l5 5M8 10.5h5M10.5 8v5\"/>",
+        "<circle cx=\"10.5\" cy=\"10.5\" r=\"6\" fill=\"t\" fill-opacity=\".2\" stroke=\"t\"/><path d=\"M15 15l5 5M8 10.5h5M10.5 8v5\" stroke=\"t\"/>",
     ),
     (
         "cam.walk",
-        "<circle cx=\"12\" cy=\"5\" r=\"2\"/><path d=\"M12 8v6l-3 6M12 14l3 6M8 11l4-3 4 3\"/>",
+        "<circle cx=\"12\" cy=\"5\" r=\"2.1\" fill=\"t\" stroke=\"none\"/><path d=\"M12 8v6l-3 6M12 14l3 6M8 11l4-3 4 3\" stroke=\"t\"/>",
     ),
     (
         "cam.look",
-        "<path d=\"M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z\"/><circle cx=\"12\" cy=\"12\" r=\"2.5\"/>",
+        "<path d=\"M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z\" fill=\"t\" fill-opacity=\".16\" stroke=\"t\"/><circle cx=\"12\" cy=\"12\" r=\"2.6\" fill=\"t\" stroke=\"none\"/>",
     ),
     (
         "tool.prim",
-        "<path d=\"M12 3l8 4.5v9L12 21l-8-4.5v-9z\"/><path d=\"M12 12l8-4.5M12 12L4 7.5M12 12v9\"/>",
+        "<path d=\"M12 3l8 4.5v9L12 21l-8-4.5v-9z\" fill=\"t\" fill-opacity=\".25\" stroke=\"t\"/><path d=\"M12 12l8-4.5M12 12L4 7.5M12 12v9\" stroke=\"t\"/>",
     ),
     (
         "surf.revolve",
-        "<path d=\"M12 3v18\" stroke-dasharray=\"2 2\"/><path d=\"M12 5c6 1 6 13 0 14\"/>",
+        "<path d=\"M12 2.5v19\" stroke-dasharray=\"2 2\"/><path d=\"M12 5c-6 1-6 13 0 14\" stroke-dasharray=\"1.6 1.8\" opacity=\".45\"/><path d=\"M12 5c6 1 6 13 0 14z\" fill=\"t\" fill-opacity=\".25\" stroke=\"none\"/><path d=\"M12 5c6 1 6 13 0 14\" stroke=\"t\"/>",
     ),
     (
         "tool.loft",
-        "<path d=\"M4 18c3-9 13-9 16 0\"/><path d=\"M4 18c4-3 12-3 16 0\" stroke-dasharray=\"2 2\"/><path d=\"M12 6v3\"/><circle cx=\"4\" cy=\"18\" r=\"1.4\"/><circle cx=\"20\" cy=\"18\" r=\"1.4\"/>",
+        "<path d=\"M7 7.2L3.8 16.8c0 1.5 3.7 2.7 8.2 2.7s8.2-1.2 8.2-2.7L17 7.2c0 1.1-2.2 2-5 2s-5-.9-5-2z\" fill=\"t\" fill-opacity=\".26\" stroke=\"none\"/><path d=\"M7 7.2L3.8 16.8M17 7.2l3.2 9.6\" stroke=\"t\"/><ellipse cx=\"12\" cy=\"7.2\" rx=\"5\" ry=\"2\"/><ellipse cx=\"12\" cy=\"16.8\" rx=\"8.2\" ry=\"2.7\"/>",
     ),
     (
         "surf.sweep",
-        "<circle cx=\"6\" cy=\"17\" r=\"2.5\"/><path d=\"M8 15c3-2 4-7 10-8\"/><path d=\"M15 5l3 2-2 3\"/>",
+        "<path d=\"M8 15c3-2 4-7 10-8\" stroke=\"t\"/><path d=\"M15 5l3 2-2 3\" stroke=\"t\"/><circle cx=\"6\" cy=\"17\" r=\"2.8\" fill=\"t\" fill-opacity=\".3\"/>",
     ),
     (
         "tool.shell",
-        "<path d=\"M12 3l8 4.5v9L12 21l-8-4.5v-9z\"/><path d=\"M12 8l4 2.3v4.4L12 17l-4-2.3v-4.4z\"/>",
+        "<path d=\"M12 3l8 4.5v9L12 21l-8-4.5v-9z\" fill=\"t\" fill-opacity=\".25\" stroke=\"t\"/><path d=\"M12 8l4 2.3v4.4L12 17l-4-2.3v-4.4z\"/>",
     ),
     (
         "tool.subd",
-        "<path d=\"M3 17c3 0 3-10 6-10s3 10 6 10 3-6 6-6\"/>",
+        "<path d=\"M3 17L7 6.5l4 10 4-9 6 3\" stroke-dasharray=\"1.6 1.8\" opacity=\".5\"/><path d=\"M3 17c3 0 3-10 6-10s3 10 6 10 3-6 6-6\" stroke=\"t\"/>",
     ),
     (
         "tool.mirror",
-        "<path d=\"M12 3v18\" stroke-dasharray=\"2 2\"/><path d=\"M9 7L4 17h5zM15 7l5 10h-5z\"/>",
+        "<path d=\"M12 3v18\" stroke-dasharray=\"2 2\"/><path d=\"M9 7L4 17h5z\"/><path d=\"M15 7l5 10h-5z\" fill=\"t\" fill-opacity=\".3\" stroke=\"t\"/>",
     ),
     (
         "tool.array",
-        "<rect x=\"2.5\" y=\"9\" width=\"5\" height=\"6\" rx=\"1\"/><rect x=\"9.5\" y=\"9\" width=\"5\" height=\"6\" rx=\"1\"/><rect x=\"16.5\" y=\"9\" width=\"5\" height=\"6\" rx=\"1\" stroke-dasharray=\"2 2\"/>",
+        "<rect x=\"2.5\" y=\"9\" width=\"5\" height=\"6\" rx=\"1\"/><rect x=\"9.5\" y=\"9\" width=\"5\" height=\"6\" rx=\"1\" fill=\"t\" fill-opacity=\".25\" stroke=\"t\"/><rect x=\"16.5\" y=\"9\" width=\"5\" height=\"6\" rx=\"1\" stroke=\"t\" stroke-dasharray=\"2 2\"/>",
     ),
     (
         "win.wheel",
-        "<circle cx=\"12\" cy=\"12\" r=\"9\"/><circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4\"/>",
+        "<circle cx=\"12\" cy=\"12\" r=\"9\" stroke=\"t\"/><circle cx=\"12\" cy=\"12\" r=\"4\" fill=\"t\" fill-opacity=\".25\" stroke=\"t\"/><path d=\"M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4\" stroke=\"t\"/>",
     ),
     (
         "win.align",
-        "<path d=\"M4 4v16\"/><rect x=\"7\" y=\"6\" width=\"12\" height=\"4\" rx=\"1\"/><rect x=\"7\" y=\"14\" width=\"8\" height=\"4\" rx=\"1\"/>",
+        "<path d=\"M4 4v16\"/><rect x=\"7\" y=\"6\" width=\"12\" height=\"4\" rx=\"1\" fill=\"t\" fill-opacity=\".25\" stroke=\"t\"/><rect x=\"7\" y=\"14\" width=\"8\" height=\"4\" rx=\"1\" fill=\"t\" fill-opacity=\".25\" stroke=\"t\"/>",
     ),
     (
         "win.distribute",
-        "<path d=\"M3 4v16M21 4v16\"/><rect x=\"9.5\" y=\"7\" width=\"5\" height=\"10\" rx=\"1\"/>",
+        "<path d=\"M3 4v16M21 4v16\"/><rect x=\"9.5\" y=\"7\" width=\"5\" height=\"10\" rx=\"1\" fill=\"t\" fill-opacity=\".25\" stroke=\"t\"/><path d=\"M5 12h2.5M16.5 12H19\" stroke=\"t\"/>",
     ),
-    ("edit.drop", "<path d=\"M12 3v11M8 10l4 4 4-4M4 20h16\"/>"),
+    (
+        "edit.drop",
+        "<rect x=\"9\" y=\"2.5\" width=\"6\" height=\"5\" rx=\"1\" fill=\"t\" fill-opacity=\".25\" stroke=\"t\"/><path d=\"M12 9.5v7M9 13.5l3 3 3-3\" stroke=\"t\"/><path d=\"M4 20h16\"/>",
+    ),
     (
         "edit.center",
-        "<circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M12 3v4M12 17v4M3 12h4M17 12h4\"/>",
+        "<circle cx=\"12\" cy=\"12\" r=\"3.2\" fill=\"t\" fill-opacity=\".35\" stroke=\"t\"/><path d=\"M12 3v4M12 17v4M3 12h4M17 12h4\"/>",
     ),
     (
         "tool.deform",
-        "<path d=\"M4 19c8 0 12-5 12-14\"/><path d=\"M9 19c5 0 7-3 7-8\"/>",
+        "<path d=\"M4 19h12V5\" stroke-dasharray=\"1.6 1.8\" opacity=\".45\"/><path d=\"M4 19c8 0 12-5 12-14\" stroke=\"t\"/><path d=\"M9 19c5 0 7-3 7-8\" stroke=\"t\"/>",
     ),
-    ("tool.draft", "<path d=\"M6 20V5M6 20h14M6 20l11-9\"/>"),
+    (
+        "tool.draft",
+        "<path d=\"M6 20V5M6 20h14\"/><path d=\"M6 20l11-9\" stroke=\"t\"/><path d=\"M6 12a8 8 0 0 1 6.2 3\" stroke=\"t\" opacity=\".6\"/>",
+    ),
     (
         "solid.union",
-        "<circle cx=\"9\" cy=\"12\" r=\"5.5\"/><circle cx=\"15\" cy=\"12\" r=\"5.5\"/>",
+        "<path d=\"M12 7.6A5.5 5.5 0 1 1 12 16.4A5.5 5.5 0 1 1 12 7.6z\" fill=\"t\" fill-opacity=\".26\" stroke=\"t\"/><path d=\"M12 7.6a5.5 5.5 0 0 1 0 8.8\" stroke=\"t\" stroke-opacity=\".45\" stroke-dasharray=\"1.6 1.8\"/>",
     ),
     (
         "solid.sub",
-        "<circle cx=\"9\" cy=\"12\" r=\"5.5\"/><circle cx=\"15\" cy=\"12\" r=\"5.5\" stroke-dasharray=\"2 2\"/>",
+        "<circle cx=\"15\" cy=\"12\" r=\"5.5\" stroke-dasharray=\"1.6 1.8\" opacity=\".55\"/><path d=\"M12 7.4A5.5 5.5 0 1 0 12 16.6A5.5 5.5 0 0 1 12 7.4z\" fill=\"t\" fill-opacity=\".3\" stroke=\"t\"/>",
     ),
     (
         "solid.isect",
-        "<circle cx=\"9\" cy=\"12\" r=\"5.5\" stroke-dasharray=\"2 2\"/><circle cx=\"15\" cy=\"12\" r=\"5.5\" stroke-dasharray=\"2 2\"/><path d=\"M12 7.2a5.5 5.5 0 0 1 0 9.6a5.5 5.5 0 0 1 0-9.6z\"/>",
+        "<circle cx=\"9\" cy=\"12\" r=\"5.5\" stroke-dasharray=\"1.6 1.8\" opacity=\".55\"/><circle cx=\"15\" cy=\"12\" r=\"5.5\" stroke-dasharray=\"1.6 1.8\" opacity=\".55\"/><path d=\"M12 7.4a5.5 5.5 0 0 1 0 9.2a5.5 5.5 0 0 1 0-9.2z\" fill=\"t\" fill-opacity=\".35\" stroke=\"t\"/>",
     ),
     (
         "solid.trim",
-        "<rect x=\"5\" y=\"5\" width=\"10\" height=\"10\" rx=\"1\"/><path d=\"M11 11l8 8\" /><path d=\"M13 19h6v-6\"/>",
+        "<rect x=\"4\" y=\"4\" width=\"11\" height=\"11\" rx=\"1\" fill=\"t\" fill-opacity=\".25\" stroke=\"t\"/><rect x=\"11\" y=\"11\" width=\"9\" height=\"9\" rx=\"1\" stroke-dasharray=\"1.6 1.8\" opacity=\".6\"/>",
     ),
     (
         "solid.split",
-        "<rect x=\"5\" y=\"5\" width=\"14\" height=\"14\" rx=\"1.5\"/><path d=\"M3 12h18\" stroke-dasharray=\"2 2\"/>",
+        "<rect x=\"5\" y=\"4\" width=\"14\" height=\"6.5\" rx=\"1.2\" fill=\"t\" fill-opacity=\".25\" stroke=\"t\"/><rect x=\"5\" y=\"13.5\" width=\"14\" height=\"6.5\" rx=\"1.2\" fill=\"t\" fill-opacity=\".25\" stroke=\"t\"/><path d=\"M2.5 12h19\" stroke-dasharray=\"1.6 1.8\"/>",
     ),
     (
         "tool.unfold",
-        "<path d=\"M4 6h5v12H4zM9 9h6v6H9zM15 6h5v12h-5z\"/>",
+        "<path d=\"M9 9h6v6H9z\"/><path d=\"M4 6h5v12H4zM15 6h5v12h-5z\" fill=\"t\" fill-opacity=\".25\" stroke=\"t\"/>",
     ),
     (
         "tool.layflat",
-        "<path d=\"M4 20h16\"/><path d=\"M6 20l3-9 9 3-2 6\"/>",
+        "<path d=\"M4 20h16\"/><path d=\"M6 20l3-9 9 3-2 6z\" fill=\"t\" fill-opacity=\".25\" stroke=\"t\"/>",
     ),
     (
         "tol.mod",
-        "<path d=\"M4 12h5M15 12h5\"/><rect x=\"9\" y=\"8\" width=\"6\" height=\"8\" rx=\"1\" stroke-dasharray=\"2 2\"/>",
+        "<path d=\"M4 12h5M15 12h5\"/><rect x=\"9\" y=\"8\" width=\"6\" height=\"8\" rx=\"1\" fill=\"t\" fill-opacity=\".25\" stroke=\"t\" stroke-dasharray=\"2 2\"/>",
     ),
     (
         "fit.helper",
-        "<path d=\"M3 9h6v6H3zM15 9h6v6h-6z\"/><path d=\"M10.5 12h3\"/>",
+        "<path d=\"M3 9h6v6H3zM15 9h6v6h-6z\"/><path d=\"M10.5 12h3M10.5 10v4M13.5 10v4\" stroke=\"t\"/>",
     ),
     (
         "tool.hinge",
-        "<circle cx=\"12\" cy=\"12\" r=\"2\"/><path d=\"M4 7h6v10H4zM14 12l6-5v10z\"/>",
+        "<path d=\"M4 7h6v10H4z\"/><path d=\"M14 12l6-5v10z\" fill=\"t\" fill-opacity=\".25\" stroke=\"t\"/><circle cx=\"12\" cy=\"12\" r=\"2\" fill=\"ink\" stroke=\"none\"/>",
     ),
     (
         "tool.slide",
-        "<rect x=\"3\" y=\"9\" width=\"18\" height=\"6\" rx=\"1\"/><path d=\"M8 12h8M14 10l2 2-2 2\"/>",
+        "<rect x=\"3\" y=\"9\" width=\"18\" height=\"6\" rx=\"1\"/><rect x=\"5\" y=\"10.5\" width=\"6\" height=\"3\" rx=\".8\" fill=\"t\" fill-opacity=\".25\" stroke=\"t\"/><path d=\"M14 12h4M16.5 10.5L18 12l-1.5 1.5\" stroke=\"t\"/>",
     ),
     (
         "tool.hole",
-        "<circle cx=\"12\" cy=\"12\" r=\"7\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/>",
+        "<circle cx=\"12\" cy=\"12\" r=\"8\"/><circle cx=\"12\" cy=\"12\" r=\"3.5\" fill=\"t\" fill-opacity=\".4\" stroke=\"t\"/>",
     ),
 ];
 

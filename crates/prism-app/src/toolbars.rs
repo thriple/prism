@@ -451,4 +451,23 @@ mod view_toolbar {
             }
         }
     }
+
+    /// Brief 61: an icon with coloured parts sits in a toolset that has a
+    /// colour, and every toolset with a colour shows it on all its icons.
+    #[test]
+    fn dock_icons_carry_their_toolset_colour() {
+        let reg = Registry::new();
+        for (name, ids) in reg.dock() {
+            let coloured = prism_ui::theme::color::toolset(name).is_some();
+            for id in *ids {
+                let icon = prism_ui::icon::Icon::parse(reg.icon(id).unwrap()).unwrap();
+                assert_eq!(icon.tinted(), coloured, "{name}: {id}");
+                assert_eq!(
+                    crate::chrome::dock::toolset_tint(id),
+                    prism_ui::theme::color::toolset(name),
+                    "{id}"
+                );
+            }
+        }
+    }
 }

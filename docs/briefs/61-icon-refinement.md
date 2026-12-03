@@ -1,4 +1,4 @@
-# Brief 61: refined icons with colour (plan, not started)
+# Brief 61: refined icons with colour (built 2026-12-03)
 
 Owner, 2026-12-03: "we also need more refined icons, make a plan on how you
 would refine them, adding color too. Perhaps the toolsets would have a
@@ -120,3 +120,15 @@ picture):
 
 These replace the defaults in section 3 ("Menus and command search" now
 stay ink).
+
+## Built (2026-12-03)
+
+The owner approved the sample ("I love the new icons!"). All 66 dock icons
+are redrawn in the new language (`sheet.html` / `sheet.png` here; the dock in
+the app: `dock-in-app.png`). `prism_ui::icon` reads `stroke="t"`, `fill`,
+`fill-opacity`, `opacity` and `stroke-opacity`; the toolset colours are
+`theme::color::TOOLSET_*`; the dock passes each button its toolset's colour.
+Menus and search keep ink. The rules are in `docs/UI-STYLE.md`, "Tool icons".
+Not done: a pixel screenshot test of the contact sheet (the tests check that
+every icon parses and carries its toolset's colour); colour-blind check of
+the palette by tool.

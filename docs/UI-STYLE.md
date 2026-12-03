@@ -21,7 +21,7 @@ The viewport (the 3D drawing area) is drawn by our own renderer. This style appl
 | Docked, movable panels (Inspector, View Settings, Model Health, Outliner) | `PanelLayout` and `DockPanel` |
 | Buttons, toggles, sliders, dropdowns inside panels | `SoftButton`, `SoftToggle`, `SoftSlider`, `SoftSelect` |
 | Busy states (Model Health scan, rendering) | `StatusDot`, `RingThink`, `RenderProgress` |
-| Icons | The kit's `Icon` set is a starting point. Prism needs its own tool icons (the prototype has them). Keep the same stroke weight and size. |
+| Icons | Prism draws its own tool icons (see "Tool icons" below). Keep the same stroke weight and size. |
 
 Use a kit component whenever one fits, as the kit's own README says, and do not invent a second style for the same job.
 
@@ -39,6 +39,28 @@ In the kit, controls are one opaque raised material, and some parts (slider rail
 | frost | `#262830` | Slightly darker wells and inset areas |
 | accent | `#02ceff` | Focus ring, the "active tool" dot, selection highlights |
 | aurora base / 1 to 5 | `#0d1030`, `#3f3cc0`, `#e0457a`, `#0aa3d6`, `#a177ff`, `#2fd4a0` | The aurora behind glass cutouts (`aurora.ts` in the kit). Not used for ordinary controls. |
+
+## Tool icons (brief 61)
+- 24 by 24 units, 1.7 stroke, round caps and joins, drawn at 22 px on the dock. Written as small SVG snippets in `prism-app/src/actions/table.rs` (`ICONS`), drawn by `prism_ui::icon` (lines, plus filled shapes cut into triangles, so they stay sharp at any size).
+- **Colour only on the dock.** Each toolset has one dominant colour (table below). Menus, context menus, command search and greyed-out buttons draw the same icons all in ink.
+- In a snippet, `stroke="t"` draws a line in the toolset's colour; no `stroke` is ink; `stroke="none"` leaves the outline out. `fill="t"` or `fill="ink"` fills the shape, faded by `fill-opacity` (about .2 to .35 for a body, 1 for a dot). `opacity` fades a line (hidden or "before" parts, dashed).
+- Draw and Camera colour the whole icon. Edit, Construct, Shapes, Copy & place, Solid and Fabricate draw the object in ink and the part the tool makes or changes in colour. Principal (Select, Erase, Paint) stays ink.
+- An action takes the colour of the dock toolset it belongs to, wherever its button sits (a custom toolbar too). A test checks that every icon in a coloured toolset uses its colour and none in Principal do.
+- The contact sheet is `docs/briefs/61-samples/sheet.html` (picture: `sheet.png`).
+
+| Toolset | Token | Value |
+|---|---|---|
+| Draw | `TOOLSET_DRAW` | `#f5c04a` amber |
+| Edit | `TOOLSET_EDIT` | `#ff7a6b` coral |
+| Construct | `TOOLSET_CONSTRUCT` | `#52d6a2` mint |
+| Camera | `TOOLSET_CAMERA` | `#8fa6c8` grey-blue |
+| View | `TOOLSET_VIEW` | `#b48cff` violet |
+| Shapes | `TOOLSET_SHAPES` | `#ef7ccb` pink |
+| Copy & place | `TOOLSET_PLACE` | `#6f9dff` blue |
+| Solid | `TOOLSET_SOLID` | `#ffa04a` orange |
+| Fabricate | `TOOLSET_FABRICATE` | `#b5dc4f` lime |
+
+None is close to the accent cyan, which still means selected, focused or active.
 
 ## Type
 - **IBM Plex Sans**, 400 / 500 / 600, for labels, menus and text. Menus and buttons are 13 px, tooltips 12 px.

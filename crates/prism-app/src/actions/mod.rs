@@ -7,7 +7,7 @@ pub mod esc;
 pub mod keymap;
 pub mod registry;
 pub mod search;
-mod table;
+pub(crate) mod table;
 pub mod table_types;
 
 pub use registry::{Action, Context, Registry, Run};

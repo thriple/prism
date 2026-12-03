@@ -224,6 +224,15 @@ struct Hits {
     resized: Option<(String, usize)>,
 }
 
+/// The colour of an action's icon on the dock: that of the dock toolset it
+/// belongs to (brief 61), wherever the button sits (a custom toolbar too).
+pub(crate) fn toolset_tint(id: &str) -> Option<egui::Color32> {
+    crate::actions::table::DOCK
+        .iter()
+        .find(|(_, ids)| ids.contains(&id))
+        .and_then(|(name, _)| prism_ui::theme::color::toolset(name))
+}
+
 /// Draw one toolbar's buttons in `rect`, `lines` thick.
 #[allow(clippy::too_many_arguments)]
 fn buttons(
@@ -245,6 +254,7 @@ fn buttons(
             Rect::from_min_size(at, vec2(B, B)),
             ToolButton::new(chrome.icons.get(id))
                 .hint(&label)
+                .tint(toolset_tint(id))
                 .active(chrome.checked(id))
                 .enabled(chrome.enabled(id) && !chrome.toolbars.editing),
         );

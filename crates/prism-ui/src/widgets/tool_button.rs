@@ -14,6 +14,7 @@ pub struct ToolButton<'a> {
     hint: &'a str,
     active: bool,
     enabled: bool,
+    tint: Option<egui::Color32>,
 }
 
 impl<'a> ToolButton<'a> {
@@ -23,6 +24,7 @@ impl<'a> ToolButton<'a> {
             hint: "",
             active: false,
             enabled: true,
+            tint: None,
         }
     }
 
@@ -34,6 +36,13 @@ impl<'a> ToolButton<'a> {
 
     pub fn active(mut self, active: bool) -> Self {
         self.active = active;
+        self
+    }
+
+    /// The toolset colour for the icon's tinted parts (brief 61); None, or
+    /// a greyed-out button, draws all in ink.
+    pub fn tint(mut self, tint: Option<egui::Color32>) -> Self {
+        self.tint = tint;
         self
     }
 
@@ -95,10 +104,12 @@ impl Widget for ToolButton<'_> {
             painter.extend(shapes);
             if let Some(icon) = self.icon {
                 let s = size::DOCK_ICON * (1.0 - (1.0 - motion::ICON_PRESS) * press);
-                icon.paint(
+                let tint = self.tint.filter(|_| self.enabled).unwrap_or(color::INK);
+                icon.paint_toned(
                     &painter,
                     Rect::from_center_size(rect.center(), vec2(s, s)),
                     color::INK,
+                    tint,
                 );
             }
             if !self.hint.is_empty() {

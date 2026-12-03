@@ -45,6 +45,37 @@ pub mod color {
     pub const CURSOR_INK: Color32 = Color32::from_rgb(0x16, 0x18, 0x1c);
     pub const CURSOR_BODY: Color32 = Color32::WHITE;
 
+    /// Toolset colours for the dock's icons (brief 61): one dominant colour
+    /// per toolset, all about as light and strong on the dark surface. None
+    /// is near the accent cyan, which still means selected or active. Menus
+    /// and search draw icons in ink.
+    pub const TOOLSET_DRAW: Color32 = Color32::from_rgb(0xf5, 0xc0, 0x4a);
+    pub const TOOLSET_EDIT: Color32 = Color32::from_rgb(0xff, 0x7a, 0x6b);
+    pub const TOOLSET_CONSTRUCT: Color32 = Color32::from_rgb(0x52, 0xd6, 0xa2);
+    pub const TOOLSET_CAMERA: Color32 = Color32::from_rgb(0x8f, 0xa6, 0xc8);
+    pub const TOOLSET_VIEW: Color32 = Color32::from_rgb(0xb4, 0x8c, 0xff);
+    pub const TOOLSET_SHAPES: Color32 = Color32::from_rgb(0xef, 0x7c, 0xcb);
+    pub const TOOLSET_PLACE: Color32 = Color32::from_rgb(0x6f, 0x9d, 0xff);
+    pub const TOOLSET_SOLID: Color32 = Color32::from_rgb(0xff, 0xa0, 0x4a);
+    pub const TOOLSET_FABRICATE: Color32 = Color32::from_rgb(0xb5, 0xdc, 0x4f);
+
+    /// The colour of a dock toolset by its name; None for the ink-only
+    /// Principal set (Select, Erase, Paint) and anything unknown.
+    pub fn toolset(name: &str) -> Option<Color32> {
+        Some(match name {
+            "Draw" => TOOLSET_DRAW,
+            "Edit" => TOOLSET_EDIT,
+            "Construct" => TOOLSET_CONSTRUCT,
+            "Camera" => TOOLSET_CAMERA,
+            "View" => TOOLSET_VIEW,
+            "Shapes" => TOOLSET_SHAPES,
+            "Copy & place" => TOOLSET_PLACE,
+            "Solid" => TOOLSET_SOLID,
+            "Fabricate" => TOOLSET_FABRICATE,
+            _ => return None,
+        })
+    }
+
     /// A swatch's edge, and its ring when chosen (or hovered).
     pub fn swatch_edge() -> egui::Stroke {
         egui::Stroke::new(1.0, FLOAT_EDGE)

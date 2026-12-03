@@ -22,7 +22,7 @@ mod timelapse;
 mod timeline;
 pub use materials::image_loaded;
 pub use panels::{PanelData, PanelOp};
-mod dock;
+pub(crate) mod dock;
 mod features;
 mod frame;
 mod hotkeys;
