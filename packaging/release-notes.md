@@ -22,6 +22,8 @@
 
 **Faster: Push/Pull in large models.** Each preview of a pull now looks only at the faces near the one you pull when it works out where faces cross, instead of trying every pair of faces in the model. A pull on a 15,000-face scene takes about 120 ms, down from 530; on a scene of 400 cylinders, about 100 ms, down from 160. The result is the same.
 
+**Fixed: two fillets meeting at a corner along a curve.** Filleting a curved edge (a cove) together with a straight one that meets it at a sharp corner left a small ledge where the straight round stopped short. The two rounds now run on until they meet each other cleanly, as at the corner of a box.
+
 **New: chamfers meeting at a point.** Chamfering all the edges at a pyramid's tip (or any point where the chamfers' edges meet on one plane) now cuts the tip off with one flat face, and each chamfer stays a flat face running exactly onto it. It used to be refused.
 
 **Changed: Fillet / Chamfer messages in plain English.** The messages no longer start with "Refused:" or talk about the kernel, solids or approximations; they say what is in the way and, where it helps, what to try (a smaller size, fewer edges at once). No message starts with "Refused:" any more, in any tool; the ones that spoke of kernels, solids or tolerances are reworded.

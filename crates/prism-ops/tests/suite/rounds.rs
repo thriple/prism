@@ -8,7 +8,7 @@ use prism_geom::Surface;
 use prism_math::DVec3;
 use prism_ops::rounds::{NO_SIZE, refusal, round_edges};
 use prism_ops::{add_circle, add_polygon, add_rect, check, face_at, health, push_pull, vertex_at};
-use prism_topo::{EdgeId, Model};
+use prism_topo::{EdgeId, FaceId, Model};
 
 fn v(x: f64, y: f64, z: f64) -> DVec3 {
     DVec3::new(x, y, z)
@@ -708,6 +708,55 @@ fn the_cove_and_bullnose_chain_rounds() {
         let got = taken[&(BTreeSet::from([cove, top]), fillet)];
         assert!((got - want).abs() < 0.02 * want, "{fillet}: {got} {want}");
     }
+}
+
+/// Brief 58 rule 3 (owner, 2026-12-03, on the pictures: the ledge where
+/// the top's fillet ended short of the cove's): the cove and the top
+/// filleted together meet where their round surfaces cut each other, as
+/// two equal fillets at a box's corner do. Two faces are added and
+/// nothing else, and the two rounds share an edge.
+#[test]
+fn a_cove_and_a_top_fillet_meet_in_a_mitre() {
+    use std::f64::consts::FRAC_PI_2;
+    let mut m = Model::new();
+    let p = |y: f64, z: f64| v(0.0, y, z);
+    prism_ops::add_segment(&mut m, p(0.0, 0.0), p(3.5, 0.0));
+    prism_ops::add_segment(&mut m, p(3.5, 0.0), p(3.5, 1.0));
+    prism_ops::add_arc(&mut m, p(3.0, 1.0), DVec3::X, 0.5, p(3.5, 1.0), FRAC_PI_2);
+    prism_ops::add_segment(&mut m, p(3.0, 1.5), p(2.0, 1.5));
+    prism_ops::add_arc(&mut m, p(2.0, 2.0), DVec3::X, 0.5, p(1.5, 2.0), FRAC_PI_2);
+    prism_ops::add_segment(&mut m, p(1.5, 2.0), p(0.0, 2.0));
+    prism_ops::add_segment(&mut m, p(0.0, 2.0), p(0.0, 0.0));
+    let f = face_at(&m, v(0.0, 1.0, 0.5)).expect("profile");
+    let nx = m.face(f).unwrap().plane().unwrap().normal.x;
+    push_pull(&mut m, f, if nx > 0.0 { 1.5 } else { -1.5 }, false);
+    clean(&m);
+    let cove = edge(&m, v(1.5, 2.0, 1.5), v(1.5, 1.5, 2.0));
+    let top = edge(&m, v(1.5, 1.5, 2.0), v(1.5, 0.0, 2.0));
+    let mut w = m.clone();
+    let made = round_edges(&mut w, &BTreeSet::from([cove, top]), 0.1, true).unwrap();
+    clean(&w);
+    assert_eq!(
+        w.faces().count(),
+        m.faces().count() + 2,
+        "two rounds, no ledge"
+    );
+    let rounds: Vec<FaceId> = w
+        .faces()
+        .map(|(id, _)| id)
+        .filter(|id| m.face(*id).is_none())
+        .collect();
+    assert_eq!(rounds.len(), 2, "{made:?}");
+    let sides = |f: FaceId| -> BTreeSet<EdgeId> { w.face(f).unwrap().edge_ids().collect() };
+    let shared: Vec<EdgeId> = sides(rounds[0])
+        .intersection(&sides(rounds[1]))
+        .copied()
+        .collect();
+    assert_eq!(shared.len(), 1, "the rounds meet each other");
+    assert!(
+        !w.edge(shared[0]).unwrap().approx,
+        "an exact (fitted) curve"
+    );
 }
 
 /// Brief 56 step 2 (owner, 2026-11-27: "B for both"): a line drawn up to a

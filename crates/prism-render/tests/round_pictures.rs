@@ -93,6 +93,23 @@ fn look(target: DVec3, dist: f64, az: f64, el: f64) -> Camera {
 
 /// Two views of the whole shape, plus any close-ups given.
 fn shoot(g: &mut Gpu, m: &Model, name: &str, close: &[(&str, Camera)]) {
+    shoot_picked(g, m, &BTreeSet::new(), name, close);
+}
+
+/// [`shoot`], with `picked` drawn selected (the edges before the round).
+fn shoot_picked(
+    g: &mut Gpu,
+    m: &Model,
+    picked: &BTreeSet<EdgeId>,
+    name: &str,
+    close: &[(&str, Camera)],
+) {
+    let mut selection = prism_ops::select::Selection::default();
+    selection.edges.extend(picked.iter().copied());
+    let highlight = Highlight {
+        selection,
+        ..Highlight::default()
+    };
     let (lo, hi) = m.vertices().fold(
         (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)),
         |(lo, hi), (_, p)| (lo.min(p), hi.max(p)),
@@ -104,15 +121,7 @@ fn shoot(g: &mut Gpu, m: &Model, name: &str, close: &[(&str, Camera)]) {
     ];
     cams.extend_from_slice(close);
     for (tag, cam) in cams {
-        let img = g.shot(
-            m,
-            cam,
-            1200,
-            800,
-            1.0,
-            &Style::default(),
-            &Highlight::default(),
-        );
+        let img = g.shot(m, cam, 1200, 800, 1.0, &Style::default(), &highlight);
         img.save(&format!("s3-{name}-{tag}"));
     }
 }
@@ -195,6 +204,7 @@ fn step_3_corners() {
             shoot(&mut g, &m, name, &[("inside", inner)]);
         }
     }
+    shoot_picked(&mut g, &l, &le, "2-l-block-picked", &[("inside", inner)]);
 
     // 3. The cove and bullnose profile: every edge along its top, and the
     // cove with the top where they meet at a sharp corner.
@@ -250,7 +260,7 @@ fn step_3_corners() {
     if let Some(m) = round(&ct, &run, 0.2, true, "4-corner-test-2") {
         shoot(&mut g, &m, "4-corner-test-2", &near);
     }
-    shoot(&mut g, &ct, "4-corner-test-2-before", &near);
+    shoot_picked(&mut g, &ct, &run, "4-corner-test-2-before", &near);
 
     // 5. Points where rounds meet: the pyramid's tip (fillets end in a
     // sphere, chamfers in a flat face) and a box corner's three chamfers.

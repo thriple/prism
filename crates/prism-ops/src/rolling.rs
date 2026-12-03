@@ -995,6 +995,19 @@ fn rolled_chain(
     r: f64,
     chamfer: bool,
 ) -> Option<(Model, Vec<FaceId>)> {
+    chain_mitred(model, edges, r, chamfer, false)
+        .or_else(|| (!chamfer).then(|| chain_mitred(model, edges, r, chamfer, true))?)
+}
+
+/// [`rolled_chain`], meeting in the plane halving each turn, or (`exact`)
+/// on the surface where the two fillets really cut each other.
+fn chain_mitred(
+    model: &Model,
+    edges: &BTreeSet<EdgeId>,
+    r: f64,
+    chamfer: bool,
+    exact: bool,
+) -> Option<(Model, Vec<FaceId>)> {
     let (runs, closed, ends) = parted(model, edges)?;
     if runs.len() < 2 {
         return None;
@@ -1022,8 +1035,13 @@ fn rolled_chain(
         .map(|(ro, (lo, hi))| ro.fit(*lo, *hi))
         .collect::<Option<_>>()?;
     // The plane halving turn i (after run i).
+    let exact_mitres: Vec<std::cell::OnceCell<Option<Surface>>> =
+        (0..m).map(|_| std::cell::OnceCell::new()).collect();
     let mitre_plane = |i: usize| -> Option<Surface> {
         let (a, b) = (&rollers[i], &rollers[(i + 1) % m]);
+        if exact {
+            return exact_mitres[i].get_or_init(|| bisector(a, b, r)).clone();
+        }
         let (p, ta) = a.run.at(model, a.n())?;
         let (_, tb) = b.run.at(model, 0.0)?;
         let normal = (ta + tb).normalize_or_zero();
@@ -1111,6 +1129,144 @@ fn rolled_chain(
         }
     }
     put(model, &rounds, None)
+}
+
+/// Where two fillets meeting at a turn cut each other (brief 58 rule 3),
+/// as a surface for both to be cut by: their balls' centre lines lie in
+/// one plane (both run along the face they share, `r` in from it), and the
+/// points `r` from both lie over the curve in that plane as far from one
+/// centre line as from the other. That curve, fitted within a tenth of the
+/// precision, swept square to the plane. For two straight runs it is the
+/// plane halving the turn; along a curved run it bends. None where the
+/// centre lines do not meet in one plane.
+fn bisector(a: &Roller, b: &Roller, r: f64) -> Option<Surface> {
+    let tol = a.model.tol();
+    // Each centre line near the turn as a fine polyline (a thousand
+    // pieces: well inside the precision for any bend a round can follow).
+    let line = |ro: &Roller, from: f64, to: f64| -> Option<Vec<DVec3>> {
+        (0..=1000)
+            .map(|i| {
+                ro.solve(from + (to - from) * i as f64 / 1000.0)
+                    .map(|x| x.centre)
+            })
+            .collect()
+    };
+    let (_, ahi) = a.range()?;
+    let (blo, _) = b.range()?;
+    let pa = line(a, (a.n() - 1.0).max(0.0), ahi)?;
+    let pb = line(b, blo, b.n().min(1.0))?;
+    let near = |q: DVec3, pl: &[DVec3]| -> (f64, DVec3) {
+        let mut best = (f64::INFINITY, DVec3::ZERO);
+        for w in pl.windows(2) {
+            let d = w[1] - w[0];
+            let t = ((q - w[0]).dot(d) / d.length_squared().max(prism_math::tol::GUARD))
+                .clamp(0.0, 1.0);
+            let x = w[0] + d * t;
+            let e = q.distance(x);
+            if e < best.0 {
+                best = (e, d);
+            }
+        }
+        best
+    };
+    // Where the centre lines cross.
+    let mut x = pa[pa.len() / 2];
+    for _ in 0..64 {
+        let to_b = closest(x, &pb);
+        x = closest(to_b, &pa);
+    }
+    let xb = closest(x, &pb);
+    if x.distance(xb) > tol.dist {
+        return None;
+    }
+    let (_, ta) = near(x, &pa);
+    let (_, tb) = near(x, &pb);
+    let (ta, tb) = (ta.normalize_or_zero(), tb.normalize_or_zero());
+    let d = ta.cross(tb).normalize_or_zero();
+    let across = (ta + tb).normalize_or_zero();
+    if d == DVec3::ZERO || across == DVec3::ZERO {
+        return None;
+    }
+    // Both centre lines in the plane square to `d` through the crossing.
+    if pa.iter().chain(&pb).any(|p| d.dot(*p - x).abs() > tol.dist) {
+        return None;
+    }
+    let w = d.cross(across).normalize_or_zero();
+    let reach = 3.0 * r;
+    let gap = |q: DVec3| near(q, &pa).0 - near(q, &pb).0;
+    let at = |v: f64| -> Option<DVec3> {
+        let along = reach * (2.0 * v - 1.0);
+        // At the crossing itself every point across is as far from both.
+        if along.abs() <= tol.dist {
+            return Some(x - d * reach);
+        }
+        let q0 = x + w * along;
+        // The crossing of `gap` along `across` nearest the line through x.
+        let steps = 64;
+        let hs: Vec<f64> = (0..=steps)
+            .map(|i| reach * (2.0 * i as f64 / steps as f64 - 1.0))
+            .collect();
+        let gs: Vec<f64> = hs.iter().map(|h| gap(q0 + across * *h)).collect();
+        let (mut h0, mut h1, g0) = hs
+            .windows(2)
+            .zip(gs.windows(2))
+            .filter(|(_, g)| g[0] == 0.0 || (g[0] < 0.0) != (g[1] < 0.0))
+            .map(|(h, g)| (h[0], h[1], g[0]))
+            .min_by(|p, q| p.0.abs().total_cmp(&q.0.abs()))?;
+        let neg = g0 < 0.0;
+        for _ in 0..100 {
+            let m = (h0 + h1) / 2.0;
+            if (gap(q0 + across * m) < 0.0) == neg {
+                h0 = m;
+            } else {
+                h1 = m;
+            }
+        }
+        Some(q0 + across * ((h0 + h1) / 2.0) - d * reach)
+    };
+    let fit = tol.dist * 0.1;
+    let mut m = 2;
+    let curve = loop {
+        let knots = prism_geom::knots_over(
+            3,
+            &(0..=m).map(|i| i as f64 / m as f64).collect::<Vec<_>>(),
+            &[],
+        )?;
+        for i in 0..=m * 4 {
+            at(i as f64 / (m * 4) as f64)?;
+        }
+        let c = prism_geom::Nurbs::fitted(&|v| at(v).unwrap_or(DVec3::NAN), 3, knots)?;
+        let worst = (0..m * 4)
+            .map(|i| {
+                let v = (i as f64 + 0.5) / (m * 4) as f64;
+                at(v).map_or(f64::INFINITY, |p| c.eval(v).distance(p))
+            })
+            .fold(0.0, f64::max);
+        if worst <= fit {
+            break c;
+        }
+        if m > 256 {
+            return None;
+        }
+        m *= 2;
+    };
+    let surface = NurbsSurface::extrusion(&curve, d * (2.0 * reach))?;
+    Some(Surface::Nurbs(Patch::whole(surface)))
+}
+
+/// The point of polyline `pl` nearest `q`.
+fn closest(q: DVec3, pl: &[DVec3]) -> DVec3 {
+    let mut best = (f64::INFINITY, q);
+    for w in pl.windows(2) {
+        let d = w[1] - w[0];
+        let t =
+            ((q - w[0]).dot(d) / d.length_squared().max(prism_math::tol::GUARD)).clamp(0.0, 1.0);
+        let x = w[0] + d * t;
+        if q.distance(x) < best.0 {
+            best = (q.distance(x), x);
+        }
+    }
+    best.1
 }
 
 /// The round of `roller`, cut at the face across its start, and across its
