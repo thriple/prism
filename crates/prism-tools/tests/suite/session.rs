@@ -39,6 +39,16 @@ impl Driver {
     }
 
     fn look(&mut self, c: Camera) {
+        self.look_with(c, None);
+    }
+
+    /// [`Driver::look`], keeping the groups and components.
+    fn look_keeping(&mut self, c: Camera) {
+        let asm = self.s.document().assembly().clone();
+        self.look_with(c, Some(asm));
+    }
+
+    fn look_with(&mut self, c: Camera, assembly: Option<prism_doc::Assembly>) {
         // A replay starts from a camera; tests set it the same way.
         let r = Recording {
             about: String::new(),
@@ -58,7 +68,7 @@ impl Driver {
             round_chamfer: false,
             shell_size: None,
             shell_outside: false,
-            assembly: None,
+            assembly,
             open: Vec::new(),
             selected: Vec::new(),
             result_assembly: None,
@@ -12633,4 +12643,160 @@ fn play_starts_where_the_playhead_is_however_long_it_sat() {
     let p = d.s.timelapse_panel();
     assert!(p.playing, "still playing");
     assert!((3.0..4.0).contains(&p.time), "from step 3, not {}", p.time);
+}
+
+// ---------- Glue and Cut opening (brief 62 part A) ----------
+
+/// A wall 4 long, 0.2 thick and 3 high (its front at y = 0), and a window
+/// component (a flat 1 by 1.5 pane) that glues to vertical faces and cuts
+/// an opening, lying on the ground. Returns the document and the window's
+/// definition.
+fn wall_and_window() -> (Document, prism_doc::DefId) {
+    use prism_doc::Command;
+    let mut doc = Document::new();
+    doc.run(Command::Rect {
+        x0: 0.0,
+        y0: 0.0,
+        x1: 4.0,
+        y1: 0.2,
+        z: 0.0,
+    });
+    let f = prism_ops::face_at(doc.model(), DVec3::new(2.0, 0.1, 0.0)).unwrap();
+    let up = doc.model().face(f).unwrap().plane().unwrap().normal.z > 0.0;
+    doc.run(Command::PushPull {
+        face: f,
+        distance: if up { 3.0 } else { -3.0 },
+        new_loop: false,
+    });
+    doc.run(Command::Rect {
+        x0: 10.0,
+        y0: 10.0,
+        x1: 11.0,
+        y1: 11.5,
+        z: 0.0,
+    });
+    let pane = prism_ops::face_at(doc.model(), DVec3::new(10.5, 10.5, 0.0)).unwrap();
+    let mut selection = prism_ops::Selection::default();
+    selection.faces.insert(pane);
+    selection
+        .edges
+        .extend(doc.model().face(pane).unwrap().edge_ids());
+    let w = doc.assembly().next_instance();
+    doc.run(Command::MakeComponent {
+        selection,
+        instances: Default::default(),
+        name: "Window".into(),
+    });
+    let def = doc.assembly().context_def(&[w]).unwrap();
+    doc.run(Command::SetGlue {
+        def,
+        glue: Some(prism_doc::Glue {
+            to: prism_doc::GlueTo::Vertical,
+            cut: true,
+        }),
+    });
+    (doc, def)
+}
+
+fn front_holes(d: &Driver) -> usize {
+    d.s.model()
+        .faces()
+        .filter(|(_, f)| {
+            f.plane()
+                .is_some_and(|p| p.normal.y < -0.9 && p.origin.y.abs() < 1e-9)
+        })
+        .map(|(_, f)| f.holes.len())
+        .sum()
+}
+
+fn the_window(d: &Driver) -> prism_doc::InstanceId {
+    *d.s.document()
+        .assembly()
+        .def(prism_doc::ROOT)
+        .unwrap()
+        .instances
+        .keys()
+        .next_back()
+        .expect("a window")
+}
+
+fn opening_left(d: &Driver, w: prism_doc::InstanceId) -> f64 {
+    d.s.document()
+        .assembly()
+        .opening(w)
+        .expect("an opening")
+        .points
+        .iter()
+        .map(|p| p.x)
+        .fold(f64::MAX, f64::min)
+}
+
+#[test]
+fn a_window_glues_to_a_wall_cuts_its_opening_and_slides_along_it() {
+    let (doc, def) = wall_and_window();
+    let mut d = Driver::new(doc);
+    d.look_keeping(Camera {
+        eye: DVec3::new(2.0, -9.0, 1.5),
+        target: DVec3::new(2.0, 0.0, 1.5),
+    });
+    // Placing from the Components window: the sign shows over the wall
+    // before the click, and not over empty space.
+    d.send(Input::Place { def });
+    d.hover(DVec3::new(-3.0, 0.0, 1.0));
+    assert!(d.s.glue_sign().is_none(), "no sign off the wall");
+    d.hover(DVec3::new(1.0, 0.0, 0.5));
+    let sign = d.s.glue_sign().expect("the glue sign before the click");
+    assert!(sign.y.abs() < 1e-9, "at the wall: {sign}");
+    d.click(DVec3::new(1.0, 0.0, 0.5));
+    d.send(Input::Key { key: Key::Escape });
+    let w = the_window(&d);
+    assert!(d.s.document().assembly().glued_to(w).is_some(), "glued");
+    assert_eq!(front_holes(&d), 1, "its opening is cut");
+    assert!((opening_left(&d, w) - 1.0).abs() < 1e-6);
+    valid(&d);
+
+    // Move slides it along the wall, over its own opening too.
+    d.tool(SELECT);
+    d.click(DVec3::new(1.5, 0.0, 1.0));
+    d.tool(MOVE);
+    d.click(DVec3::new(1.5, 0.0, 1.0));
+    d.hover(DVec3::new(2.5, 0.0, 1.0));
+    assert!(d.s.glue_sign().is_some(), "still glued while sliding");
+    d.click(DVec3::new(2.5, 0.0, 1.0));
+    assert!((opening_left(&d, w) - 2.0).abs() < 1e-6, "the hole moved");
+    assert_eq!(front_holes(&d), 1);
+    let (_, inst) = d.s.document().assembly().find_instance(w).unwrap();
+    assert!(
+        inst.transform.translation.y.abs() < 1e-9,
+        "in the wall's plane"
+    );
+
+    // An opening that would run off the wall is refused; it stays.
+    let before = d.s.document().assembly().clone();
+    d.click(DVec3::new(2.5, 0.0, 1.0));
+    d.hover(DVec3::new(3.8, 0.0, 1.0));
+    d.click(DVec3::new(3.8, 0.0, 1.0));
+    assert_eq!(d.s.hint(), prism_doc::OPENING_OFF);
+    assert_eq!(d.s.document().assembly(), &before, "nothing moved");
+
+    // Undo takes the slide back, hole and all.
+    undo(&mut d);
+    assert!((opening_left(&d, w) - 1.0).abs() < 1e-6);
+    assert_eq!(front_holes(&d), 1);
+
+    // With Glue Components off, nothing glues and no sign shows.
+    act(&mut d, "edit.glue");
+    d.send(Input::Place { def });
+    d.hover(DVec3::new(3.0, 0.0, 1.5));
+    assert!(d.s.glue_sign().is_none(), "off: no sign");
+    d.send(Input::Key { key: Key::Escape });
+    act(&mut d, "edit.glue");
+
+    // Unglue closes the hole; the window stays where it is.
+    d.tool(SELECT);
+    d.click(DVec3::new(1.5, 0.0, 1.0));
+    act(&mut d, "edit.unglue");
+    assert_eq!(front_holes(&d), 0);
+    assert!(d.s.document().assembly().glued_to(w).is_none());
+    valid(&d);
 }

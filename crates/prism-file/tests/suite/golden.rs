@@ -144,6 +144,13 @@ fn cases() -> Vec<(&'static str, Contents)> {
             },
         ),
         (
+            "glued-window.prism",
+            Contents {
+                assembly: glued_window().0.assembly().clone(),
+                settings: Settings::default(),
+            },
+        ),
+        (
             "sections.prism",
             Contents {
                 assembly: sectioned().assembly().clone(),
@@ -151,6 +158,77 @@ fn cases() -> Vec<(&'static str, Contents)> {
             },
         ),
     ]
+}
+
+/// A window component glued to a wall, cutting its opening (brief 62
+/// part A, schema 22). Returns the document and the window.
+pub(crate) fn glued_window() -> (prism_doc::Document, prism_doc::InstanceId) {
+    use prism_doc::{Command, Document, Glue, GlueTo};
+    use prism_math::{DAffine3, DMat3, DVec3};
+    let mut d = Document::new();
+    d.run(Command::Rect {
+        x0: 0.0,
+        y0: 0.0,
+        x1: 4.0,
+        y1: 0.2,
+        z: 0.0,
+    });
+    let f = prism_ops::face_at(d.model(), DVec3::new(2.0, 0.1, 0.0)).unwrap();
+    let up = d.model().face(f).unwrap().plane().unwrap().normal.z > 0.0;
+    d.run(Command::PushPull {
+        face: f,
+        distance: if up { 3.0 } else { -3.0 },
+        new_loop: false,
+    });
+    d.run(Command::Rect {
+        x0: 10.0,
+        y0: 10.0,
+        x1: 11.0,
+        y1: 11.5,
+        z: 0.0,
+    });
+    let pane = prism_ops::face_at(d.model(), DVec3::new(10.5, 10.5, 0.0)).unwrap();
+    let mut selection = prism_ops::Selection::default();
+    selection.faces.insert(pane);
+    selection
+        .edges
+        .extend(d.model().face(pane).unwrap().edge_ids());
+    let w = d.assembly().next_instance();
+    d.run(Command::MakeComponent {
+        selection,
+        instances: Default::default(),
+        name: "Window".into(),
+    });
+    let def = d.assembly().context_def(&[w]).unwrap();
+    d.run(Command::SetGlue {
+        def,
+        glue: Some(Glue {
+            to: GlueTo::Vertical,
+            cut: true,
+        }),
+    });
+    let front = |d: &Document| {
+        d.model()
+            .faces()
+            .find(|(_, f)| {
+                f.plane()
+                    .is_some_and(|p| p.normal.y < -0.9 && p.origin.y.abs() < 1e-9)
+            })
+            .map(|(id, _)| id)
+            .unwrap()
+    };
+    let on = |x: f64| {
+        DAffine3::from_mat3_translation(
+            DMat3::from_cols(DVec3::X, DVec3::Z, -DVec3::Y),
+            DVec3::new(x, 0.0, 1.0),
+        )
+    };
+    assert!(d.run(Command::Glue {
+        instance: w,
+        face: Some(front(&d)),
+        at: on(1.0),
+    }));
+    (d, w)
 }
 
 /// Two construction planes on the pocket, the second the working plane

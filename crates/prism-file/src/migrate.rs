@@ -92,6 +92,8 @@ pub fn migrate(mut raw: Raw) -> Result<Raw, FileError> {
             // Schema 21 writes geometry layout 10 (hidden edges and faces),
             // which reads layout 9 with none hidden.
             20 => raw,
+            // Schema 22 adds glue (brief 62 part A): older files glue nothing.
+            21 => raw,
             s => return Err(FileError::Damaged(format!("no migration from schema {s}"))),
         };
         schema += 1;

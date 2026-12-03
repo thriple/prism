@@ -7,6 +7,7 @@ mod booleans;
 mod clipboard;
 mod closing;
 mod dimensions;
+mod glue;
 mod group_axes;
 mod groups;
 mod images;

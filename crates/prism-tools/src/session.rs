@@ -45,6 +45,7 @@ mod edit;
 mod effects;
 mod features;
 mod follow;
+mod glueing;
 mod groups;
 mod health;
 mod holing;
@@ -805,6 +806,11 @@ pub struct Session {
     /// the cursor, and why the last edit was refused (a locked group).
     clipboard: Option<std::sync::Arc<prism_doc::Assembly>>,
     pasting: Option<clip::Pasting>,
+    /// Glue Components (on by default), where what is being moved or
+    /// placed would glue, and the sign's place (brief 62 part A).
+    glue_on: bool,
+    glue_aim: Option<glueing::Aim>,
+    glue_sign: Option<DVec3>,
     /// Bend / Twist / Taper (7d): the tool's kind, the handle being
     /// dragged and the amount it is at.
     deform_kind: prism_ops::deform::DeformKind,
@@ -958,6 +964,9 @@ impl Session {
             to_world: prism_math::DAffine3::IDENTITY,
             clipboard: None,
             pasting: None,
+            glue_on: true,
+            glue_aim: None,
+            glue_sign: None,
             wheel_drag: None,
             wheel_hover: None,
             deform_kind: prism_ops::deform::DeformKind::Bend,
@@ -1909,6 +1918,8 @@ impl Session {
     fn cancel(&mut self) {
         self.cancel_edit();
         self.paste_cancel();
+        self.glue_aim = None;
+        self.glue_sign = None;
         if self.wheel_drag.take().is_some() {
             self.overlay_dirty = true;
         }
@@ -2395,6 +2406,8 @@ impl Session {
                 self.run(Command::OrientFaces { faces });
             }
             "edit.hide" => self.hide(),
+            "edit.glue" => self.set_glue_on(!self.glue_on),
+            "edit.unglue" => self.unglue_selected(),
             "edit.unhideall" => self.unhide_all(),
             "edit.unhide" => self.unhide_selected(),
             "edit.unhidelast" => self.unhide_last(),
@@ -2687,7 +2700,7 @@ impl Session {
             self.text_hover(s, &view);
             self.arc_hover(s, &view);
             self.cage_hover();
-            self.paste_hover(&view);
+            self.paste_hover(&view, s);
             if is_edit(&self.tool) {
                 self.edit_hover(s, &view);
             }
@@ -3377,6 +3390,7 @@ impl Session {
             self.edit_overlay(&mut o);
         }
         self.paste_overlay(&mut o);
+        self.glue_overlay(&mut o);
         self.deform_overlay(&mut o);
         self.wheel_overlay(&mut o);
         self.smart_overlay(&mut o);

@@ -573,6 +573,7 @@ impl Reader<'_> {
                         stack: None,
                         primitive: None,
                         wheel: None,
+                        glue: None,
                     },
                 );
                 if component {

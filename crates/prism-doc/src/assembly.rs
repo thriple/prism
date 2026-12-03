@@ -21,7 +21,9 @@ use crate::material::Material;
 use crate::stack::{BoolKind, EdgeRef, FaceRef, Feature, Stack};
 use serde::{Deserialize, Serialize};
 
+mod glue;
 mod wheel;
+pub use glue::{GLUE_CURVED, Glue, GlueTo, OPENING_OFF, Opening};
 pub use wheel::{Built, NOT_A_WHEEL, TREAD_GONE, Wheel};
 
 /// A definition's id.
@@ -217,6 +219,10 @@ pub struct Definition {
     /// what is inside is made from it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wheel: Option<Wheel>,
+    /// What a component glues to and whether it cuts an opening (brief 62
+    /// part A); None: it does not glue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glue: Option<Glue>,
 }
 
 impl Definition {
@@ -329,6 +335,13 @@ pub struct Assembly {
     /// to every definition's model.
     #[serde(default)]
     tol: prism_math::Tol,
+    /// Instances glued to a face of the geometry they sit in (brief 62
+    /// part A): that definition and the face.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    glued: BTreeMap<InstanceId, (DefId, FaceId)>,
+    /// The openings glued instances cut now.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    openings: BTreeMap<InstanceId, Opening>,
 }
 
 /// An instance's name, tag and whether it is hidden (for files).
@@ -362,6 +375,7 @@ impl Assembly {
                     stack: None,
                     primitive: None,
                     wheel: None,
+                    glue: None,
                 }),
             )]
             .into(),
@@ -390,6 +404,8 @@ impl Assembly {
             joints: BTreeMap::new(),
             next_joint: 0,
             tol,
+            glued: BTreeMap::new(),
+            openings: BTreeMap::new(),
         }
     }
 
@@ -523,6 +539,8 @@ impl Assembly {
             joints: BTreeMap::new(),
             next_joint: 0,
             tol,
+            glued: BTreeMap::new(),
+            openings: BTreeMap::new(),
         })
     }
 
@@ -1803,6 +1821,7 @@ impl Assembly {
             stack: d.stack,
             primitive: None,
             wheel: None,
+            glue: None,
         }))
     }
 
@@ -1921,6 +1940,8 @@ impl Assembly {
         self.on_tag.retain(|i, _| alive.contains(i));
         self.painted.retain(|i, _| alive.contains(i));
         self.locked.retain(|i| alive.contains(i));
+        // Openings stay until `follow_glue` closes them.
+        self.glued.retain(|i, _| alive.contains(i));
         self.joints
             .retain(|_, j| alive.contains(&j.a) && alive.contains(&j.b));
     }
@@ -1998,6 +2019,7 @@ impl Assembly {
             stack: carried,
             primitive: None,
             wheel: None,
+            glue: None,
         });
         let id = self.new_instance();
         self.def_mut_live(ctx)?.instances.insert(
@@ -2031,6 +2053,7 @@ impl Assembly {
             stack: None,
             primitive: None,
             wheel: None,
+            glue: None,
         });
         let id = self.new_instance();
         self.def_mut_live(ctx)?
@@ -2261,6 +2284,11 @@ impl Assembly {
             None => parent.add_geometry(|m| join(m, &geo)),
         }
         parent.instances.remove(&id);
+        // Its opening stays, as part of the geometry now.
+        self.forget_glue(id);
+        let Some(parent) = self.def_mut_live(ctx) else {
+            return false;
+        };
         for (cid, ci) in child.instances {
             parent.instances.insert(
                 cid,
@@ -2317,6 +2345,7 @@ impl Assembly {
                 stack: None,
                 primitive: None,
                 wheel: None,
+                glue: None,
             }),
         );
         out.prune();
@@ -2446,6 +2475,7 @@ impl Assembly {
             stack: None,
             primitive: None,
             wheel: None,
+            glue: None,
         });
         map.defs.insert(d, k);
         Some(k)
@@ -2881,6 +2911,7 @@ impl Assembly {
                 stack: None,
                 primitive: None,
                 wheel: None,
+                glue: None,
             });
             let id = self.new_instance();
             if let Some(d) = self.def_mut_live(ctx) {

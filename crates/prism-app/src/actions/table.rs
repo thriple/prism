@@ -295,6 +295,21 @@ pub const ACTIONS: &[RawAction] = &[
         proto_run: "",
         when: "",
     },
+    // Glue and Cut opening (brief 62 part A).
+    RawAction {
+        id: "edit.glue",
+        name: "Glue Components",
+        key: "",
+        proto_run: "",
+        when: "",
+    },
+    RawAction {
+        id: "edit.unglue",
+        name: "Unglue",
+        key: "",
+        proto_run: "",
+        when: "",
+    },
     RawAction {
         id: "edit.lock",
         name: "Lock",
@@ -1895,6 +1910,9 @@ pub const MENUBAR: &[(&str, &[Item])] = &[
                     Item::Action("edit.unlock"),
                 ],
             ),
+            Item::Separator,
+            Item::Action("edit.glue"),
+            Item::Action("edit.unglue"),
             Item::Separator,
             Item::Action("edit.group"),
             Item::Action("edit.comp"),

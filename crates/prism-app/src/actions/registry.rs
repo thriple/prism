@@ -174,7 +174,9 @@ const EVENTS: [&str; 8] = [
     "cmd:shadow",
 ];
 /// Settings that show a check mark while on.
-const TOGGLES: [&str; 29] = [
+const TOGGLES: [&str; 30] = [
+    // Glue Components (brief 62 part A): on by default.
+    "edit.glue",
     // The modeling recorder (brief 60): ticked while recording.
     "rec.model",
     "view.effects",
@@ -281,6 +283,9 @@ fn run_of(id: &str, proto_run: &str) -> Run {
             id,
             "edit.hide" | "edit.unhide" | "edit.unhideall" | "edit.unhidelast" | "edit.isolate"
         )
+        // Glue and Cut opening (brief 62 part A).
+        || id == "edit.glue"
+        || id == "edit.unglue"
         || id.starts_with("flip.")
         || id.starts_with("mirror.")
         // Shapes & Placement part 4: the kinds in the Primitives menu.
@@ -394,6 +399,7 @@ impl Registry {
                             When::HasFeature
                         }
                         None if r.id == "edit.explode"
+                            || r.id == "edit.unglue"
                             || r.id == "edit.unique"
                             || r.id == "edit.lock"
                             || r.id == "edit.unlock"
@@ -632,6 +638,8 @@ pub fn context_menu(sel: Selection) -> Vec<Entry> {
         A("edit.explode_feature"),
         A("edit.remove_feature"),
         A("edit.unique"),
+        A("edit.unglue"),
+        A("edit.glue"),
         Sub(
             "Axes",
             vec![A("axes.change"), A("axes.reset"), A("axes.centre")],

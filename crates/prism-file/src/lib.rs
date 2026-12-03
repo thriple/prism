@@ -23,8 +23,8 @@ use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
 
 use prism_doc::{Assembly, DefId, Definition, Instance, InstanceId, ROOT};
-use prism_math::DAffine3;
 use prism_math::DisplayUnits;
+use prism_math::{DAffine3, DVec3};
 use prism_topo::Model;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -58,7 +58,7 @@ pub use migrate::{Raw, migrate};
 /// Hinge and Slide joints (`joints.json`). Schema 20: wheels (`wheel` in
 /// `groups.json`). Schema 21: hidden edges and faces (geometry layout 10), and groups shown
 /// in spite of a hidden tag (`shown_anyway` in `groups.json`).
-pub const SCHEMA: u32 = 21;
+pub const SCHEMA: u32 = 22;
 /// The `format` field of every manifest.
 pub const FORMAT: &str = "prism";
 /// The file extension.
@@ -288,6 +288,9 @@ struct DefV1 {
     /// What a wheel is made from (schema 20).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     wheel: Option<prism_doc::Wheel>,
+    /// What a component glues to (schema 22).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    glue: Option<prism_doc::Glue>,
     #[serde(default)]
     instances: Vec<InstanceV1>,
 }
@@ -312,6 +315,12 @@ struct InstanceV1 {
     shown_anyway: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     locked: bool,
+    /// The face it is glued to, in the geometry it sits in (schema 22).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    glued: Option<u32>,
+    /// The opening it cut there, if any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    opening: Vec<[f64; 3]>,
 }
 
 /// Why a file could not be opened.
@@ -534,6 +543,7 @@ pub fn write(c: &Contents, app: &str) -> Vec<u8> {
                     name: d.name.clone(),
                     primitive: d.primitive,
                     wheel: d.wheel.clone(),
+                    glue: d.glue,
                     instances: d
                         .instances
                         .iter()
@@ -549,6 +559,11 @@ pub fn write(c: &Contents, app: &str) -> Vec<u8> {
                                 hidden: a.hidden,
                                 shown_anyway: a.shown_anyway,
                                 locked: a.locked,
+                                glued: asm.glued_to(*i).map(|f| f.0),
+                                opening: asm
+                                    .opening(*i)
+                                    .map(|o| o.points.iter().map(|p| p.to_array()).collect())
+                                    .unwrap_or_default(),
                             }
                         })
                         .collect(),
@@ -817,6 +832,8 @@ fn read_groups(raw: &Raw, json: &[u8], root: Model) -> Result<Assembly, FileErro
         serde_json::from_slice(json).map_err(|e| FileError::Damaged(format!("{GROUPS}: {e}")))?;
     let mut defs = BTreeMap::new();
     let mut attrs = BTreeMap::new();
+    let mut glued = Vec::new();
+    let mut openings = Vec::new();
     let mut root = Some(root);
     for d in g.defs {
         let model = if d.id == ROOT.0 {
@@ -867,6 +884,15 @@ fn read_groups(raw: &Raw, json: &[u8], root: Model) -> Result<Assembly, FileErro
             })
         };
         for i in &d.instances {
+            if let Some(f) = i.glued {
+                glued.push((InstanceId(i.id), prism_topo::FaceId(f)));
+            }
+            if !i.opening.is_empty() {
+                openings.push((
+                    InstanceId(i.id),
+                    i.opening.iter().map(|p| DVec3::from_array(*p)).collect(),
+                ));
+            }
             attrs.insert(
                 InstanceId(i.id),
                 prism_doc::Attributes {
@@ -906,6 +932,7 @@ fn read_groups(raw: &Raw, json: &[u8], root: Model) -> Result<Assembly, FileErro
                     stack,
                     primitive: d.primitive,
                     wheel: d.wheel,
+                    glue: d.glue,
                 },
             )
             .is_some()
@@ -931,7 +958,8 @@ fn read_groups(raw: &Raw, json: &[u8], root: Model) -> Result<Assembly, FileErro
         .collect();
     Ok(Assembly::from_parts(defs, g.next_def, g.next_instance)
         .map_err(FileError::Damaged)?
-        .with_attributes(tags, g.next_tag, attrs))
+        .with_attributes(tags, g.next_tag, attrs)
+        .with_glue(glued, openings))
 }
 
 fn pretty<T: Serialize>(v: &T) -> Vec<u8> {

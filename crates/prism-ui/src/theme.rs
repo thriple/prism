@@ -267,6 +267,10 @@ pub mod size {
     pub const BOX_STROKE: f32 = 1.5;
     pub const BOX_DASH: f32 = 6.0;
     pub const BOX_GAP: f32 = 4.0;
+    /// The outline of a drop target while dragging (Outliner rows).
+    pub const DROP_STROKE: f32 = 1.0;
+    pub const DROP_OUTSET: f32 = 2.0;
+    pub const DROP_RADIUS: f32 = 4.0;
     pub const MENU_BAR_BUTTON_HEIGHT: f32 = 34.0;
     pub const MENU_BAR_BUTTON_PAD: f32 = 12.0;
     pub const MENU_BAR_GAP: f32 = 2.0;

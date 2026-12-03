@@ -844,3 +844,55 @@ fn a_component_pasted_through_the_clipboard_text_is_reused() {
     assert_eq!(asm.root().instances.len(), 2);
     assert_eq!(defs.len(), 1);
 }
+
+/// A window glued to a wall, with the opening it cut, is saved and read
+/// back exactly (schema 22), and still follows after reading.
+#[test]
+fn glue_and_openings_round_trip() {
+    use prism_doc::Document;
+    use prism_math::{DAffine3, DMat3};
+    let (d, w) = super::golden::glued_window();
+    let front = |d: &Document| {
+        d.model()
+            .faces()
+            .find(|(_, f)| {
+                f.plane()
+                    .is_some_and(|p| p.normal.y < -0.9 && p.origin.y.abs() < 1e-9)
+            })
+            .map(|(id, _)| id)
+            .unwrap()
+    };
+    let on = |x: f64| {
+        DAffine3::from_mat3_translation(
+            DMat3::from_cols(DVec3::X, DVec3::Z, -DVec3::Y),
+            DVec3::new(x, 0.0, 1.0),
+        )
+    };
+    assert!(d.assembly().opening(w).is_some());
+    let c = Contents {
+        assembly: d.assembly().clone(),
+        settings: Default::default(),
+    };
+    let bytes = prism_file::write(&c, "test");
+    let back = prism_file::read(&bytes).expect("reads");
+    assert_eq!(back.assembly, c.assembly);
+    assert_eq!(prism_file::write(&back, "test"), bytes);
+    // After reading, sliding it still moves its hole.
+    let mut d2 = Document::with_assembly(back.assembly);
+    let f = front(&d2);
+    assert!(d2.run(Command::Glue {
+        instance: w,
+        face: Some(f),
+        at: on(2.0),
+    }));
+    let left = d2
+        .assembly()
+        .opening(w)
+        .unwrap()
+        .points
+        .iter()
+        .map(|p| p.x)
+        .fold(f64::MAX, f64::min);
+    assert!((left - 2.0).abs() < 1e-9);
+    assert_eq!(d2.model().face(front(&d2)).unwrap().holes.len(), 1);
+}

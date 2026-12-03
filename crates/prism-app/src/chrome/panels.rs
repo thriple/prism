@@ -29,6 +29,8 @@ pub enum PanelOp {
     MoveInto(Vec<InstanceId>, Vec<InstanceId>),
     Hide(InstanceId, bool),
     Name(InstanceId, String),
+    /// A component's glue settings, from Entity Info (brief 62 part A).
+    Glue(prism_doc::DefId, Option<prism_doc::Glue>),
     Tag(prism_tools::TagOp),
     /// The Inspector: a field's key and what was typed or picked.
     Inspect(String, String),
@@ -490,9 +492,9 @@ fn outliner(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<PanelOp
                             }
                             if dragging && resp.contains_pointer() {
                                 ui.painter().rect_stroke(
-                                    resp.rect.expand(2.0),
-                                    4.0,
-                                    egui::Stroke::new(1.0, color::ACCENT),
+                                    resp.rect.expand(size::DROP_OUTSET),
+                                    size::DROP_RADIUS,
+                                    (size::DROP_STROKE, color::ACCENT),
                                     egui::StrokeKind::Outside,
                                 );
                             }
@@ -530,6 +532,7 @@ fn info(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<PanelOp>) {
                 hidden,
                 locked,
                 material,
+                glue,
             }) => {
                 let kind = if *locked {
                     format!("{kind} (locked)")
@@ -600,6 +603,11 @@ fn info(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<PanelOp>) {
                     ui.label("Material");
                     ui.label(RichText::new(material).color(color::MUTED));
                 });
+                if let Some((def, g)) = glue
+                    && let Some(new) = super::components::glue_picker(ui, *g)
+                {
+                    ops.push(PanelOp::Glue(*def, new));
+                }
                 if ui
                     .add(SoftButton::new(if *hidden { "Show" } else { "Hide" }).small())
                     .clicked()

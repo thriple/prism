@@ -428,6 +428,7 @@ impl App {
                     def: def.0,
                     name,
                     uses,
+                    glue: viewport.session.component_glue(def),
                 })
                 .collect();
             for op in std::mem::take(&mut chrome.component_ops) {
@@ -436,6 +437,11 @@ impl App {
                         viewport.drive(prism_tools::Input::Place {
                             def: prism_doc::DefId(d),
                         });
+                    }
+                    crate::chrome::ComponentOp::Glue(d, glue) => {
+                        viewport
+                            .session
+                            .set_component_glue(prism_doc::DefId(d), glue);
                     }
                     crate::chrome::ComponentOp::Select(d) => {
                         viewport.session.select_component(prism_doc::DefId(d));
@@ -538,6 +544,9 @@ impl App {
                     }
                     crate::chrome::PanelOp::Hide(id, hidden) => s.set_hidden(id, hidden),
                     crate::chrome::PanelOp::Name(id, name) => s.name_instance(id, &name),
+                    crate::chrome::PanelOp::Glue(def, glue) => {
+                        s.set_component_glue(def, glue);
+                    }
                     crate::chrome::PanelOp::Tag(t) => {
                         chrome.panels.tag_error = s.tag_command(t).err();
                     }
@@ -608,6 +617,7 @@ impl App {
                 .session
                 .set_smart_budget(chrome.prefs.smart_budget_ms);
             chrome.set_on("view.smart", chrome.prefs.smart_guides);
+            chrome.set_on("edit.glue", viewport.session.glue_on());
             viewport.session.set_effects(chrome.prefs.effects);
             viewport
                 .session

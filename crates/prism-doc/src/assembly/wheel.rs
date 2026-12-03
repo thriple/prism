@@ -100,6 +100,7 @@ impl Assembly {
             model: Model::new(),
             name: Some(name),
             wheel: Some(spec),
+            glue: None,
             ..Definition::default()
         });
         let id = self.new_instance();

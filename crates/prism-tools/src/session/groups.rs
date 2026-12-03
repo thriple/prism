@@ -359,7 +359,10 @@ impl Session {
             .def(def)
             .map(|d| c.to_local(&self.to_world.inverse(), &d.model))
             .unwrap_or_else(|| c.clone());
+        let before = asm.clone();
         local.apply_in(&mut asm, def);
+        // Openings follow in the preview too (brief 62 part A).
+        asm.follow_glue(&before);
         self.built(&asm).scene
     }
 
@@ -785,6 +788,10 @@ impl Session {
                 hidden: asm.is_hidden(id),
                 locked: asm.is_locked(id),
                 material: self.material_name(asm.painted_with(id)),
+                glue: asm
+                    .context_def(&path)
+                    .filter(|d| asm.def(*d).is_some_and(|x| x.is_component()))
+                    .map(|d| (d, asm.def(d).and_then(|x| x.glue))),
             };
         }
         let m = self.work_model();
@@ -1497,6 +1504,9 @@ pub enum EntityInfo {
         locked: bool,
         /// Painted as a whole with it ("Default": not painted).
         material: String,
+        /// A component's definition and what it glues to (brief 62 part
+        /// A); None for a group.
+        glue: Option<(prism_doc::DefId, Option<prism_doc::Glue>)>,
     },
     Geometry {
         groups: usize,

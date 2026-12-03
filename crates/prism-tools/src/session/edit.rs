@@ -602,6 +602,16 @@ impl Session {
         // Move: Smart Guides adjust where the cursor puts it.
         if let Some(EditOp::Move { from, joint, .. }) = &self.edit {
             let (from, joint) = (*from, *joint);
+            // A component that glues lies on the face under the cursor, or
+            // slides along its own (brief 62 part A).
+            if let Some(slide) = self.glue_move_hover(view, s, from) {
+                let d = slide.unwrap_or(i.point - from);
+                if let Some(EditOp::Move { delta, .. }) = &mut self.edit {
+                    *delta = d;
+                }
+                self.update_preview();
+                return;
+            }
             let raw = i.point - from;
             let d = self.smart_adjust(raw, view);
             let d = self.joint_clamp_delta(joint, d);
@@ -827,6 +837,9 @@ impl Session {
 
     /// The command a move, rotation or scale in progress would commit.
     pub(super) fn transform_command(&self, e: &EditOp) -> Option<Command> {
+        if let Some(c) = self.glue_command(e) {
+            return Some(c);
+        }
         match e {
             EditOp::Move {
                 selection,
@@ -1293,13 +1306,17 @@ impl Session {
             ref t if self.finish_construct(t) => {}
             ref t => {
                 let still = match t {
-                    EditOp::Move { delta, .. } => delta.length() <= self.scene.tol.dist,
+                    EditOp::Move { delta, .. } => {
+                        delta.length() <= self.scene.tol.dist
+                            && !matches!(self.glue_aim, Some(super::glueing::Aim::Onto(..)))
+                    }
                     EditOp::Rotate { angle, .. } => angle.abs() < 1e-12,
                     EditOp::Scale { k, .. } => (*k - DVec3::ONE).abs().max_element() < 1e-12,
                     _ => true,
                 };
                 if !still
                     && let Some(c) = self.transform_command(t)
+                    && !self.glue_refused(&c)
                     && self.run(c)
                 {
                     self.last_op = Some(LastOp::Edit(t.clone()));
@@ -1307,6 +1324,8 @@ impl Session {
                 }
             }
         }
+        self.glue_aim = None;
+        self.glue_sign = None;
         // A copy is for one move or turn at a time (Ctrl+D repeats it).
         self.ctrl_copy = false;
         self.mem.clear();

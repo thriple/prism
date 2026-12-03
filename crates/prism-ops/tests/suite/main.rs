@@ -30,6 +30,7 @@ mod intersect;
 mod loft;
 mod offset;
 mod offset_refusals;
+mod opening;
 mod operations;
 mod owner_wall;
 mod primitives;

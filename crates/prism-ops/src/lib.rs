@@ -30,6 +30,7 @@ pub mod intersect;
 pub mod loft;
 mod meet;
 pub mod offset;
+pub mod opening;
 pub mod primitives;
 pub mod pushpull;
 pub mod radius;

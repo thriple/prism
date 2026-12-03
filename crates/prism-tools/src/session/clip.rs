@@ -181,7 +181,12 @@ impl Session {
             Placing::Component(def) => {
                 let def = *def;
                 let before = self.groups_in_open();
-                if self.run(Command::AddInstance { def, at }) {
+                // Glued where it was aimed (brief 62 part A), or refused.
+                let placed = match self.glue_place(def) {
+                    Some(placed) => placed,
+                    None => self.run(Command::AddInstance { def, at }),
+                };
+                if placed {
                     let after = self.groups_in_open();
                     self.set_groups(after.difference(&before).copied().collect());
                     self.set_selection(Selection::default());
@@ -193,7 +198,14 @@ impl Session {
     }
 
     /// The cursor moved while pasting: where the copy would go.
-    pub(super) fn paste_hover(&mut self, view: &prism_view::View) {
+    pub(super) fn paste_hover(&mut self, view: &prism_view::View, s: prism_math::DVec2) {
+        let (Some(p), Some(i)) = (&self.pasting, &self.inference) else {
+            return;
+        };
+        if let Placing::Component(def) = p.what {
+            let at = i.point;
+            self.glue_place_hover(view, s, def, at);
+        }
         let (Some(p), Some(i)) = (&self.pasting, &self.inference) else {
             return;
         };
@@ -266,10 +278,16 @@ impl Session {
         };
         let d = p.delta.unwrap_or(i.point - p.grab);
         let fb = &self.style.feedback;
+        // A component about to glue is drawn lying on the face.
+        let glued = match (&p.what, self.glue_aim) {
+            (Placing::Component(_), Some(super::glueing::Aim::Onto(_, at))) => Some(at),
+            _ => None,
+        };
+        let put = |x: DVec3| glued.map_or(x + d, |m| m.transform_point3(x));
         for (a, b) in &p.lines {
             o.lines.push(Line {
-                a: *a + d,
-                b: *b + d,
+                a: put(*a),
+                b: put(*b),
                 color: fb.rubber_band,
                 width: self.style.edge_width,
                 dash: [0.0, 0.0],

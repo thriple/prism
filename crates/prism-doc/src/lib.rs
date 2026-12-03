@@ -16,9 +16,9 @@ pub mod stack;
 pub mod timeline;
 
 pub use assembly::{
-    Anchor, Assembly, Attributes, DefId, Definition, DimId, Dimension, Instance, InstanceId, Joint,
-    JointId, JointKind, NESTED, Placed, ROOT, Section, SectionId, SolidOp, TWO_SOLIDS, Tag, TagId,
-    Wheel, WorkPlane, WorkPlaneId,
+    Anchor, Assembly, Attributes, DefId, Definition, DimId, Dimension, GLUE_CURVED, Glue, GlueTo,
+    Instance, InstanceId, Joint, JointId, JointKind, NESTED, OPENING_OFF, Opening, Placed, ROOT,
+    Section, SectionId, SolidOp, TWO_SOLIDS, Tag, TagId, Wheel, WorkPlane, WorkPlaneId,
 };
 pub use image::{Image, ImageId, Pixels, Texture};
 pub use material::{FaceSide, Material, Principled};
@@ -216,6 +216,21 @@ pub enum Command {
     MoveInto {
         path: Vec<InstanceId>,
         into: Vec<InstanceId>,
+    },
+    /// Place `instance` at `at` (from its definition to the world, or to
+    /// the open group) and glue it to `face` of the geometry it sits in, or
+    /// unglue it (None). Its opening, if its component cuts one, follows
+    /// (brief 62 part A).
+    Glue {
+        instance: InstanceId,
+        face: Option<FaceId>,
+        at: DAffine3,
+    },
+    /// What a component glues to, and whether it cuts an opening (None:
+    /// it does not glue).
+    SetGlue {
+        def: DefId,
+        glue: Option<assembly::Glue>,
     },
     /// Hide these loose edges and faces, or (with `hidden` false) show them
     /// again (Edit > Hide on loose geometry).
@@ -897,6 +912,9 @@ impl Command {
             }
             Command::MakeGroup { .. } => "Make Group",
             Command::MoveInto { .. } => "Move Into Group",
+            Command::Glue { face: Some(_), .. } => "Glue",
+            Command::Glue { face: None, .. } => "Unglue",
+            Command::SetGlue { .. } => "Glue Settings",
             Command::Explode { .. } => "Explode",
             Command::MakeComponent { .. } => "Make Component",
             Command::MakeUnique { .. } => "Make Unique",
@@ -1241,6 +1259,11 @@ impl Command {
                     Guide::Point { at } => Guide::Point { at: p(at) },
                 },
             },
+            Command::Glue { instance, face, at } => Command::Glue {
+                instance: *instance,
+                face: *face,
+                at: *to_local * *at,
+            },
             Command::Place { instances, change } => Command::Place {
                 instances: instances.clone(),
                 change: change_to_local(change, to_local),
@@ -1476,6 +1499,12 @@ impl Command {
             Command::MoveInto { path, into } => {
                 asm.move_into(path, into);
             }
+            Command::Glue { instance, face, at } => {
+                asm.glue(ctx, *instance, *face, *at);
+            }
+            Command::SetGlue { def, glue } => {
+                asm.set_glue(*def, *glue);
+            }
             Command::Boolean { op, first, second } => {
                 let _ = asm.boolean(ctx, *op, *first, *second);
             }
@@ -1650,9 +1679,9 @@ impl Command {
             | Command::PaintInstances { instances, .. }
             | Command::MakeGroup { instances, .. }
             | Command::MakeComponent { instances, .. } => any(instances),
-            Command::Explode { instance } | Command::ChangeAxes { instance, .. } => {
-                asm.is_locked(*instance)
-            }
+            Command::Explode { instance }
+            | Command::ChangeAxes { instance, .. }
+            | Command::Glue { instance, .. } => asm.is_locked(*instance),
             Command::Boolean { first, second, .. } => {
                 asm.is_locked(*first) || asm.is_locked(*second)
             }
@@ -2001,6 +2030,8 @@ impl Command {
             | Command::Batch { .. }
             | Command::MakeGroup { .. }
             | Command::MoveInto { .. }
+            | Command::Glue { .. }
+            | Command::SetGlue { .. }
             | Command::Boolean { .. }
             | Command::OuterShell { .. }
             | Command::Explode { .. }
@@ -2175,6 +2206,7 @@ impl Document {
         self.asm.refresh_wheels(&before);
         self.asm.part_crossed_curves(&before);
         self.asm.follow_dimensions();
+        self.asm.follow_glue(&before);
         // A model the command built afresh takes the document's tolerance.
         self.asm.keep_tol();
         if self.asm == before {
