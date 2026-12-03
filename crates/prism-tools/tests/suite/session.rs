@@ -2010,6 +2010,90 @@ fn unhide_selected_shows_a_group_in_spite_of_its_tag() {
     assert!(!d.s.document().assembly().is_shown_anyway(g));
 }
 
+/// With Show Hidden on, a ghost inside a visible group picks the group
+/// while it is closed, and the ghost itself once it is open (Groups &
+/// Components 2, part B).
+#[test]
+fn a_ghost_inside_a_group_picks_the_group_until_it_is_open() {
+    let mut d = Driver::empty();
+    let g = grouped_box(&mut d);
+    act(&mut d, "edit.desel");
+    d.tool(SELECT);
+    let top_at = DVec3::new(1.0, 1.0, 2.0);
+    double_click(&mut d, top_at);
+    assert_eq!(d.s.open_path(), [g]);
+    d.wait(1.0);
+    d.click(top_at);
+    let top = *d.s.selection().faces.iter().next().expect("the top");
+    act(&mut d, "edit.hide");
+    key(&mut d, Key::Escape);
+    assert!(d.s.open_path().is_empty());
+    act(&mut d, "view.hidden");
+    act(&mut d, "edit.desel");
+    d.wait(1.0);
+    d.click(top_at);
+    assert_eq!(
+        d.s.selected_groups(),
+        &std::collections::BTreeSet::from([g]),
+        "closed: the group"
+    );
+    assert!(d.s.selection().is_empty());
+    act(&mut d, "edit.desel");
+    d.wait(1.0);
+    double_click(&mut d, top_at);
+    assert_eq!(d.s.open_path(), [g]);
+    d.wait(1.0);
+    d.click(top_at);
+    assert!(
+        d.s.selection().faces.contains(&top),
+        "open: the ghost itself"
+    );
+}
+
+/// The same for a hidden group inside a visible one.
+#[test]
+fn a_ghost_group_inside_a_group_picks_the_outer_until_it_is_open() {
+    let mut d = Driver::empty();
+    let inner = grouped_box(&mut d);
+    act(&mut d, "edit.group");
+    let outer = *d.s.selected_groups().iter().next().expect("the outer");
+    assert_ne!(outer, inner);
+    act(&mut d, "edit.desel");
+    d.tool(SELECT);
+    let top_at = DVec3::new(1.0, 1.0, 2.0);
+    double_click(&mut d, top_at);
+    assert_eq!(d.s.open_path(), [outer]);
+    d.wait(1.0);
+    d.click(top_at);
+    assert!(d.s.selected_groups().contains(&inner));
+    act(&mut d, "edit.hide");
+    key(&mut d, Key::Escape);
+    assert!(d.s.open_path().is_empty());
+    act(&mut d, "view.hidden");
+    act(&mut d, "edit.desel");
+    d.wait(1.0);
+    // A ghost group is drawn and picked by its edges only (owner,
+    // 2026-11-09): a top edge.
+    let edge_at = DVec3::new(1.0, 0.0, 2.0);
+    d.click(edge_at);
+    assert_eq!(
+        d.s.selected_groups(),
+        &std::collections::BTreeSet::from([outer]),
+        "closed: the outer group"
+    );
+    act(&mut d, "edit.desel");
+    d.wait(1.0);
+    double_click(&mut d, edge_at);
+    assert_eq!(d.s.open_path(), [outer]);
+    d.wait(1.0);
+    d.click(edge_at);
+    assert_eq!(
+        d.s.selected_groups(),
+        &std::collections::BTreeSet::from([inner]),
+        "open: the ghost group"
+    );
+}
+
 /// The Eraser over a closed group erases it whole, in one undo step;
 /// Shift hides it instead (Groups & Components 2, part B).
 #[test]
