@@ -939,3 +939,59 @@ fn three_chamfers_at_a_corner_meet_in_a_flat_triangle() {
     let want = 3.0 * (d * d / 2.0) * (l - d) + d * d * d * 5.0 / 6.0;
     assert!((cut - want).abs() < 1e-9, "{cut} {want}");
 }
+
+/// Brief 58 step 3's check: four chamfers at a pyramid's tip meet in one
+/// flat face (level, by symmetry), the slanted faces staying flat.
+#[test]
+fn four_chamfers_at_an_apex_meet_in_a_flat_face() {
+    let mut py = Model::new();
+    let base = [
+        v(0.0, 0.0, 0.0),
+        v(2.0, 0.0, 0.0),
+        v(2.0, 2.0, 0.0),
+        v(0.0, 2.0, 0.0),
+    ];
+    let apex = v(1.0, 1.0, 1.5);
+    for i in 0..4 {
+        add_polygon(&mut py, &[base[(i + 1) % 4], base[i], apex]);
+    }
+    add_polygon(&mut py, &[base[3], base[2], base[1], base[0]]);
+    health::orient(&mut py, None);
+    let slants: BTreeSet<EdgeId> = py
+        .edges()
+        .filter(|(_, e)| py.vertex(e.a) == apex || py.vertex(e.b) == apex)
+        .map(|(id, _)| id)
+        .collect();
+    for d in [0.05, 0.2] {
+        let mut w = py.clone();
+        round_edges(&mut w, &slants, d, false).unwrap_or_else(|why| panic!("{d}: {why}"));
+        clean(&w);
+        assert!(vertex_at(&w, apex).is_none(), "{d}: the tip is cut off");
+        assert!(w.faces().all(|(_, f)| f.plane().is_some()), "{d}: all flat");
+        let tops: Vec<_> = w
+            .faces()
+            .filter(|(_, f)| f.plane().is_some_and(|p| p.normal.z > 1.0 - 1e-9))
+            .collect();
+        let [(_, top)] = tops[..] else {
+            panic!("{d}: one level face at the tip, got {}", tops.len())
+        };
+        assert_eq!(top.outer.len(), 4, "{d}: a square");
+        // Each chamfer is a strip `d` in from its edge on both faces: the
+        // top's corners are `d` from both edges of each slanted face.
+        for x in &top.outer {
+            let p = w.vertex(*x);
+            let inside = |a: DVec3, b: DVec3| {
+                let u = (b - a).normalize();
+                ((p - a) - u * (p - a).dot(u)).length()
+            };
+            let dists: Vec<f64> = base.iter().map(|b| inside(apex, *b)).collect();
+            let mut near: Vec<f64> = dists.clone();
+            near.sort_by(f64::total_cmp);
+            // On a slanted face, its two edges at the tip are each `d` off.
+            assert!(
+                (near[0] - d).abs() < 1e-9 && (near[1] - d).abs() < 1e-9,
+                "{d}: {dists:?}"
+            );
+        }
+    }
+}

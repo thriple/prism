@@ -168,6 +168,7 @@ fn round_as_is_noted(
         Err(why) if why == prism_kernel::solid::NOT_ROUNDED || why == OPEN => {
             noted(round_cornered(model, edges, size, fillet), None)
                 .or_else(|| round_rolled(model, edges, size, fillet))
+                .or_else(|| noted(round_chamfer_tip(model, edges, size, fillet), None))
                 // A point where four or more rounds meet is capped (and
                 // domed) before rounding in turn tries every order.
                 .or_else(|| noted(round_with_caps(model, edges, size, fillet), Some(NOTE_APEX)))
@@ -695,6 +696,170 @@ fn round_cornered(
     }
     *model = work;
     Some(piece_of(model, *made.first()?).into_iter().collect())
+}
+
+/// Brief 58 step 3: chamfers of every edge at one point (a pyramid's tip,
+/// a box's corner), between flat faces along straight edges, meeting in
+/// one flat facet. On each face the two chamfers' lines meet at a point
+/// `d` in from both edges; the facet is the plane through those points.
+/// The tip beyond the facet is cut off first; then each shortened edge
+/// ends at a plain corner and is chamfered by the rolling round, whose
+/// strip runs out exactly onto the facet. None where the points are not
+/// on one plane or anything else of the solid is near the tip.
+fn round_chamfer_tip(
+    model: &mut Model,
+    edges: &BTreeSet<EdgeId>,
+    size: f64,
+    fillet: bool,
+) -> Option<Vec<FaceId>> {
+    if fillet || edges.len() < 3 {
+        return None;
+    }
+    let tol = model.tol();
+    // The point every edge starts at, and only these edges there.
+    let first = model.edge(*edges.first()?)?;
+    let v = [first.a, first.b].into_iter().find(|v| {
+        edges
+            .iter()
+            .all(|e| model.edge(*e).is_some_and(|x| x.has(*v)))
+    })?;
+    if model.edges().filter(|(_, x)| x.has(v)).count() != edges.len() {
+        return None;
+    }
+    let pv = model.vertex(v);
+    let mut dirs: Vec<(DVec3, f64)> = Vec::new();
+    for e in edges {
+        let x = model.edge(*e)?;
+        if x.curve.is_curved() {
+            return None;
+        }
+        let d = model.vertex(x.other(v)) - pv;
+        dirs.push((d.normalize_or_zero(), d.length()));
+    }
+    // On each face at the point: where the two chamfers' lines meet.
+    let faces = solid_faces(model, edges).ok()?;
+    let mut meets: Vec<DVec3> = Vec::new();
+    for f in &faces {
+        let face = model.face(*f)?;
+        let Some(k) = face.outer.iter().position(|x| *x == v) else {
+            if face.holes.iter().flatten().any(|x| *x == v) {
+                return None;
+            }
+            continue;
+        };
+        face.plane()?;
+        let n = face.outer.len();
+        let a = (model.vertex(face.outer[(k + n - 1) % n]) - pv).normalize_or_zero();
+        let b = (model.vertex(face.outer[(k + 1) % n]) - pv).normalize_or_zero();
+        let sin = a.cross(b).length();
+        if tol.parallel(a, b) {
+            return None;
+        }
+        meets.push(pv + (a + b) * (size / sin));
+    }
+    if meets.len() != edges.len() {
+        return None;
+    }
+    // The facet's plane through those points, facing toward the tip.
+    let c = meets.iter().fold(DVec3::ZERO, |s, p| s + *p) / meets.len() as f64;
+    let mut normal = DVec3::ZERO;
+    for i in 0..meets.len() {
+        normal += (meets[i] - c).cross(meets[(i + 1) % meets.len()] - c);
+    }
+    let mut normal = normal.normalize_or_zero();
+    if normal == DVec3::ZERO {
+        return None;
+    }
+    if normal.dot(pv - c) < 0.0 {
+        normal = -normal;
+    }
+    if meets.iter().any(|p| normal.dot(*p - c).abs() > tol.dist) {
+        return None;
+    }
+    let height = normal.dot(pv - c);
+    if height <= tol.dist {
+        return None;
+    }
+    // Each edge must cross the facet's plane before its far end.
+    let mut reach: f64 = 0.0;
+    for (a, len) in &dirs {
+        let along = height / normal.dot(-*a);
+        if !(along > 0.0 && along < len - tol.dist) {
+            return None;
+        }
+        reach = reach.max((pv + *a * along - c).length());
+    }
+    // Nothing else of the solid beyond the plane near the tip.
+    let half = 2.0 * reach + size;
+    let near = |p: DVec3| {
+        let q = p - normal * normal.dot(p - c);
+        (q - c).length() <= half * 1.5
+    };
+    let solid = alone(model, &faces);
+    if solid
+        .vertices()
+        .any(|(id, p)| id != v && normal.dot(p - c) > -tol.dist && near(p))
+    {
+        return None;
+    }
+    // The tip cut off by a block standing on the facet's plane.
+    let block = {
+        let fr = prism_math::Plane::new(c, normal).frame();
+        let mut m = Model::new();
+        m.set_tol(tol);
+        let at = |x: f64, y: f64| c + fr.u * x + fr.v * y;
+        crate::add_polygon(
+            &mut m,
+            &[
+                at(-half, -half),
+                at(half, -half),
+                at(half, half),
+                at(-half, half),
+            ],
+        );
+        let f = m.faces().next()?.0;
+        let up = m.face(f)?.plane()?.normal.dot(normal);
+        crate::push_pull(&mut m, f, (height + half) * up.signum(), false);
+        crate::boolean::is_solid(&m).then_some(m)?
+    };
+    let cut = crate::boolean::boolean(&solid, &block, crate::boolean::Op::Subtract).ok()?;
+    // The shortened edges, each from the facet along its old line.
+    let on_line = |p: DVec3, a: DVec3| ((p - pv) - a * (p - pv).dot(a)).length() <= tol.dist;
+    let short: BTreeSet<EdgeId> = cut
+        .edges()
+        .filter(|(_, x)| !x.curve.is_curved())
+        .filter(|(_, x)| {
+            let (p, q) = (cut.vertex(x.a), cut.vertex(x.b));
+            dirs.iter().any(|(a, _)| on_line(p, *a) && on_line(q, *a))
+        })
+        .map(|(id, _)| id)
+        .collect();
+    if short.len() != edges.len() {
+        return None;
+    }
+    let (mut done, _) = crate::rolling::chamfer(&cut, &short, size)?;
+    // Each strip lies between two flat faces along a straight edge, so it
+    // is flat: kept as its plane, not as the fitted patch.
+    let mut flat = Vec::new();
+    for (id, f) in done.faces() {
+        let Some(patch) = f.surface.patch() else {
+            continue;
+        };
+        let pts = done.loop_points(f, 0);
+        let mut pl = prism_math::Plane::fit(&pts, &tol)?;
+        // A patch never leaves the hull of its control points.
+        if !patch.surface.points().iter().all(|p| pl.contains(*p, &tol)) {
+            return None;
+        }
+        if pl.normal.dot(f.surface.normal_at(pts[0])) < 0.0 {
+            pl = pl.flipped();
+        }
+        flat.push((id, pl));
+    }
+    for (id, pl) in flat {
+        done.edit_face(id, |g| g.surface = prism_geom::Surface::Plane(pl));
+    }
+    put_in(model, &faces, &done)
 }
 
 /// Prism's own rolling-ball round ([`crate::rolling`]): a fillet or
