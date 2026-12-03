@@ -12800,3 +12800,57 @@ fn a_window_glues_to_a_wall_cuts_its_opening_and_slides_along_it() {
     assert!(d.s.document().assembly().glued_to(w).is_none());
     valid(&d);
 }
+
+#[test]
+fn a_library_window_glues_cuts_its_opening_and_placing_again_reuses_it() {
+    use prism_doc::Command;
+    // The library file's window, taken out on its own.
+    let (lib, def) = wall_and_window();
+    let clip = lib.assembly().component_clip(def).unwrap();
+    // A document with only a wall.
+    let mut doc = Document::new();
+    doc.run(Command::Rect {
+        x0: 0.0,
+        y0: 0.0,
+        x1: 4.0,
+        y1: 0.2,
+        z: 0.0,
+    });
+    let f = prism_ops::face_at(doc.model(), DVec3::new(2.0, 0.1, 0.0)).unwrap();
+    let up = doc.model().face(f).unwrap().plane().unwrap().normal.z > 0.0;
+    doc.run(Command::PushPull {
+        face: f,
+        distance: if up { 3.0 } else { -3.0 },
+        new_loop: false,
+    });
+    let mut d = Driver::new(doc);
+    d.look_keeping(Camera {
+        eye: DVec3::new(2.0, -9.0, 1.5),
+        target: DVec3::new(2.0, 0.0, 1.5),
+    });
+    d.send(Input::PlaceLibrary {
+        clip: Box::new(clip),
+    });
+    d.hover(DVec3::new(1.0, 0.0, 0.5));
+    assert!(d.s.glue_sign().is_some(), "the sign before the click");
+    d.click(DVec3::new(1.0, 0.0, 0.5));
+    let w = the_window(&d);
+    assert!(d.s.document().assembly().glued_to(w).is_some(), "glued");
+    assert_eq!(front_holes(&d), 1, "its opening is cut");
+    // The next click places the copy now in the document.
+    d.hover(DVec3::new(2.8, 0.0, 0.5));
+    d.click(DVec3::new(2.8, 0.0, 0.5));
+    d.send(Input::Key { key: Key::Escape });
+    let asm = d.s.document().assembly();
+    let comps: Vec<_> = asm.defs().filter(|(_, x)| x.is_component()).collect();
+    assert_eq!(comps.len(), 1, "one definition");
+    assert_eq!(asm.root().instances.len(), 2, "two windows");
+    assert_eq!(front_holes(&d), 2);
+    valid(&d);
+    // Undo takes the second, then the first, bringing-in and all.
+    undo(&mut d);
+    undo(&mut d);
+    let asm = d.s.document().assembly();
+    assert!(asm.defs().all(|(_, x)| !x.is_component()));
+    assert_eq!(front_holes(&d), 0);
+}

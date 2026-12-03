@@ -168,6 +168,8 @@ pub struct Chrome {
     pub viewport_texture: Option<egui::TextureId>,
     /// Drawn over the picture: label pills (screen position, text, pill colour).
     pub viewport_labels: Vec<(Pos2, String, egui::Color32)>,
+    /// Badges beside the cursor (the glue sign), centred on screen.
+    pub viewport_badges: Vec<(Pos2, prism_view::overlay::BadgeKind, egui::Color32)>,
     /// A box-select rectangle (crossing when true) and its label.
     pub viewport_box: Option<(Rect, bool, String)>,
     /// The status bar's right side: the lock chip and the measurement box.
@@ -268,6 +270,7 @@ impl Chrome {
             persist: false,
             viewport_texture: None,
             viewport_labels: Vec::new(),
+            viewport_badges: Vec::new(),
             viewport_box: None,
             lock_chip: None,
             measure: (String::new(), String::new(), false),

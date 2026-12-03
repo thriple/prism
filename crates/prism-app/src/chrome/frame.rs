@@ -133,6 +133,13 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) -> Layout {
             for (at, text, c) in &chrome.viewport_labels {
                 pill(&painter, *at, text, *c);
             }
+            for (at, kind, c) in &chrome.viewport_badges {
+                match kind {
+                    prism_view::overlay::BadgeKind::Magnet => {
+                        prism_ui::widgets::badge::magnet_badge(&painter, *at, *c)
+                    }
+                }
+            }
             if resp.clicked() {
                 chrome.menu = None;
             }

@@ -56,6 +56,24 @@ pub struct Label {
     pub color: Rgba,
 }
 
+/// What a badge shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BadgeKind {
+    /// The glue sign (brief 62 part A): the next click glues.
+    Magnet,
+}
+
+/// A small round badge beside a point (the app draws it).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Badge {
+    pub at: DVec3,
+    /// Offset of its centre from the point on screen, in points.
+    pub offset: [f32; 2],
+    pub kind: BadgeKind,
+    /// Its colour (the icon and the ring).
+    pub color: Rgba,
+}
+
 /// A rectangle on screen (box select), in viewport points.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScreenBox {
@@ -73,6 +91,7 @@ pub struct Overlay {
     pub marks: Vec<Mark>,
     pub tris: Vec<Tri>,
     pub labels: Vec<Label>,
+    pub badges: Vec<Badge>,
     pub screen_box: Option<ScreenBox>,
     /// A label for the box ("Window", "Crossing  add").
     pub box_label: Option<String>,

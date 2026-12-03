@@ -32,6 +32,7 @@ use serde_json::{Map, Value};
 pub mod clip;
 pub mod drawing;
 mod geometry;
+pub mod library;
 pub mod mesh;
 mod migrate;
 pub mod recording;

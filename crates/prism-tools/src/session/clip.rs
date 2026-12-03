@@ -45,6 +45,10 @@ pub(super) struct Pasting {
 enum Placing {
     Clip(Arc<Assembly>),
     Component(DefId),
+    /// A component from the library (brief 62 part C): a clip holding one
+    /// instance of it at its own axes. The first click brings it into the
+    /// document; later clicks place that copy.
+    Library(Arc<Assembly>),
 }
 
 impl Session {
@@ -135,6 +139,82 @@ impl Session {
         self.follow_cursor(Placing::Component(def), &flat, DVec3::ZERO);
     }
 
+    /// The Components window's Library: a component from another file
+    /// follows the cursor (as [`Session::place_start`]). `clip` is from
+    /// `Assembly::component_clip`.
+    pub(super) fn library_place_start(&mut self, clip: Arc<Assembly>) {
+        self.cancel();
+        if clip.top_components().len() != 1 {
+            return;
+        }
+        let flat = clip.flattened();
+        self.follow_cursor(Placing::Library(clip), &flat, DVec3::ZERO);
+    }
+
+    /// The glue settings of the library component being placed.
+    fn library_glue(clip: &Assembly) -> Option<prism_doc::Glue> {
+        let (def, _) = clip.top_components().into_iter().next()?;
+        clip.def(def)?.glue
+    }
+
+    /// Place a library component at `at` (world), glued as aimed: one step
+    /// that brings it in (or reuses the copy already here) and places it.
+    /// Returns the definition it became here.
+    fn library_place(&mut self, clip: &Arc<Assembly>, at: DAffine3) -> Option<DefId> {
+        let aim = match self.glue_aim {
+            Some(super::glueing::Aim::Onto(face, a)) => Some((face, a)),
+            _ => None,
+        };
+        let at = aim.map_or(at, |(_, a)| a);
+        // Which instance the paste makes, and whether its opening fits:
+        // tried on a copy first (the ids come out the same).
+        let asm = self.doc.assembly();
+        let ctx = asm.context_def(&self.ctx)?;
+        let local = self.to_world.inverse() * at;
+        let mut probe = asm.clone();
+        let before: BTreeSet<InstanceId> = probe.def(ctx)?.instances.keys().copied().collect();
+        Command::Paste {
+            clip: Box::new((**clip).clone()),
+            at: local,
+        }
+        .apply_in(&mut probe, ctx);
+        let made = probe
+            .def(ctx)?
+            .instances
+            .iter()
+            .find(|(i, _)| !before.contains(i))
+            .map(|(i, x)| (*i, x.def))?;
+        let paste = Command::Paste {
+            clip: Box::new((**clip).clone()),
+            at,
+        };
+        let command = match aim {
+            Some((face, _)) => {
+                if !probe.opening_fits(ctx, made.0, face, &local) {
+                    self.notice = Some(prism_doc::OPENING_OFF);
+                    return None;
+                }
+                Command::Batch {
+                    commands: vec![
+                        paste,
+                        Command::Glue {
+                            instance: made.0,
+                            face: Some(face),
+                            at,
+                        },
+                    ],
+                }
+            }
+            None => paste,
+        };
+        if !self.run(command) {
+            return None;
+        }
+        self.set_groups(BTreeSet::from([made.0]));
+        self.set_selection(Selection::default());
+        Some(made.1)
+    }
+
     /// Start something following the cursor, held at `grab`.
     fn follow_cursor(&mut self, what: Placing, flat: &prism_topo::Model, grab: DVec3) {
         let Some((lo, hi)) = flat.bbox() else {
@@ -194,6 +274,16 @@ impl Session {
                 // Keep placing the same component until Esc.
                 self.place_start(def);
             }
+            Placing::Library(clip) => match self.library_place(clip, at) {
+                // From now on it is the copy in the document.
+                Some(def) => self.place_start(def),
+                // Refused (the opening runs off): keep holding it.
+                None => {
+                    let notice = self.notice;
+                    self.library_place_start(clip.clone());
+                    self.notice = notice;
+                }
+            },
         }
     }
 
@@ -202,9 +292,16 @@ impl Session {
         let (Some(p), Some(i)) = (&self.pasting, &self.inference) else {
             return;
         };
-        if let Placing::Component(def) = p.what {
-            let at = i.point;
-            self.glue_place_hover(view, s, def, at);
+        match &p.what {
+            Placing::Component(def) => {
+                let (def, at) = (*def, i.point);
+                self.glue_place_hover(view, s, def, at);
+            }
+            Placing::Library(clip) => {
+                let (glue, at) = (Self::library_glue(clip), i.point);
+                self.glue_hover(view, s, glue, at);
+            }
+            Placing::Clip(_) => {}
         }
         let (Some(p), Some(i)) = (&self.pasting, &self.inference) else {
             return;
@@ -265,7 +362,7 @@ impl Session {
     pub(super) fn paste_hint(&self) -> Option<&'static str> {
         self.pasting.as_ref().map(|p| match p.what {
             Placing::Clip(_) => "Click to place the copy · it snaps like Move · Esc cancels",
-            Placing::Component(_) => {
+            Placing::Component(_) | Placing::Library(_) => {
                 "Click to place the component · click again for another · Esc stops"
             }
         })
@@ -280,7 +377,10 @@ impl Session {
         let fb = &self.style.feedback;
         // A component about to glue is drawn lying on the face.
         let glued = match (&p.what, self.glue_aim) {
-            (Placing::Component(_), Some(super::glueing::Aim::Onto(_, at))) => Some(at),
+            (
+                Placing::Component(_) | Placing::Library(_),
+                Some(super::glueing::Aim::Onto(_, at)),
+            ) => Some(at),
             _ => None,
         };
         let put = |x: DVec3| glued.map_or(x + d, |m| m.transform_point3(x));

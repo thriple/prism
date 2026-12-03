@@ -1,5 +1,6 @@
 //! Soft controls, re-implemented from the kit's `components/soft`.
 
+pub mod badge;
 mod button;
 mod dialog;
 mod field;

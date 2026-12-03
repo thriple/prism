@@ -267,6 +267,12 @@ pub mod size {
     pub const BOX_STROKE: f32 = 1.5;
     pub const BOX_DASH: f32 = 6.0;
     pub const BOX_GAP: f32 = 4.0;
+    /// Badges beside the cursor (the glue sign's magnet): the disc, its
+    /// ring, the icon on it and how far its shadow drops.
+    pub const BADGE: f32 = 26.0;
+    pub const BADGE_RING: f32 = 1.5;
+    pub const BADGE_ICON: f32 = 18.0;
+    pub const BADGE_DROP: f32 = 1.5;
     /// The outline of a drop target while dragging (Outliner rows).
     pub const DROP_STROKE: f32 = 1.0;
     pub const DROP_OUTSET: f32 = 2.0;

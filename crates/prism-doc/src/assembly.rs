@@ -2356,6 +2356,33 @@ impl Assembly {
         out
     }
 
+    /// A component on its own, as a clip (the components library, brief
+    /// 62 part C): one instance of `def` at its own axes, with everything
+    /// it uses (its components, materials, images). None if `def` is not a
+    /// component.
+    pub fn component_clip(&self, def: DefId) -> Option<Assembly> {
+        let mut a = self.clone();
+        let id = a.add_instance(ROOT, def, DAffine3::IDENTITY)?;
+        let empty = Model::with_tol(self.tol());
+        Some(a.clip(ROOT, &DAffine3::IDENTITY, empty, &BTreeSet::from([id])))
+    }
+
+    /// The components a file offers the library: those placed at its top
+    /// level, each once, sorted by name.
+    pub fn top_components(&self) -> Vec<(DefId, String)> {
+        let mut out: Vec<(DefId, String)> = self
+            .root()
+            .instances
+            .values()
+            .map(|i| i.def)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .filter_map(|d| Some((d, self.def(d)?.name.clone()?)))
+            .collect();
+        out.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+        out
+    }
+
     /// Whether a clip holds nothing.
     pub fn is_empty(&self) -> bool {
         let r = self.root();
@@ -2443,6 +2470,7 @@ impl Assembly {
             let same = self.defs.iter().find(|(k, x)| {
                 **k != ROOT
                     && x.name == src.name
+                    && x.glue == src.glue
                     && x.model == model
                     && x.instances.len() == inner.len()
                     && x.instances
@@ -2475,7 +2503,7 @@ impl Assembly {
             stack: None,
             primitive: None,
             wheel: None,
-            glue: None,
+            glue: src.glue,
         });
         map.defs.insert(d, k);
         Some(k)

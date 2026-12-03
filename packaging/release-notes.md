@@ -36,7 +36,7 @@
 
 **New: the Outliner can rearrange and search.** Drag a row onto another to put that group inside it, or onto "top level" to take it out. A search box and Components, Hidden and tag filters narrow the list.
 
-**New: windows and doors glue to walls.** Set what a component glues to in Entity Info or the Components window (any face, horizontal, vertical or sloped faces) and whether it cuts an opening. Moving or placing it over such a face lays it flat on the face, and a Glue sign at the cursor tells you before you click. A glued window slides along its wall, and its opening is a real hole in the wall that moves with it; pulling the wall takes the window along. Erase or Unglue closes the hole; Explode keeps it. Edit > Glue Components turns gluing off.
+**New: windows and doors glue to walls.** Set what a component glues to in Entity Info or the Components window (any face, horizontal, vertical or sloped faces) and whether it cuts an opening. Moving or placing it over such a face lays it flat on the face, and a magnet badge at the cursor tells you before you click. A glued window slides along its wall, and its opening is a real hole in the wall that moves with it; pulling the wall takes the window along. Erase or Unglue closes the hole; Explode keeps it. Edit > Glue Components turns gluing off.
 
 **Fixed: two fillets meeting at a corner along a curve.** Filleting a curved edge (a cove) together with a straight one that meets it at a sharp corner left a small ledge where the straight round stopped short. The two rounds now run on until they meet each other cleanly, as at the corner of a box.
 

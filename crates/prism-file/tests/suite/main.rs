@@ -5,6 +5,7 @@
 mod drawing;
 mod files;
 mod golden;
+mod library;
 mod mesh;
 mod shell_hull;
 mod shell_truck;

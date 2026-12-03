@@ -323,6 +323,12 @@ pub enum Input {
     Place {
         def: prism_doc::DefId,
     },
+    /// The Components window's Library: a component from another file
+    /// (a clip from `Assembly::component_clip`) follows the cursor; the
+    /// first click brings it in (brief 62 part C).
+    PlaceLibrary {
+        clip: Box<prism_doc::Assembly>,
+    },
     /// The Bend / Twist / Taper window's kind (Shapes & Placement 7d).
     Deform {
         kind: prism_ops::deform::DeformKind,
@@ -1800,6 +1806,9 @@ impl Session {
             Input::Loft { op } => self.loft_set(*op),
             Input::Timelapse { op } => self.timelapse_set(op.clone()),
             Input::Place { def } => self.place_start(*def),
+            Input::PlaceLibrary { clip } => {
+                self.library_place_start(std::sync::Arc::new((**clip).clone()))
+            }
             Input::WheelDesigner { op } => self.wheel_set(op),
             Input::Deform { kind } => self.deform_kind_set(*kind),
             Input::AltTap => self.toggle_loop(),

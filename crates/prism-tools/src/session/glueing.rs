@@ -16,7 +16,7 @@ use prism_math::predicates::{Inside, point_in_polygon};
 use prism_math::{DAffine3, DQuat, DVec2, DVec3};
 use prism_topo::FaceId;
 use prism_view::View;
-use prism_view::overlay::{Label, Overlay};
+use prism_view::overlay::{Badge, BadgeKind, Overlay};
 
 use super::Session;
 use super::edit::EditOp;
@@ -311,11 +311,21 @@ impl Session {
     /// The Components window's Place: where a new instance of `def` would
     /// glue under the cursor (held at its own origin).
     pub(super) fn glue_place_hover(&mut self, view: &View, s: DVec2, def: DefId, at: DVec3) {
+        let glue = self.glue_of(def);
+        self.glue_hover(view, s, glue, at);
+    }
+
+    /// Where a component that glues as `glue` would land with the cursor
+    /// at `at` (a library component is not in the document yet).
+    pub(super) fn glue_hover(&mut self, view: &View, s: DVec2, glue: Option<Glue>, at: DVec3) {
         self.glue_aim = None;
         self.glue_sign = None;
-        let Some(glue) = self.glue_of(def) else {
+        let Some(glue) = glue else {
             return;
         };
+        if !self.glue_on {
+            return;
+        }
 
         let placement = DAffine3::from_translation(at);
         self.glue_aim = self
@@ -395,10 +405,10 @@ impl Session {
     /// The glue sign: a small badge at the cursor in the accent colour.
     pub(super) fn glue_overlay(&self, o: &mut Overlay) {
         if let Some(at) = self.glue_sign() {
-            o.labels.push(Label {
+            o.badges.push(Badge {
                 at,
-                offset: [14.0, -18.0],
-                text: "∩ Glue".to_owned(),
+                offset: [18.0, -18.0],
+                kind: BadgeKind::Magnet,
                 color: self.style.selected,
             });
         }

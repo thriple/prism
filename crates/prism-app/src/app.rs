@@ -639,6 +639,14 @@ impl App {
                     Some((p, l.text.clone(), prism_ui::theme::srgba(l.color.0)))
                 })
                 .collect();
+            chrome.viewport_badges = o
+                .badges
+                .iter()
+                .filter_map(|b| {
+                    let p = viewport.to_screen(b.at)? + egui::vec2(b.offset[0], b.offset[1]);
+                    Some((p, b.kind, prism_ui::theme::srgba(b.color.0)))
+                })
+                .collect();
             chrome.viewport_box = o.screen_box.map(|b| {
                 (
                     egui::Rect::from_min_max(
