@@ -5713,4 +5713,5 @@ Brief: `docs/briefs/62-groups-and-components-2.md` (written 2026-12-03). Default
 - **Part B, built:**
   - Explode selects what it exploded: the loose geometry it let out and the groups that were inside (`session/groups.rs::explode`; new ids, DECISIONS #52). Test `explode_selects_what_it_exploded`.
   - `x3` and `/4` typed after a Move copy repeat the selected groups and components too (`CopyInstances` with the count, in the same step as the geometry). Test `arrays_typed_after_a_copy_repeat_groups`.
+  - The Eraser over a closed, unlocked group or component erases it whole, in the same step as the edges of that drag; Shift hides it instead. A loose edge in front wins. Marked groups draw in the erase colour while dragging. Shift leaves loose edges alone for now: hiding loose edges is the next item. Test `the_eraser_takes_closed_groups_and_shift_hides_them`.
 

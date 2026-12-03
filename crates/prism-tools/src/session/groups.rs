@@ -147,6 +147,26 @@ impl Session {
             .and_then(|k| self.owners.get(k as usize).copied())
     }
 
+    /// Who owns the scene's owner number `k`.
+    pub(super) fn owners_get(&self, k: u32) -> Option<Owner> {
+        self.owners.get(k as usize).copied()
+    }
+
+    /// The closed, unlocked group or component (in the open one) whose
+    /// face is under `s`: what the Eraser takes whole.
+    pub(super) fn erase_group_at(
+        &self,
+        view: &prism_view::View,
+        s: prism_math::DVec2,
+    ) -> Option<InstanceId> {
+        let (o, d) = view.ray(s);
+        let (f, _) = self.scene.ray_face(o, d)?;
+        match self.owner(Hit::Face(f))? {
+            Owner::Child(g) if !self.doc.assembly().is_locked(g) => Some(g),
+            _ => None,
+        }
+    }
+
     /// Rebuild the scene (and the work model) from the document.
     pub(super) fn build_scene(&mut self) {
         // An open group that no longer exists (after undo) closes.

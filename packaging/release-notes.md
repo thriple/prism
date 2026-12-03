@@ -26,6 +26,8 @@
 
 **Fixed: arrays of groups.** Typing x3 or /4 after copying groups or components with Move now makes the array of them too, not only of loose lines and faces.
 
+**New: the Eraser takes groups.** Drag the Eraser across a group or component to erase it, in one step with the lines you drag over. Hold Shift to hide it instead.
+
 **Fixed: two fillets meeting at a corner along a curve.** Filleting a curved edge (a cove) together with a straight one that meets it at a sharp corner left a small ledge where the straight round stopped short. The two rounds now run on until they meet each other cleanly, as at the corner of a box.
 
 **New: chamfers meeting at a point.** Chamfering all the edges at a pyramid's tip (or any point where the chamfers' edges meet on one plane) now cuts the tip off with one flat face, and each chamfer stays a flat face running exactly onto it. It used to be refused.

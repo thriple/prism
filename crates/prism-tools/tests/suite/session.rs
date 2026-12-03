@@ -1932,6 +1932,38 @@ fn explode_selects_what_it_exploded() {
     assert!(d.s.selected_groups().is_empty());
 }
 
+/// The Eraser over a closed group erases it whole, in one undo step;
+/// Shift hides it instead (Groups & Components 2, part B).
+#[test]
+fn the_eraser_takes_closed_groups_and_shift_hides_them() {
+    use prism_tools::session::ERASE;
+    let mut d = Driver::empty();
+    let g = grouped_box(&mut d);
+    let shown = |d: &Driver| {
+        let asm = d.s.document().assembly();
+        asm.def(prism_doc::ROOT).map_or(0, |r| {
+            r.instances.keys().filter(|i| !asm.is_hidden(**i)).count()
+        })
+    };
+    let all = |d: &Driver| {
+        let asm = d.s.document().assembly();
+        asm.def(prism_doc::ROOT).map_or(0, |r| r.instances.len())
+    };
+    assert_eq!((all(&d), shown(&d)), (1, 1));
+    d.tool(ERASE);
+    // The middle of the box's top face, far from its edges.
+    let s = d.screen(DVec3::new(1.0, 1.0, 2.0));
+    d.click_px(s, true, false);
+    assert_eq!((all(&d), shown(&d)), (1, 0), "Shift hides it");
+    undo(&mut d);
+    assert_eq!(shown(&d), 1, "one undo shows it again");
+    d.click_px(s, false, false);
+    assert_eq!(all(&d), 0, "erased");
+    assert!(!d.s.selected_groups().contains(&g));
+    undo(&mut d);
+    assert_eq!(all(&d), 1, "one undo brings it back");
+}
+
 /// `x3` and `/4` after a Move copy repeat groups too (Groups &
 /// Components 2, part B), not only loose geometry.
 #[test]

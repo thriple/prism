@@ -109,6 +109,11 @@ pub(super) enum EditOp {
     Erase {
         edges: BTreeSet<EdgeId>,
         guides: BTreeSet<GuideId>,
+        /// Closed groups and components dragged over: erased whole, as
+        /// Delete does (Groups & Components 2).
+        groups: BTreeSet<prism_doc::InstanceId>,
+        /// Shift held: hide what is dragged over instead of erasing it.
+        hide: bool,
         /// Ctrl: soften the edges instead (true); Ctrl+Shift: unsoften
         /// them (false). Exact Curves 4c.
         soften: Option<bool>,
@@ -350,14 +355,28 @@ impl Session {
                     Some(Hit::Edge(e)) => self.work_model().curve_edges(e),
                     _ => Vec::new(),
                 };
+                // A closed group under the cursor, with no loose edge nearer.
+                let group = if h.is_none() && g.is_none() {
+                    self.erase_group_at(view, s)
+                } else {
+                    None
+                };
                 if let Some(EditOp::Erase {
                     edges,
                     guides,
+                    groups,
+                    hide,
                     soften,
                 }) = &mut self.edit
                 {
-                    let g = if soften.is_some() { None } else { g };
+                    let g = if soften.is_some() || *hide { None } else { g };
+                    let curve = if *hide { Vec::new() } else { curve };
                     let mut more = false;
+                    if soften.is_none()
+                        && let Some(group) = group
+                    {
+                        more |= groups.insert(group);
+                    }
                     for e in curve {
                         more |= edges.insert(e);
                     }
@@ -914,15 +933,32 @@ impl Session {
                     edges.extend(self.work_model().curve_edges(e));
                 }
                 let soften = ctrl.then_some(!shift);
-                // Softening leaves guides alone.
-                let guides = if soften.is_some() {
-                    BTreeSet::new()
+                // Softening leaves guides and groups alone.
+                let (guides, groups) = if soften.is_some() {
+                    (BTreeSet::new(), BTreeSet::new())
                 } else {
-                    self.hover_guide.into_iter().collect()
+                    let view = self.view();
+                    let group = if edges.is_empty() && self.hover_guide.is_none() {
+                        self.erase_group_at(&view, s)
+                    } else {
+                        None
+                    };
+                    (
+                        self.hover_guide.into_iter().collect(),
+                        group.into_iter().collect(),
+                    )
+                };
+                let hide = shift && soften.is_none();
+                let (edges, guides) = if hide {
+                    (BTreeSet::new(), BTreeSet::new())
+                } else {
+                    (edges, guides)
                 };
                 self.edit = Some(EditOp::Erase {
                     edges,
                     guides,
+                    groups,
+                    hide,
                     soften,
                 });
                 self.overlay_dirty = true;
@@ -962,14 +998,31 @@ impl Session {
             Some(EditOp::Erase {
                 edges,
                 guides,
+                groups,
+                hide,
                 soften,
             }) => {
                 let soften = *soften;
+                if *hide {
+                    // Shift: groups are hidden, not erased (loose edges
+                    // are left alone for now).
+                    let instances = std::mem::take(groups);
+                    self.edit = None;
+                    if !instances.is_empty() {
+                        self.groups.retain(|g| !instances.contains(g));
+                        self.run(Command::SetHidden {
+                            instances,
+                            hidden: true,
+                        });
+                    }
+                    return;
+                }
                 let selection = Selection {
                     edges: std::mem::take(edges),
                     guides: std::mem::take(guides),
                     ..Default::default()
                 };
+                let instances = std::mem::take(groups);
                 self.edit = None;
                 match soften {
                     Some(soft) if !selection.edges.is_empty() => {
@@ -978,8 +1031,16 @@ impl Session {
                             soft,
                         });
                     }
-                    None if !selection.is_empty() => {
-                        self.run(Command::Erase { selection });
+                    None if !selection.is_empty() || !instances.is_empty() => {
+                        let mut commands = Vec::new();
+                        if !selection.is_empty() {
+                            commands.push(Command::Erase { selection });
+                        }
+                        if !instances.is_empty() {
+                            self.groups.retain(|g| !instances.contains(g));
+                            commands.push(Command::EraseInstances { instances });
+                        }
+                        self.run(Command::Batch { commands });
                     }
                     _ => {}
                 }
@@ -1590,7 +1651,7 @@ impl Session {
             (PAINT, _) => self.paint_hint(),
             (FOLLOW, _) => self.follow_hint(),
             (ERASE, _) => {
-                "Click or drag over edges to erase them (with the faces they bound) · Ctrl softens · Ctrl+Shift unsoftens"
+                "Click or drag over edges or groups to erase them · Shift hides groups · Ctrl softens · Ctrl+Shift unsoftens"
             }
             _ => return None,
         })
@@ -1705,8 +1766,25 @@ impl Session {
                     color: fb.pill,
                 });
             }
-            Some(EditOp::Erase { edges, .. }) => {
-                for e in edges.iter().filter_map(|e| self.scene.edge(*e)) {
+            Some(EditOp::Erase { edges, groups, .. }) => {
+                // A marked group: its drawn edges, in the erase colour.
+                let marked: Vec<EdgeId> = self
+                    .scene
+                    .edge_owner
+                    .iter()
+                    .filter(|(_, k)| {
+                        matches!(
+                            self.owners_get(**k),
+                            Some(super::groups::Owner::Child(g)) if groups.contains(&g)
+                        )
+                    })
+                    .map(|(e, _)| *e)
+                    .collect();
+                for e in edges
+                    .iter()
+                    .chain(&marked)
+                    .filter_map(|e| self.scene.edge(*e))
+                {
                     for (a, b) in e.segments() {
                         o.lines.push(Line {
                             a,
