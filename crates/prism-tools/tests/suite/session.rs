@@ -11838,6 +11838,8 @@ fn a_recording_plays_back_without_touching_the_document() {
     d.s.timelapse_input(TimelapseOp::Speed(10.0));
     d.s.timelapse_input(TimelapseOp::Play);
     assert!(d.s.next_wake().is_some(), "wakes every frame while playing");
+    // The first tick after Play starts the clock.
+    d.wait(0.05);
     d.wait(0.15);
     assert_eq!(d.s.timelapse_panel().frame, 1);
     assert_eq!(d.s.display_scene().faces.len(), 1, "the first rectangle");
