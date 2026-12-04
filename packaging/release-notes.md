@@ -46,6 +46,8 @@
 
 **Changed: Fillet and Chamfer refuse a size that is too big.** A size more than the edges take is no longer made at the largest size that fits. Nothing is made, the edges stay picked, and the label by the handle says why and the most they take; type or drag a size that fits and press Enter.
 
+**Fixed: chamfer lines drawn soft.** Where a chamfer made by Prism's own round met its faces, the line was drawn dashed and the chamfer shaded as if smooth. Those lines are now hard; a fillet's lines, which meet its faces smoothly, stay soft.
+
 **Better: chamfers meeting at a lopsided point.** Chamfering every edge at the tip of an uneven pyramid, where the chamfers do not meet on one plane, now closes the tip with a few flat facets instead of being refused after a long wait.
 
 **Changed: Entity Info shows the area's unit.** The area of the selected faces is given in your display unit with its decimals, such as 71.350 m², instead of a bare number.

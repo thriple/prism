@@ -437,6 +437,24 @@ fn four_rounds_meet_at_an_apex() {
         let mut w = py.clone();
         round_edges(&mut w, &slants, r, true).unwrap_or_else(|why| panic!("{r}: {why}"));
         clean(&w);
+        // A fillet is tangent to the slanted faces beside it: those lines
+        // are soft (owner, 2026-12-04: soft below the tolerance's angle);
+        // where it meets the base, at an angle, hard.
+        let ef = w.edge_faces();
+        let flat_to_round: Vec<_> = w
+            .edges()
+            .filter(|(id, _)| {
+                ef.get(id).is_some_and(|fs| {
+                    let flat: Vec<_> = fs
+                        .iter()
+                        .filter_map(|f| w.face(*f).unwrap().plane())
+                        .collect();
+                    fs.len() == 2 && flat.len() == 1 && flat[0].normal.z.abs() < 0.99
+                })
+            })
+            .collect();
+        assert!(!flat_to_round.is_empty(), "{r}");
+        assert!(flat_to_round.iter().all(|(_, e)| e.soft), "{r}: soft");
         assert!(vertex_at(&w, apex).is_none(), "the apex is rounded off");
         // The tip: one piece of a sphere of the round's size.
         let tips: Vec<_> = w
@@ -1017,6 +1035,7 @@ fn four_chamfers_at_an_apex_meet_in_a_flat_face() {
         clean(&w);
         assert!(vertex_at(&w, apex).is_none(), "{d}: the tip is cut off");
         assert!(w.faces().all(|(_, f)| f.plane().is_some()), "{d}: all flat");
+        assert!(w.edges().all(|(_, e)| !e.soft), "{d}: no soft lines");
         let tops: Vec<_> = w
             .faces()
             .filter(|(_, f)| f.plane().is_some_and(|p| p.normal.z > 1.0 - 1e-9))
@@ -1129,6 +1148,9 @@ fn four_chamfers_at_a_lopsided_tip_meet_in_flat_facets() {
         clean(&w);
         assert!(vertex_at(&w, apex).is_none(), "{d}: the tip is cut off");
         assert!(w.faces().all(|(_, f)| f.plane().is_some()), "{d}: all flat");
+        // A chamfer meets its faces at an angle: hard lines (owner,
+        // 2026-12-04: soft only below the tolerance's angle).
+        assert!(w.edges().all(|(_, e)| !e.soft), "{d}: no soft lines");
         // Five faces, four strips, and the facets at the tip.
         let facets: Vec<_> = w
             .faces()

@@ -2930,7 +2930,7 @@ fn soften_tangent(model: &mut Model, before: &BTreeSet<EdgeId>) {
             continue;
         };
         let (na, nb) = (a.surface.normal_at(mid), b.surface.normal_at(mid));
-        if na.dot(nb) > 1.0 - 1e-6 {
+        if na.cross(nb).length() < prism_math::tol::PARALLEL_MAX && na.dot(nb) > 0.0 {
             soft.push(id);
         }
     }

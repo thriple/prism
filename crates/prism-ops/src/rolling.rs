@@ -1806,6 +1806,7 @@ fn put(model: &Model, rounds: &[Round], corner: Option<&Corner>) -> Option<(Mode
         if p1.is_default() { p2 } else { p1 }
     };
     let convex = rounds.first()?.roller.convex;
+    let mut softened: Vec<EdgeId> = Vec::new();
     for (round, (outer, loop_edges, soft)) in rounds.iter().zip(loops) {
         let id = work.add_face(Face::with_edges(
             outer,
@@ -1829,9 +1830,7 @@ fn put(model: &Model, rounds: &[Round], corner: Option<&Corner>) -> Option<(Mode
             work.edit_face(id, |f| f.reverse());
         }
         work.edit_face(id, |f| f.paint = paint);
-        for e in soft {
-            work.set_soft(e, true, true);
-        }
+        softened.extend(soft);
         made.push(id);
     }
     // A mitre where the chain carries on smoothly (a closed smooth run's
@@ -1911,9 +1910,37 @@ fn put(model: &Model, rounds: &[Round], corner: Option<&Corner>) -> Option<(Mode
         work.edit_face(id, |f| f.paint = paint);
         made.push(id);
     }
+    // The lines along a round's sides are soft only where it meets the
+    // face beside it within the tolerance's angle (owner, 2026-12-04): a
+    // fillet's, which is tangent; a chamfer's meets at an angle, hard.
+    for e in softened {
+        if meets_smoothly(&work, e) {
+            work.set_soft(e, true, true);
+        }
+    }
     crate::check::problems(&work)
         .is_empty()
         .then_some((work, made))
+}
+
+/// Whether the two faces at edge `e` meet without a crease there, at its
+/// middle: their normals within the tolerance's angle (`PARALLEL_MAX`,
+/// the widest the parallel test ever allows; a fitted round is tangent
+/// to well within it).
+pub(crate) fn meets_smoothly(model: &Model, e: EdgeId) -> bool {
+    let Some(fs) = model.edge_faces().get(&e).cloned() else {
+        return false;
+    };
+    let [f, g] = fs[..] else { return false };
+    let pts = model.edge_points(e);
+    let Some(mid) = pts.get(pts.len() / 2).copied() else {
+        return false;
+    };
+    let (Some(a), Some(b)) = (model.face(f), model.face(g)) else {
+        return false;
+    };
+    let (na, nb) = (a.surface.normal_at(mid), b.surface.normal_at(mid));
+    na.cross(nb).length() < prism_math::tol::PARALLEL_MAX && na.dot(nb) > 0.0
 }
 
 /// A round's end cut `curve` (from `from`, at 0, to `to`, at 1) put in as
