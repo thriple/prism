@@ -969,6 +969,21 @@ impl ApplicationHandler<UserEvent> for App {
             && let PhysicalKey::Code(code) = key.physical_key
         {
             let code_name = format!("{code:?}");
+            // Esc while a panel button (not a text field) still has the
+            // keyboard, just after clicking it: the button lets go, and Esc
+            // goes on to stop what the viewport is doing (placing a
+            // component from the Components window, for one).
+            if code_name == "Escape"
+                && key.state == ElementState::Pressed
+                && self.egui_ctx.egui_wants_keyboard_input()
+                && !self.egui_ctx.text_edit_focused()
+            {
+                self.egui_ctx.memory_mut(|m| {
+                    if let Some(id) = m.focused() {
+                        m.surrender_focus(id);
+                    }
+                });
+            }
             let typing_elsewhere = self.egui_ctx.egui_wants_keyboard_input();
             let pressed = key.state == ElementState::Pressed;
             // Any other key makes a held Ctrl or Alt part of a shortcut, not

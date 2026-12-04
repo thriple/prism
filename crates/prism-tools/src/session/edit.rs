@@ -370,7 +370,6 @@ impl Session {
                 }) = &mut self.edit
                 {
                     let g = if soften.is_some() || *hide { None } else { g };
-                    let curve = if *hide { Vec::new() } else { curve };
                     let mut more = false;
                     if soften.is_none()
                         && let Some(group) = group
@@ -961,12 +960,9 @@ impl Session {
                         group.into_iter().collect(),
                     )
                 };
+                // Shift hides groups and loose edges; guides cannot hide.
                 let hide = shift && soften.is_none();
-                let (edges, guides) = if hide {
-                    (BTreeSet::new(), BTreeSet::new())
-                } else {
-                    (edges, guides)
-                };
+                let guides = if hide { BTreeSet::new() } else { guides };
                 self.edit = Some(EditOp::Erase {
                     edges,
                     guides,
@@ -1017,16 +1013,40 @@ impl Session {
             }) => {
                 let soften = *soften;
                 if *hide {
-                    // Shift: groups are hidden, not erased (loose edges
-                    // are left alone for now).
+                    // Shift: groups and loose edges are hidden, not
+                    // erased, in one step.
                     let instances = std::mem::take(groups);
+                    let hidden_edges = std::mem::take(edges);
                     self.edit = None;
+                    let mut commands = Vec::new();
+                    let last = (instances.clone(), hidden_edges.clone());
                     if !instances.is_empty() {
                         self.groups.retain(|g| !instances.contains(g));
-                        self.run(Command::SetHidden {
+                        commands.push(Command::SetHidden {
                             instances,
                             hidden: true,
                         });
+                    }
+                    if !hidden_edges.is_empty() {
+                        self.selection.edges.retain(|e| !hidden_edges.contains(e));
+                        commands.push(Command::HideLoose {
+                            edges: hidden_edges,
+                            faces: BTreeSet::new(),
+                            hidden: true,
+                        });
+                    }
+                    let done = match commands.len() {
+                        0 => false,
+                        1 => {
+                            let c = commands.remove(0);
+                            self.run(c)
+                        }
+                        _ => self.run(Command::Batch { commands }),
+                    };
+                    if done {
+                        // Unhide Last brings back what this drag hid.
+                        self.last_hidden = last.0;
+                        self.last_hidden_loose = (last.1, BTreeSet::new());
                     }
                     return;
                 }

@@ -113,33 +113,78 @@ pub fn file_name(component: &str) -> String {
 }
 
 /// Every `.prism` file directly in `dir`, sorted by name. A folder that
-/// cannot be read gives none.
+/// cannot be read gives none. Reads every file; [`ScanCache`] reads only
+/// those that changed.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn scan(dir: &std::path::Path) -> Vec<LibraryFile> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut paths: Vec<std::path::PathBuf> = entries
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            p.is_file()
-                && p.extension()
-                    .is_some_and(|x| x.eq_ignore_ascii_case(EXTENSION))
-        })
-        .collect();
-    paths.sort();
-    paths
-        .iter()
-        .map(|p| {
-            let path = p.to_string_lossy().into_owned();
-            match std::fs::read(p) {
-                Ok(bytes) => file(&path, &bytes),
-                Err(e) => LibraryFile {
+    ScanCache::default().scan(dir)
+}
+
+/// What a library listing remembers between listings: each file as last
+/// opened, with its size and a hash of its bytes, so a file is opened
+/// (unpacked and checked) again only when its bytes changed (Refresh, the
+/// window opening again). Reading the bytes is cheap; opening is not.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+pub struct ScanCache {
+    files: std::collections::BTreeMap<std::path::PathBuf, (Stamp, LibraryFile)>,
+    /// How many files were opened (for tests).
+    pub opened: usize,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+type Stamp = (usize, u64);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl ScanCache {
+    /// As [`scan`], opening only files that are new or changed. Files no
+    /// longer in `dir` are forgotten.
+    pub fn scan(&mut self, dir: &std::path::Path) -> Vec<LibraryFile> {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            self.files.retain(|p, _| p.parent() != Some(dir));
+            return Vec::new();
+        };
+        let mut paths: Vec<std::path::PathBuf> = entries
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| {
+                p.is_file()
+                    && p.extension()
+                        .is_some_and(|x| x.eq_ignore_ascii_case(EXTENSION))
+            })
+            .collect();
+        paths.sort();
+        self.files
+            .retain(|p, _| p.parent() != Some(dir) || paths.contains(p));
+        paths.iter().map(|p| self.one(p)).collect()
+    }
+
+    fn one(&mut self, p: &std::path::Path) -> LibraryFile {
+        let path = p.to_string_lossy().into_owned();
+        let bytes = match std::fs::read(p) {
+            Ok(b) => b,
+            Err(e) => {
+                self.files.remove(p);
+                return LibraryFile {
                     name: stem(&path),
                     path,
                     components: Err(format!("it could not be read ({e})")),
-                },
+                };
             }
-        })
-        .collect()
+        };
+        let stamp = (bytes.len(), {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::hash::DefaultHasher::new();
+            bytes.hash(&mut h);
+            h.finish()
+        });
+        if let Some((had, f)) = self.files.get(p)
+            && *had == stamp
+        {
+            return f.clone();
+        }
+        self.opened += 1;
+        let f = file(&path, &bytes);
+        self.files.insert(p.to_path_buf(), (stamp, f.clone()));
+        f
+    }
 }

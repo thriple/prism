@@ -31,6 +31,9 @@ pub struct Library {
     pub listed: bool,
     /// Counts each new listing, so pictures are drawn again.
     pub generation: u64,
+    /// Files as last read: a listing reads only those that changed.
+    #[cfg(not(target_arch = "wasm32"))]
+    cache: prism_file::library::ScanCache,
 }
 
 impl Library {
@@ -79,10 +82,8 @@ impl Library {
     /// is not there yet.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn list(&mut self) {
-        self.files = folders()
-            .iter()
-            .flat_map(|d| prism_file::library::scan(d))
-            .collect();
+        let cache = &mut self.cache;
+        self.files = folders().iter().flat_map(|d| cache.scan(d)).collect();
         self.listed = true;
         self.generation += 1;
     }

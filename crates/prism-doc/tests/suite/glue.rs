@@ -224,3 +224,226 @@ fn g_n(g: GlueTo) -> DVec3 {
         GlueTo::Sloped => v(1.0, 0.0, 1.0).normalize(),
     }
 }
+
+/// Copies of a glued window glue too while they stay in the wall's plane
+/// and their openings fit; one moved off the wall or off its end does not
+/// (Groups & Components 2, leftovers).
+#[test]
+fn copies_of_a_glued_window_glue_and_cut_their_openings() {
+    let mut d = Document::new();
+    wall(&mut d);
+    let w = window(&mut d);
+    assert!(d.run(Command::Glue {
+        instance: w,
+        face: Some(front(&d)),
+        at: on_front(0.2, 1.0),
+    }));
+    let copies = |d: &Document| -> Vec<InstanceId> {
+        d.assembly()
+            .root()
+            .instances
+            .keys()
+            .copied()
+            .filter(|i| *i != w)
+            .collect()
+    };
+    // Two copies along the wall, 1.3 apart: both glued, three holes.
+    assert!(d.run(Command::CopyInstances {
+        instances: [w].into(),
+        step: prism_doc::Change::Translate {
+            by: v(1.3, 0.0, 0.0)
+        },
+        count: 2,
+    }));
+    let c = copies(&d);
+    assert_eq!(c.len(), 2);
+    assert!(c.iter().all(|i| d.assembly().glued_to(*i).is_some()));
+    assert_eq!(holes(&d), 3, "each copy cut its opening");
+    assert!(prism_ops::check::problems(d.model()).is_empty());
+    // One undo takes both copies and their holes.
+    assert!(d.undo());
+    assert_eq!(holes(&d), 1);
+
+    // A copy off the wall's plane is not glued.
+    assert!(d.run(Command::CopyInstances {
+        instances: [w].into(),
+        step: prism_doc::Change::Translate {
+            by: v(0.0, -1.0, 0.0)
+        },
+        count: 1,
+    }));
+    let c = copies(&d);
+    assert!(d.assembly().glued_to(c[0]).is_none(), "off the plane");
+    assert_eq!(holes(&d), 1);
+    assert!(d.undo());
+
+    // A copy whose opening would run off the end of the wall is not.
+    assert!(d.run(Command::CopyInstances {
+        instances: [w].into(),
+        step: prism_doc::Change::Translate {
+            by: v(3.3, 0.0, 0.0)
+        },
+        count: 1,
+    }));
+    let c = copies(&d);
+    assert!(d.assembly().glued_to(c[0]).is_none(), "runs off the end");
+    assert_eq!(holes(&d), 1);
+}
+
+/// A window glued to a wall inside a group stays glued, hole and all,
+/// when the group is exploded (Groups & Components 2, leftovers).
+#[test]
+fn exploding_a_group_keeps_what_is_glued_inside_it() {
+    let mut d = Document::new();
+    let w0 = window(&mut d);
+    let def = d.assembly().find_instance(w0).unwrap().1.def;
+    let mut m = Document::new();
+    wall(&mut m);
+    let g = d.assembly().next_instance();
+    assert!(d.run(Command::AddGroup {
+        model: m.model().clone(),
+        name: "Wall".into(),
+        at: DAffine3::from_translation(v(0.0, 5.0, 0.0)),
+    }));
+    let gdef = d.assembly().context_def(&[g]).unwrap();
+    let w = d.assembly().next_instance();
+    let inside = |c: Command| Command::In {
+        context: vec![g],
+        command: Box::new(c),
+    };
+    assert!(d.run(inside(Command::AddInstance {
+        def,
+        at: on_front(1.0, 1.0),
+    })));
+    let front_in = |d: &Document| {
+        d.assembly()
+            .def(gdef)
+            .unwrap()
+            .model
+            .faces()
+            .find(|(_, f)| {
+                f.plane()
+                    .is_some_and(|p| p.normal.y < -0.9 && p.origin.y.abs() < 1e-9)
+            })
+            .map(|(id, _)| id)
+            .unwrap()
+    };
+    let f = front_in(&d);
+    assert!(d.run(inside(Command::Glue {
+        instance: w,
+        face: Some(f),
+        at: on_front(1.0, 1.0),
+    })));
+    assert!(d.assembly().opening(w).is_some(), "cut inside the group");
+    assert!(d.run(Command::Explode { instance: g }));
+    let asm = d.assembly();
+    assert_eq!(asm.parent_of(w), Some(ROOT));
+    let host = asm.glued_to(w).expect("still glued");
+    let o = asm.opening(w).expect("its opening came along");
+    assert_eq!(o.def, ROOT);
+    assert!(
+        o.points.iter().all(|p| (p.y - 5.0).abs() < 1e-9),
+        "moved with it"
+    );
+    let face = d.model().face(host).unwrap();
+    assert_eq!(face.holes.len(), 1);
+    // And it still slides along the wall, its hole with it.
+    let at = DAffine3::from_translation(v(0.0, 5.0, 0.0)) * on_front(2.0, 1.0);
+    assert!(d.run(Command::Glue {
+        instance: w,
+        face: Some(host),
+        at,
+    }));
+    let o = d.assembly().opening(w).expect("an opening");
+    assert!((o.points.iter().map(|p| p.x).fold(f64::MAX, f64::min) - 2.0).abs() < 1e-9);
+    assert!(prism_ops::check::problems(d.model()).is_empty());
+}
+
+/// A glued window turned in its wall's plane stays glued and its hole
+/// turns with it; turned off the plane it is unglued and its hole closes
+/// (Groups & Components 2, leftovers).
+#[test]
+fn turning_a_glued_window_off_its_wall_unglues_it() {
+    let mut d = Document::new();
+    wall(&mut d);
+    let w = window(&mut d);
+    assert!(d.run(Command::Glue {
+        instance: w,
+        face: Some(front(&d)),
+        at: on_front(1.0, 1.0),
+    }));
+    let centre = v(1.5, 0.0, 1.75);
+    // In the plane: about the wall's normal.
+    assert!(d.run(Command::Place {
+        instances: [w].into(),
+        change: prism_doc::Change::Rotate {
+            centre,
+            axis: DVec3::Y,
+            angle: 0.3,
+        },
+    }));
+    assert!(d.assembly().glued_to(w).is_some(), "turned in the plane");
+    assert_eq!(holes(&d), 1);
+    assert!(prism_ops::check::problems(d.model()).is_empty());
+    // Off the plane: about the upright.
+    assert!(d.run(Command::Place {
+        instances: [w].into(),
+        change: prism_doc::Change::Rotate {
+            centre,
+            axis: DVec3::Z,
+            angle: 0.5,
+        },
+    }));
+    assert!(d.assembly().glued_to(w).is_none(), "off the wall: unglued");
+    assert_eq!(holes(&d), 0, "its hole closed");
+    assert!(d.assembly().opening(w).is_none());
+    assert!(d.undo());
+    assert!(d.assembly().glued_to(w).is_some());
+    assert_eq!(holes(&d), 1);
+}
+
+/// Grouping a wall with its glued window keeps the window glued inside
+/// the group; grouping the window alone ungues it and closes its hole
+/// (Groups & Components 2, leftovers).
+#[test]
+fn grouping_a_wall_with_its_window_keeps_the_glue() {
+    let mut d = Document::new();
+    wall(&mut d);
+    let w = window(&mut d);
+    assert!(d.run(Command::Glue {
+        instance: w,
+        face: Some(front(&d)),
+        at: on_front(1.0, 1.0),
+    }));
+    let all = || {
+        let mut s = Selection::default();
+        s.faces.extend(d.model().faces().map(|(id, _)| id));
+        s.edges.extend(d.model().edges().map(|(id, _)| id));
+        s
+    };
+    let selection = all();
+    let g = d.assembly().next_instance();
+    assert!(d.run(Command::MakeGroup {
+        selection,
+        instances: [w].into(),
+    }));
+    let asm = d.assembly();
+    let gdef = asm.context_def(&[g]).unwrap();
+    assert_eq!(asm.parent_of(w), Some(gdef));
+    let host = asm.glued_to(w).expect("still glued, inside the group");
+    assert_eq!(
+        asm.def(gdef).unwrap().model.face(host).unwrap().holes.len(),
+        1
+    );
+    assert_eq!(asm.opening(w).unwrap().def, gdef);
+    assert!(d.undo());
+
+    // The window alone into a group: unglued, the wall's hole closed.
+    assert!(d.run(Command::MakeGroup {
+        selection: Selection::default(),
+        instances: [w].into(),
+    }));
+    assert!(d.assembly().glued_to(w).is_none());
+    assert_eq!(holes(&d), 0, "the hole left behind is closed");
+    assert!(prism_ops::check::problems(d.model()).is_empty());
+}

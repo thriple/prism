@@ -151,21 +151,36 @@ impl Session {
         self.follow_cursor(Placing::Library(clip), &flat, DVec3::ZERO);
     }
 
-    /// The glue settings of the library component being placed.
-    fn library_glue(clip: &Assembly) -> Option<prism_doc::Glue> {
-        let (def, _) = clip.top_components().into_iter().next()?;
-        clip.def(def)?.glue
+    /// A clip that is one component that glues, and nothing else: its
+    /// glue settings and where the clip holds it (a library component, or
+    /// a copied glued window; Groups & Components 2).
+    fn clip_glue(clip: &Assembly) -> Option<(prism_doc::Glue, DAffine3)> {
+        let root = clip.root();
+        if root.instances.len() != 1 || root.model.faces().next().is_some() {
+            return None;
+        }
+        if root.model.edges().next().is_some() {
+            return None;
+        }
+        let inst = root.instances.values().next()?;
+        let def = clip.def(inst.def)?;
+        Some((def.glue?, inst.transform))
     }
 
-    /// Place a library component at `at` (world), glued as aimed: one step
-    /// that brings it in (or reuses the copy already here) and places it.
-    /// Returns the definition it became here.
-    fn library_place(&mut self, clip: &Arc<Assembly>, at: DAffine3) -> Option<DefId> {
+    /// Place a clip of one gluing component (see [`Self::clip_glue`]) moved
+    /// by `at` (world), glued as aimed: one step that brings it in (or
+    /// reuses the copy already here) and places it. Returns the instance
+    /// and the definition it became here.
+    fn glued_paste(&mut self, clip: &Arc<Assembly>, at: DAffine3) -> Option<(InstanceId, DefId)> {
         let aim = match self.glue_aim {
             Some(super::glueing::Aim::Onto(face, a)) => Some((face, a)),
             _ => None,
         };
-        let at = aim.map_or(at, |(_, a)| a);
+        // The instance glued at `a`: the clip moved so its one instance
+        // lands there.
+        let held = Self::clip_glue(clip).map_or(DAffine3::IDENTITY, |(_, t)| t);
+        let placed = aim.map(|(_, a)| a);
+        let at = placed.map_or(at, |a| a * held.inverse());
         // Which instance the paste makes, and whether its opening fits:
         // tried on a copy first (the ids come out the same).
         let asm = self.doc.assembly();
@@ -189,8 +204,9 @@ impl Session {
             at,
         };
         let command = match aim {
-            Some((face, _)) => {
-                if !probe.opening_fits(ctx, made.0, face, &local) {
+            Some((face, a)) => {
+                let local_a = self.to_world.inverse() * a;
+                if !probe.opening_fits(ctx, made.0, face, &local_a) {
                     self.notice = Some(prism_doc::OPENING_OFF);
                     return None;
                 }
@@ -200,7 +216,7 @@ impl Session {
                         Command::Glue {
                             instance: made.0,
                             face: Some(face),
-                            at,
+                            at: a,
                         },
                     ],
                 }
@@ -212,7 +228,7 @@ impl Session {
         }
         self.set_groups(BTreeSet::from([made.0]));
         self.set_selection(Selection::default());
-        Some(made.1)
+        Some(made)
     }
 
     /// Start something following the cursor, held at `grab`.
@@ -257,6 +273,19 @@ impl Session {
         let d = p.delta.unwrap_or(to - p.grab);
         let at = DAffine3::from_translation(d);
         match &p.what {
+            // A copied component that glues, aimed at a face: glued there
+            // (Groups & Components 2), or refused and still held.
+            Placing::Clip(clip)
+                if Self::clip_glue(clip).is_some()
+                    && matches!(self.glue_aim, Some(super::glueing::Aim::Onto(..))) =>
+            {
+                if self.glued_paste(clip, at).is_none() {
+                    let notice = self.notice;
+                    let flat = clip.flattened();
+                    self.follow_cursor(Placing::Clip(clip.clone()), &flat, p.grab);
+                    self.notice = notice;
+                }
+            }
             Placing::Clip(clip) => self.paste_at(clip.clone(), at),
             Placing::Component(def) => {
                 let def = *def;
@@ -274,9 +303,9 @@ impl Session {
                 // Keep placing the same component until Esc.
                 self.place_start(def);
             }
-            Placing::Library(clip) => match self.library_place(clip, at) {
+            Placing::Library(clip) => match self.glued_paste(clip, at) {
                 // From now on it is the copy in the document.
-                Some(def) => self.place_start(def),
+                Some((_, def)) => self.place_start(def),
                 // Refused (the opening runs off): keep holding it.
                 None => {
                     let notice = self.notice;
@@ -297,11 +326,19 @@ impl Session {
                 let (def, at) = (*def, i.point);
                 self.glue_place_hover(view, s, def, at);
             }
-            Placing::Library(clip) => {
-                let (glue, at) = (Self::library_glue(clip), i.point);
-                self.glue_hover(view, s, glue, at);
+            Placing::Library(clip) | Placing::Clip(clip) => {
+                let (at, grab) = (i.point, p.grab);
+                match Self::clip_glue(clip) {
+                    Some((glue, held)) => {
+                        let placement = DAffine3::from_translation(at - grab) * held;
+                        self.glue_hover_placed(view, s, glue, placement, at);
+                    }
+                    None => {
+                        self.glue_aim = None;
+                        self.glue_sign = None;
+                    }
+                }
             }
-            Placing::Clip(_) => {}
         }
         let (Some(p), Some(i)) = (&self.pasting, &self.inference) else {
             return;

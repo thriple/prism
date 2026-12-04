@@ -231,6 +231,127 @@ impl Assembly {
             .is_some_and(|d| prism_ops::opening::fits(&d.model, face, &pts, own.as_deref()))
     }
 
+    /// A copy `id` (in `ctx`) of glued instance `from` glues too when it
+    /// still lies flat in its original's face plane, on a face of that
+    /// plane its opening fits (Groups & Components 2). The opening itself
+    /// is cut by [`Self::follow_glue`] after the step.
+    pub(super) fn glue_copy(&mut self, ctx: DefId, from: InstanceId, id: InstanceId) {
+        let Some((d, f)) = self.glued.get(&from).copied() else {
+            return;
+        };
+        let Some(face) = self.copy_host(ctx, d, f, id) else {
+            return;
+        };
+        self.glued.insert(id, (ctx, face));
+    }
+
+    fn copy_host(&self, ctx: DefId, d: DefId, f: FaceId, id: InstanceId) -> Option<FaceId> {
+        if d != ctx {
+            return None;
+        }
+        let here = self.def(ctx)?;
+        let inst = here.instances.get(&id)?;
+        let def = self.def(inst.def)?;
+        let glue = def.glue?;
+        let model = &here.model;
+        let tol = model.tol();
+        let plane = *model.face(f)?.plane()?;
+        let blue = inst.transform.matrix3.z_axis.normalize_or_zero();
+        let flat = blue.dot(plane.normal) > 0.0 && tol.parallel(blue, plane.normal);
+        if !flat || plane.distance(inst.transform.translation).abs() > tol.dist {
+            return None;
+        }
+        let outline = glue
+            .cut
+            .then(|| prism_ops::opening::outline(&def.model))
+            .flatten()
+            .map(|pts| {
+                pts.into_iter()
+                    .map(|p| inst.transform.transform_point3(p))
+                    .collect::<Vec<_>>()
+            });
+        let at = match &outline {
+            Some(pts) => pts.iter().fold(DVec3::ZERO, |s, p| s + *p) / pts.len() as f64,
+            None => inst.transform.translation,
+        };
+        let face = prism_ops::face_at(model, at)?;
+        let same_plane = model.face(face)?.plane().is_some_and(|p| {
+            p.normal.dot(plane.normal) > 0.0
+                && tol.parallel(p.normal, plane.normal)
+                && plane.distance(p.origin).abs() <= tol.dist
+        });
+        if !same_plane {
+            return None;
+        }
+        match &outline {
+            Some(pts) => prism_ops::opening::fits(model, face, pts, None).then_some(face),
+            None => Some(face),
+        }
+    }
+
+    /// Explode or Make Group moved instance `i` from `from` into `ctx`,
+    /// placed by `t`: its glue and opening go with it, onto the face of
+    /// `ctx` that now holds its hole (or lies under it). Unglued when no
+    /// such face is found (its wall stayed behind).
+    pub(super) fn carry_glue(&mut self, i: InstanceId, from: DefId, ctx: DefId, t: &DAffine3) {
+        let Some((d, _)) = self.glued.get(&i).copied() else {
+            return;
+        };
+        if d != from {
+            return;
+        }
+        let opening = self
+            .openings
+            .get(&i)
+            .filter(|o| o.def == from)
+            .map(|o| Opening {
+                def: ctx,
+                points: o.points.iter().map(|p| t.transform_point3(*p)).collect(),
+            });
+        let Some(here) = self.def(ctx) else {
+            return;
+        };
+        let face = match &opening {
+            Some(o) => prism_ops::opening::host_of(&here.model, &o.points).map(|(f, _)| f),
+            None => here
+                .instances
+                .get(&i)
+                .and_then(|x| prism_ops::face_at(&here.model, x.transform.translation)),
+        };
+        match face {
+            Some(f) => {
+                self.glued.insert(i, (ctx, f));
+                if let Some(o) = opening {
+                    self.openings.insert(i, o);
+                }
+            }
+            // Unglued; its old opening record stays so the hole left
+            // behind is closed after the step.
+            None => {
+                self.glued.remove(&i);
+            }
+        }
+    }
+
+    /// Whether instance `i` (in `d`) lies flat on face `f`'s plane: its
+    /// blue axis along the face's normal and its origin in the plane.
+    fn lies_on(&self, i: InstanceId, d: DefId, f: FaceId) -> bool {
+        let Some(here) = self.def(d) else {
+            return false;
+        };
+        let (Some(inst), Some(p)) = (
+            here.instances.get(&i),
+            here.model.face(f).and_then(|x| x.plane()),
+        ) else {
+            return false;
+        };
+        let tol = here.model.tol();
+        let blue = inst.transform.matrix3.z_axis.normalize_or_zero();
+        blue.dot(p.normal) > 0.0
+            && tol.parallel(blue, p.normal)
+            && p.distance(inst.transform.translation).abs() <= tol.dist
+    }
+
     /// Drop instance `i`'s glue and opening record, keeping the hole (for
     /// Explode).
     pub(super) fn forget_glue(&mut self, i: InstanceId) {
@@ -279,6 +400,9 @@ impl Assembly {
                         (Some(p), Some(o)) => {
                             p.normal.dot(o.normal) > 0.0 && tol.parallel(p.normal, o.normal)
                         }
+                        // The face's id was already stale before this step:
+                        // the flat face holding its hole will do.
+                        (Some(_), None) => self.openings.contains_key(&i),
                         _ => false,
                     }
                 })
@@ -316,6 +440,11 @@ impl Assembly {
                         *p = t.transform_point3(*p);
                     }
                 }
+            }
+            // Turned or moved off its face's plane: no longer glued (its
+            // opening closes below). A turn in the plane keeps it.
+            if !self.lies_on(i, d, nf) {
+                self.glued.remove(&i);
             }
         }
         // 2. The openings: each where its instance is now.
@@ -374,6 +503,14 @@ impl Assembly {
                 }
             }
             if let Some(h) = host {
+                // Others glued to the face the cut renumbered follow it.
+                if h != face {
+                    for (gd, gf) in self.glued.values_mut() {
+                        if *gd == d && *gf == face {
+                            *gf = h;
+                        }
+                    }
+                }
                 self.glued.insert(i, (d, h));
                 self.openings.insert(
                     i,

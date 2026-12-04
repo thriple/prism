@@ -2000,6 +2000,7 @@ impl Assembly {
             c.moved(&back);
             geo = c.evaluate();
         }
+        let moved_ids: Vec<InstanceId> = moved.iter().map(|(i, _)| *i).collect();
         let inner = moved
             .into_iter()
             .map(|(i, inst)| {
@@ -2029,6 +2030,10 @@ impl Assembly {
                 transform: DAffine3::from_translation(origin),
             },
         );
+        // A glued instance grouped with its wall stays glued to it.
+        for i in moved_ids {
+            self.carry_glue(i, ctx, def, &back);
+        }
         Some(id)
     }
 
@@ -2289,6 +2294,7 @@ impl Assembly {
         let Some(parent) = self.def_mut_live(ctx) else {
             return false;
         };
+        let moved: Vec<InstanceId> = child.instances.keys().copied().collect();
         for (cid, ci) in child.instances {
             parent.instances.insert(
                 cid,
@@ -2297,6 +2303,16 @@ impl Assembly {
                     transform: inst.transform * ci.transform,
                 },
             );
+        }
+        // What was glued inside stays glued, now to the parent's geometry
+        // (when nothing else uses the exploded definition).
+        let shared = self
+            .defs()
+            .any(|(_, d)| d.instances.values().any(|x| x.def == inst.def));
+        if !shared {
+            for cid in moved {
+                self.carry_glue(cid, inst.def, ctx, &inst.transform);
+            }
         }
         self.prune();
         true
@@ -2731,6 +2747,9 @@ impl Assembly {
                 if let Some(mat) = self.painted.get(from).copied() {
                     self.painted.insert(id, mat);
                 }
+                // A copy of a glued instance glues too, if it lies on the
+                // same face plane.
+                self.glue_copy(ctx, *from, id);
             }
         }
     }

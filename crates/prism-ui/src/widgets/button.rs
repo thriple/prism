@@ -116,7 +116,14 @@ impl Widget for SoftButton {
             let scale = 1.0 - (1.0 - motion::LABEL_SCALE) * sink;
             let centre = rect.center() + vec2(0.0, motion::LABEL_SINK * sink);
             let font = egui::FontId::new(theme::text::BODY * scale, font.family);
-            painter.text(centre, Align2::CENTER_CENTER, &self.text, font, color::INK);
+            // Selected: pressed in, and the label in the accent, which
+            // means selected everywhere (UI-STYLE).
+            let ink = if self.selected {
+                color::ACCENT
+            } else {
+                color::INK
+            };
+            painter.text(centre, Align2::CENTER_CENTER, &self.text, font, ink);
             super::focus(&painter, &response, rect, corner);
         }
         response

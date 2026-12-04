@@ -34,6 +34,35 @@ fn a_library_folder_lists_its_components_and_a_broken_file_says_why() {
     assert!(comps[0].model.faces().next().is_some());
 }
 
+/// A second listing opens only the files that changed: a new one, one
+/// written again; a file taken away is no longer listed.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn listing_again_opens_only_changed_files() {
+    let dir = std::env::temp_dir().join(format!("prism-library-cache-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (_, _, bytes) = window_file();
+    std::fs::write(dir.join("A.prism"), &bytes).unwrap();
+    std::fs::write(dir.join("B.prism"), &bytes).unwrap();
+    let mut cache = library::ScanCache::default();
+    assert_eq!(cache.scan(&dir).len(), 2);
+    assert_eq!(cache.opened, 2);
+    let again = cache.scan(&dir);
+    assert_eq!(again.len(), 2);
+    assert_eq!(cache.opened, 2, "nothing changed, nothing opened");
+    // A new file, and one written again (a different size).
+    std::fs::write(dir.join("C.prism"), &bytes).unwrap();
+    std::fs::write(dir.join("A.prism"), b"broken now").unwrap();
+    let third = cache.scan(&dir);
+    assert_eq!(cache.opened, 4, "the new one and the changed one");
+    assert!(third[0].components.is_err(), "A is opened again");
+    std::fs::remove_file(dir.join("B.prism")).unwrap();
+    let names: Vec<String> = cache.scan(&dir).into_iter().map(|f| f.name).collect();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(names, ["A", "C"]);
+}
+
 #[test]
 fn save_as_component_round_trips_with_its_glue() {
     let (asm, def, bytes) = window_file();

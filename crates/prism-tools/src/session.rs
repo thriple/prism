@@ -2336,11 +2336,20 @@ impl Session {
                 }
             }
             "edit.selall" => {
+                // Hidden loose geometry stays out, as hidden groups do.
                 let m = self.work_model();
                 let s = Selection {
                     vertices: Default::default(),
-                    edges: m.edges().map(|(id, _)| id).collect(),
-                    faces: m.faces().map(|(id, _)| id).collect(),
+                    edges: m
+                        .edges()
+                        .filter(|(_, e)| !e.hidden)
+                        .map(|(id, _)| id)
+                        .collect(),
+                    faces: m
+                        .faces()
+                        .filter(|(_, f)| !f.hidden)
+                        .map(|(id, _)| id)
+                        .collect(),
                     ..Default::default()
                 };
                 self.set_selection(s);

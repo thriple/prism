@@ -130,7 +130,24 @@ impl Session {
                 best = Some((t, id, q, Some(p.normal)));
             }
         }
-        best.map(|(_, id, q, n)| (id, q, n))
+        let (t, id, q, n) = best?;
+        // Not behind another group: a face of any other group or component
+        // nearer along the ray hides it (the instance being moved does not,
+        // nor anything lying in the face's own plane, such as a pane in
+        // its own opening).
+        let moving = self.gluing().map(|(i, _)| i);
+        let near = t - self.scene.tol.dist;
+        let hidden = self.scene.faces.iter().any(|f| {
+            let Some(k) = self.scene.face_owner.get(&f.id) else {
+                return false;
+            };
+            if matches!(self.owners_get(*k), Some(super::groups::Owner::Child(g)) if Some(g) == moving)
+            {
+                return false;
+            }
+            f.hit(o, d).is_some_and(|ft| ft < near)
+        });
+        (!hidden).then_some((id, q, n))
     }
 
     /// Where the ray meets curved face `id` as drawn (from the scene).
@@ -323,13 +340,27 @@ impl Session {
         let Some(glue) = glue else {
             return;
         };
+        let placement = DAffine3::from_translation(at);
+        self.glue_hover_placed(view, s, glue, placement, at);
+    }
+
+    /// As [`Self::glue_hover`], for something now at `placement` (its
+    /// definition to the world), held at `grab`.
+    pub(super) fn glue_hover_placed(
+        &mut self,
+        view: &View,
+        s: DVec2,
+        glue: Glue,
+        placement: DAffine3,
+        grab: DVec3,
+    ) {
+        self.glue_aim = None;
+        self.glue_sign = None;
         if !self.glue_on {
             return;
         }
-
-        let placement = DAffine3::from_translation(at);
         self.glue_aim = self
-            .aim_at(view, s, glue, placement, at, None)
+            .aim_at(view, s, glue, placement, grab, None)
             .map(|(a, _)| a);
     }
 

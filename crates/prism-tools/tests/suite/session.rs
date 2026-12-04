@@ -2258,6 +2258,43 @@ fn the_eraser_takes_closed_groups_and_shift_hides_them() {
     assert_eq!(all(&d), 1, "one undo brings it back");
 }
 
+/// Shift with the Eraser hides loose edges too, in one step; Unhide Last
+/// shows them again (Groups & Components 2, leftovers).
+#[test]
+fn shift_with_the_eraser_hides_loose_edges() {
+    use prism_tools::session::ERASE;
+    let mut d = Driver::empty();
+    rect_on_ground(&mut d, 0.0, 0.0, 2.0, 2.0);
+    let edges = |d: &Driver| d.s.model().edges().count();
+    let hidden = |d: &Driver| d.s.model().edges().filter(|(_, e)| e.hidden).count();
+    let n = edges(&d);
+    d.tool(ERASE);
+    let s = d.screen(DVec3::new(1.0, 0.0, 0.0));
+    d.click_px(s, true, false);
+    assert_eq!((edges(&d), hidden(&d)), (n, 1), "hidden, not erased");
+    undo(&mut d);
+    assert_eq!(hidden(&d), 0, "one undo shows it again");
+    d.click_px(s, true, false);
+    act(&mut d, "edit.unhidelast");
+    assert_eq!(hidden(&d), 0, "Unhide Last");
+    valid(&d);
+}
+
+/// Select All leaves hidden loose geometry out, as it does hidden groups.
+#[test]
+fn select_all_leaves_hidden_loose_geometry_out() {
+    let mut d = Driver::empty();
+    rect_on_ground(&mut d, 0.0, 0.0, 2.0, 2.0);
+    d.tool(SELECT);
+    d.click(DVec3::new(1.0, 1.0, 0.0));
+    let face = *d.s.selection().faces.iter().next().expect("the face");
+    act(&mut d, "edit.hide");
+    act(&mut d, "edit.selall");
+    let sel = d.s.selection();
+    assert!(!sel.faces.contains(&face), "the hidden face is left out");
+    assert_eq!(sel.edges.len(), 4, "the shown edges are in");
+}
+
 /// `x3` and `/4` after a Move copy repeat groups too (Groups &
 /// Components 2, part B), not only loose geometry.
 #[test]
@@ -12799,6 +12836,161 @@ fn a_window_glues_to_a_wall_cuts_its_opening_and_slides_along_it() {
     assert_eq!(front_holes(&d), 0);
     assert!(d.s.document().assembly().glued_to(w).is_none());
     valid(&d);
+}
+
+/// A glued window copied and pasted glues where it is pasted, cutting
+/// its opening; Ctrl+Move copies along the wall glue too (Groups &
+/// Components 2, leftovers).
+#[test]
+fn a_pasted_or_copied_glued_window_glues_to_the_wall() {
+    let (doc, def) = wall_and_window();
+    let mut d = Driver::new(doc);
+    d.look_keeping(Camera {
+        eye: DVec3::new(2.0, -9.0, 1.5),
+        target: DVec3::new(2.0, 0.0, 1.5),
+    });
+    d.send(Input::Place { def });
+    d.hover(DVec3::new(0.3, 0.0, 0.5));
+    d.click(DVec3::new(0.3, 0.0, 0.5));
+    d.send(Input::Key { key: Key::Escape });
+    assert_eq!(front_holes(&d), 1);
+    // Copy and paste it further along the wall.
+    d.tool(SELECT);
+    d.click(DVec3::new(0.8, 0.0, 1.0));
+    act(&mut d, "edit.copy");
+    act(&mut d, "edit.paste");
+    d.hover(DVec3::new(1.5, 0.0, 0.5));
+    assert!(d.s.glue_sign().is_some(), "the sign while pasting");
+    d.click(DVec3::new(1.5, 0.0, 0.5));
+    let w = the_window(&d);
+    assert!(d.s.document().assembly().glued_to(w).is_some(), "glued");
+    assert_eq!(front_holes(&d), 2, "its opening is cut");
+    valid(&d);
+    // A Ctrl+Move copy along the wall glues too.
+    d.tool(MOVE);
+    d.click(DVec3::new(2.0, 0.0, 1.0));
+    d.send(Input::CtrlTap);
+    d.hover(DVec3::new(2.5, 0.0, 1.0));
+    d.click(DVec3::new(2.5, 0.0, 1.0));
+    assert_eq!(front_holes(&d), 2, "overlapping: no new opening");
+    undo(&mut d);
+    d.click(DVec3::new(2.0, 0.0, 1.0));
+    d.send(Input::CtrlTap);
+    d.hover(DVec3::new(3.3, 0.0, 1.0));
+    d.click(DVec3::new(3.3, 0.0, 1.0));
+    let w2 = the_window(&d);
+    let asm = d.s.document().assembly();
+    assert!(asm.glued_to(w2).is_some(), "copy glued");
+    assert_eq!(front_holes(&d), 3, "and its opening cut");
+    assert!(
+        asm.root()
+            .instances
+            .keys()
+            .filter(|i| asm.glued_to(**i).is_some())
+            .count()
+            == 3,
+        "the others stay glued"
+    );
+    valid(&d);
+}
+
+/// A wall behind another group does not take glue there: the group in
+/// front hides it (Groups & Components 2, leftovers).
+#[test]
+fn glue_does_not_reach_a_wall_behind_a_group() {
+    use prism_doc::Command;
+    let (mut doc, def) = wall_and_window();
+    // A box group standing in front of the wall's left half.
+    let mut b = Document::new();
+    b.run(Command::Rect {
+        x0: 0.0,
+        y0: -2.0,
+        x1: 2.0,
+        y1: -1.0,
+        z: 0.0,
+    });
+    let f = prism_ops::face_at(b.model(), DVec3::new(1.0, -1.5, 0.0)).unwrap();
+    let up = b.model().face(f).unwrap().plane().unwrap().normal.z > 0.0;
+    b.run(Command::PushPull {
+        face: f,
+        distance: if up { 2.5 } else { -2.5 },
+        new_loop: false,
+    });
+    doc.run(Command::AddGroup {
+        model: b.model().clone(),
+        name: "Crate".into(),
+        at: prism_math::DAffine3::IDENTITY,
+    });
+    let mut d = Driver::new(doc);
+    d.look_keeping(Camera {
+        eye: DVec3::new(2.0, -9.0, 1.5),
+        target: DVec3::new(2.0, 0.0, 1.5),
+    });
+    d.send(Input::Place { def });
+    // Straight through the crate onto the wall behind it: no glue.
+    d.hover(DVec3::new(1.0, 0.0, 1.0));
+    assert!(d.s.glue_sign().is_none(), "the crate hides the wall");
+    // Beside the crate, the wall is in view.
+    d.hover(DVec3::new(3.0, 0.0, 1.0));
+    assert!(d.s.glue_sign().is_some(), "in view: glues");
+}
+
+/// Inside a turned group, the kind of face (vertical here) is judged in
+/// the world: a face level in the group's own axes but upright in the
+/// world takes a window that glues to vertical faces, and the reverse
+/// does not.
+#[test]
+fn glue_judges_a_face_kind_in_the_world_inside_a_turned_group() {
+    use prism_doc::Command;
+    let (doc, def) = wall_and_window();
+    // The wall's model laid on its back (turned a quarter about red)
+    // inside a group: its top (level in the group) faces -y in the world.
+    let wall = {
+        let mut m = Document::new();
+        m.run(Command::Rect {
+            x0: 0.0,
+            y0: 0.0,
+            x1: 4.0,
+            y1: 0.2,
+            z: 0.0,
+        });
+        let f = prism_ops::face_at(m.model(), DVec3::new(2.0, 0.1, 0.0)).unwrap();
+        let up = m.model().face(f).unwrap().plane().unwrap().normal.z > 0.0;
+        m.run(Command::PushPull {
+            face: f,
+            distance: if up { 3.0 } else { -3.0 },
+            new_loop: false,
+        });
+        m.model().clone()
+    };
+    let mut doc = doc;
+    let g = doc.assembly().next_instance();
+    let turn = prism_math::DAffine3::from_rotation_x(std::f64::consts::FRAC_PI_2);
+    doc.run(Command::AddGroup {
+        model: wall,
+        name: "Wall".into(),
+        at: turn,
+    });
+    let mut d = Driver::new(doc);
+    // The old top (z = 3 in the group) is now at y = -3, facing -y.
+    d.look_keeping(Camera {
+        eye: DVec3::new(2.0, -12.0, 0.1),
+        target: DVec3::new(2.0, -3.0, 0.1),
+    });
+    d.s.open_group(g);
+    d.send(Input::Place { def });
+    d.hover(DVec3::new(2.0, -3.0, 0.1));
+    let sign = d.s.glue_sign().expect("upright in the world: it glues");
+    assert!((sign.y + 3.0).abs() < 1e-6, "on the face: {sign}");
+    d.send(Input::Key { key: Key::Escape });
+    // The old front (y = 0 in the group) now faces down: no glue.
+    d.look_keeping(Camera {
+        eye: DVec3::new(2.0, -1.5, -6.0),
+        target: DVec3::new(2.0, -1.5, 0.0),
+    });
+    d.send(Input::Place { def });
+    d.hover(DVec3::new(2.0, -1.5, 0.0));
+    assert!(d.s.glue_sign().is_none(), "level in the world: no glue");
 }
 
 #[test]
