@@ -79,23 +79,26 @@ pub fn round_edges_noted(
     size: f64,
     fillet: bool,
 ) -> Result<(Vec<FaceId>, Option<&'static str>), &'static str> {
-    // Points that are ends of edges now: any of them that no edge uses
-    // after the round (a corner the kernel's round cut off) goes, so it
-    // cannot be snapped to.
-    let used =
-        |m: &Model| -> BTreeSet<VertexId> { m.edges().flat_map(|(_, e)| [e.a, e.b]).collect() };
-    let before = used(model);
+    // Points that no edge uses after the round (a corner the kernel's
+    // round cut off, or a point an in-between step made and a later one
+    // cut away) go, so they cannot be snapped to; points that were loose
+    // before stay.
+    let loose = |m: &Model| -> BTreeSet<VertexId> {
+        let used: BTreeSet<VertexId> = m.edges().flat_map(|(_, e)| [e.a, e.b]).collect();
+        m.vertices()
+            .map(|(id, _)| id)
+            .filter(|id| !used.contains(id))
+            .collect()
+    };
+    let before = loose(model);
     // Counted steps, not time, so the same round always comes out the same
     // (brief 58: a round never freezes the program).
     let (r, ran_out, _) = crate::budget::within(steps_for(edges.len()), || {
         round_edges_budgeted(model, edges, size, fillet)
     });
     if r.is_ok() {
-        let now = used(model);
-        for v in before.difference(&now) {
-            if model.vertices().any(|(id, _)| id == *v) {
-                model.remove_vertex(*v);
-            }
+        for v in loose(model).difference(&before) {
+            model.remove_vertex(*v);
         }
     }
     match r {
@@ -712,7 +715,10 @@ fn round_chamfer_tip(
     size: f64,
     fillet: bool,
 ) -> Option<Vec<FaceId>> {
-    if fillet || edges.len() < 3 {
+    // A tip sticks out only where every edge is an outside one: at the
+    // inner corner of an L (an inside edge meeting outside ones) a plane
+    // through the chamfers' lines cuts away far too much.
+    if fillet || edges.len() < 3 || edges.iter().any(|e| concave(model, *e)) {
         return None;
     }
     let tol = model.tol();

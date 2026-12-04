@@ -1044,3 +1044,55 @@ fn four_chamfers_at_an_apex_meet_in_a_flat_face() {
         }
     }
 }
+
+/// The owner's L-block (2026-12-04): the inside upright edge and the two
+/// top edges that meet it, chamfered at once, come out as the owner draws
+/// them: the upright chamfered first, then the two tops, with a small
+/// facet at the corner. (A plane cutting off the corner, as at a box's
+/// tip, took away 30 times too much here.) No loose points are left.
+#[test]
+fn an_inside_chamfer_and_two_top_ones_meet_as_drawn_in_turn() {
+    let m = l_block();
+    let up = edge(&m, v(1.0, 1.0, 0.0), v(1.0, 1.0, 1.0));
+    let a = edge(&m, v(1.0, 1.0, 1.0), v(1.0, 3.0, 1.0));
+    let b = edge(&m, v(1.0, 1.0, 1.0), v(3.0, 1.0, 1.0));
+    let d = 0.1;
+    let mut once = m.clone();
+    round_edges(&mut once, &[up, a, b].into(), d, false).expect("chamfered");
+    clean(&once);
+    // In turn: the upright edge, then what is left of the two tops.
+    let mut turn = m.clone();
+    round_edges(&mut turn, &[up].into(), d, false).expect("the upright");
+    let tops: BTreeSet<EdgeId> = turn
+        .edges()
+        .filter(|(_, e)| {
+            let (p, q) = (turn.vertex(e.a), turn.vertex(e.b));
+            p.z == 1.0
+                && q.z == 1.0
+                && ((p.x == 1.0 && q.x == 1.0) || (p.y == 1.0 && q.y == 1.0))
+                && p.distance(q) > 1.5
+        })
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(tops.len(), 2);
+    round_edges(&mut turn, &tops, d, false).expect("the tops");
+    // The block less two top chamfers (2 long), plus the inside one (1
+    // high), and the corner's small facet.
+    let after = volume(&once);
+    let by_hand = 5.0 - 2.0 * 2.0 * d * d / 2.0 + d * d / 2.0;
+    assert!((after - by_hand).abs() < 0.2 * d * d, "{after} {by_hand}");
+    assert!((after - volume(&turn)).abs() < 1e-9);
+    assert_eq!(once.faces().count(), turn.faces().count());
+    let points = |w: &Model| {
+        let mut p: Vec<(i64, i64, i64)> = w
+            .vertices()
+            .map(|(_, p)| (p * 1e6).round())
+            .map(|p| (p.x as i64, p.y as i64, p.z as i64))
+            .collect();
+        p.sort();
+        p
+    };
+    assert_eq!(points(&once), points(&turn));
+    let used: BTreeSet<_> = once.edges().flat_map(|(_, e)| [e.a, e.b]).collect();
+    assert_eq!(once.vertices().count(), used.len(), "no loose points");
+}

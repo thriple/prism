@@ -292,3 +292,135 @@ fn step_3_corners() {
         );
     }
 }
+
+/// The edge of `m` lying along the line through `p` and `q` (both ends on
+/// it), the longest: an edge after an earlier round shortened it.
+fn along(m: &Model, p: DVec3, q: DVec3) -> Option<EdgeId> {
+    let d = (q - p).normalize();
+    let on = |x: DVec3| (x - p - d * (x - p).dot(d)).length() < 1e-6;
+    m.edges()
+        .filter(|(_, e)| {
+            matches!(e.curve, prism_geom::Curve::Line) && on(m.vertex(e.a)) && on(m.vertex(e.b))
+        })
+        .max_by(|(_, a), (_, b)| {
+            let la = m.vertex(a.a).distance(m.vertex(a.b));
+            let lb = m.vertex(b.a).distance(m.vertex(b.b));
+            la.total_cmp(&lb)
+        })
+        .map(|(id, _)| id)
+}
+
+/// The owner's order (2026-12-04): the L-block's inside upright edge
+/// chamfered first, then the two inside top edges that meet it; beside it
+/// the three at once. And corner test 2: the wall's base edge next to the
+/// arc rounded after the arc and line, and all three at once.
+#[test]
+#[ignore]
+fn owner_order() {
+    let Some(mut g) = Gpu::new() else {
+        eprintln!("no GPU");
+        return;
+    };
+    let mut l = Model::new();
+    prism_ops::add_polygon(
+        &mut l,
+        &[
+            v(0.0, 0.0, 0.0),
+            v(3.0, 0.0, 0.0),
+            v(3.0, 1.0, 0.0),
+            v(1.0, 1.0, 0.0),
+            v(1.0, 3.0, 0.0),
+            v(0.0, 3.0, 0.0),
+        ],
+    );
+    pull(&mut l, v(0.5, 0.5, 0.0), 1.0);
+    let upright = edge(&l, v(1.0, 1.0, 0.0), v(1.0, 1.0, 1.0));
+    let tops = |m: &Model| -> BTreeSet<EdgeId> {
+        [
+            along(m, v(1.0, 2.0, 1.0), v(1.0, 3.0, 1.0)),
+            along(m, v(2.0, 1.0, 1.0), v(3.0, 1.0, 1.0)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    };
+    let inner = look(v(1.0, 1.0, 1.0), 2.2, 45.0, 35.0);
+    for (fillet, size, tag) in [(false, 0.1, "chamfer"), (true, 0.15, "fillet")] {
+        // In turn: the upright edge, then the two top edges.
+        let first = round(&l, &[upright].into(), size, fillet, "upright first");
+        if let Some(a) = first {
+            let t = tops(&a);
+            eprintln!("top edges found after the first: {}", t.len());
+            if let Some(b) = round(&a, &t, size, fillet, "then the tops") {
+                shoot(
+                    &mut g,
+                    &b,
+                    &format!("6-l-{tag}-in-turn"),
+                    &[("inside", inner)],
+                );
+            }
+        }
+        // All three at once.
+        let mut all = tops(&l);
+        all.insert(upright);
+        if let Some(b) = round(&l, &all, size, fillet, "three at once") {
+            shoot(
+                &mut g,
+                &b,
+                &format!("6-l-{tag}-at-once"),
+                &[("inside", inner)],
+            );
+        }
+    }
+
+    // Corner test 2: the base edge next to the arc.
+    let file = prism_file::read(include_bytes!(
+        "../../prism-tools/tests/data/owner-corner-test-2.prism"
+    ))
+    .expect("the file");
+    let ct = file.assembly.root().model.clone();
+    let arc = ct.edge(EdgeId(58)).expect("the arc").clone();
+    let line = ct.edge(EdgeId(57)).expect("the line").clone();
+    let shared = [line.a, line.b];
+    let far = if shared.contains(&arc.a) {
+        arc.b
+    } else {
+        arc.a
+    };
+    let next: Vec<EdgeId> = ct
+        .edges()
+        .filter(|(id, e)| {
+            *id != EdgeId(58)
+                && (e.a == far || e.b == far)
+                && (ct.vertex(e.a).z - ct.vertex(far).z).abs() < 1e-9
+                && (ct.vertex(e.b).z - ct.vertex(far).z).abs() < 1e-9
+        })
+        .map(|(id, _)| id)
+        .collect();
+    eprintln!("floor edges at the arc's far end: {next:?}");
+    let p = ct.vertex(far);
+    let near = [
+        ("top", look(p, 3.0, -90.0, 75.0)),
+        (
+            "near",
+            look(p + DVec3::new(0.0, 0.0, 0.3), 3.0, -135.0, 40.0),
+        ),
+    ];
+    let run: BTreeSet<EdgeId> = [EdgeId(57), EdgeId(58)].into();
+    let mut picked = run.clone();
+    picked.extend(next.iter().copied());
+    shoot_picked(&mut g, &ct, &picked, "7-corner-test-2-next-picked", &near);
+    if let Some(&n) = next.first() {
+        let e = ct.edge(n).unwrap();
+        let (a, b) = (ct.vertex(e.a), ct.vertex(e.b));
+        if let Some(m) = round(&ct, &run, 0.2, true, "arc and line") {
+            let t: BTreeSet<EdgeId> = along(&m, a, b).into_iter().collect();
+            if let Some(m2) = round(&m, &t, 0.2, true, "then the base edge") {
+                shoot(&mut g, &m2, "7-corner-test-2-next-in-turn", &near);
+            }
+        }
+        if let Some(m) = round(&ct, &picked, 0.2, true, "all three at once") {
+            shoot(&mut g, &m, "7-corner-test-2-next-at-once", &near);
+        }
+    }
+}

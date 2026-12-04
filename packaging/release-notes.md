@@ -42,6 +42,8 @@
 
 **Fixed: small things in groups and hiding.** Select All leaves hidden lines and faces out. Shift with the Eraser hides lines as well as groups. Esc stops placing a component even straight after clicking Place. A selected button (a tab, a filter, what a component glues to) now shows in the accent colour, so it is easy to see which one is on. The components library reads only the files that changed when you refresh it.
 
+**Fixed: chamfering the inside corner of an L-shaped block.** Chamfering the inside upright edge together with the two top edges that meet it cut far too much off the corner. It now comes out as if you had chamfered the upright edge first and then the two top edges, with a small facet at the corner.
+
 **New: a components library.** Window > Components has a Library tab listing the components in the Prism files of your Documents/Prism/Components folder (add more folders in Preferences). Click Place, or drag a picture into the view: a window glues to a wall and cuts its opening just like one of your own. Placing it again reuses the copy already in your model. Right-click a component and choose Save as Component… to add it to your library. A file that does not open is listed greyed with the reason. On the web, Open a File… lists a file's components for the session.
 
 **Fixed: two fillets meeting at a corner along a curve.** Filleting a curved edge (a cove) together with a straight one that meets it at a sharp corner left a small ledge where the straight round stopped short. The two rounds now run on until they meet each other cleanly, as at the corner of a box.
