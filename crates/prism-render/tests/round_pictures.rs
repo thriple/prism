@@ -424,3 +424,37 @@ fn owner_order() {
         }
     }
 }
+
+/// Four chamfers at a lopsided pyramid's tip (2026-12-04): the chamfers'
+/// meeting points are not on one plane, so the tip closes with a fan of
+/// flat facets (DECISIONS #46).
+#[test]
+#[ignore]
+fn lopsided_tip() {
+    let Some(mut g) = Gpu::new() else {
+        eprintln!("no GPU");
+        return;
+    };
+    let mut m = Model::new();
+    let base = [
+        v(0.0, 0.0, 0.0),
+        v(3.0, 0.0, 0.0),
+        v(3.0, 2.0, 0.0),
+        v(0.0, 2.0, 0.0),
+    ];
+    let apex = v(1.0, 0.7, 1.5);
+    for i in 0..4 {
+        prism_ops::add_polygon(&mut m, &[base[(i + 1) % 4], base[i], apex]);
+    }
+    prism_ops::add_polygon(&mut m, &[base[3], base[2], base[1], base[0]]);
+    prism_ops::health::orient(&mut m, None);
+    let slants: BTreeSet<EdgeId> = m
+        .edges()
+        .filter(|(_, e)| m.vertex(e.a) == apex || m.vertex(e.b) == apex)
+        .map(|(id, _)| id)
+        .collect();
+    let tip = look(apex - v(0.0, 0.0, 0.2), 1.4, -60.0, 40.0);
+    if let Some(r) = round(&m, &slants, 0.2, false, "lopsided tip chamfer") {
+        shoot(&mut g, &r, "8-lopsided-tip-chamfer", &[("tip", tip)]);
+    }
+}

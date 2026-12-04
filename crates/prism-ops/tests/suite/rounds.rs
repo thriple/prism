@@ -1096,3 +1096,63 @@ fn an_inside_chamfer_and_two_top_ones_meet_as_drawn_in_turn() {
     let used: BTreeSet<_> = once.edges().flat_map(|(_, e)| [e.a, e.b]).collect();
     assert_eq!(once.vertices().count(), used.len(), "no loose points");
 }
+
+/// Four chamfers at a lopsided pyramid's tip (rectangle base, apex off
+/// centre): the points where the chamfers' lines meet on the four faces
+/// are not on one plane, so the tip is closed by a fan of flat facets,
+/// the faces of their hull that face the tip (DECISIONS #46: chamfers
+/// meet in flat facets, never a curved patch). Every face flat, each
+/// strip `d` in from its edge on both faces.
+#[test]
+fn four_chamfers_at_a_lopsided_tip_meet_in_flat_facets() {
+    let mut py = Model::new();
+    let base = [
+        v(0.0, 0.0, 0.0),
+        v(3.0, 0.0, 0.0),
+        v(3.0, 2.0, 0.0),
+        v(0.0, 2.0, 0.0),
+    ];
+    let apex = v(1.0, 0.7, 1.5);
+    for i in 0..4 {
+        add_polygon(&mut py, &[base[(i + 1) % 4], base[i], apex]);
+    }
+    add_polygon(&mut py, &[base[3], base[2], base[1], base[0]]);
+    health::orient(&mut py, None);
+    let slants: BTreeSet<EdgeId> = py
+        .edges()
+        .filter(|(_, e)| py.vertex(e.a) == apex || py.vertex(e.b) == apex)
+        .map(|(id, _)| id)
+        .collect();
+    for d in [0.05, 0.2] {
+        let mut w = py.clone();
+        round_edges(&mut w, &slants, d, false).unwrap_or_else(|why| panic!("{d}: {why}"));
+        clean(&w);
+        assert!(vertex_at(&w, apex).is_none(), "{d}: the tip is cut off");
+        assert!(w.faces().all(|(_, f)| f.plane().is_some()), "{d}: all flat");
+        // Five faces, four strips, and the facets at the tip.
+        let facets: Vec<_> = w
+            .faces()
+            .filter(|(_, f)| f.outer.iter().all(|x| w.vertex(*x).z > 1.0))
+            .collect();
+        assert_eq!(facets.len(), 2, "{d}: two facets");
+        assert_eq!(w.faces().count(), 5 + 4 + 2, "{d}");
+        // Each facet corner is `d` from both edges of a slanted face.
+        for (_, f) in &facets {
+            for x in &f.outer {
+                let p = w.vertex(*x);
+                let mut dists: Vec<f64> = base
+                    .iter()
+                    .map(|b| {
+                        let u = (*b - apex).normalize();
+                        ((p - apex) - u * (p - apex).dot(u)).length()
+                    })
+                    .collect();
+                dists.sort_by(f64::total_cmp);
+                assert!(
+                    (dists[0] - d).abs() < 1e-9 && (dists[1] - d).abs() < 1e-9,
+                    "{d}: {dists:?}"
+                );
+            }
+        }
+    }
+}

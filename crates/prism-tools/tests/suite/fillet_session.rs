@@ -94,7 +94,7 @@ fn a_drag_too_far_shows_the_largest_round_and_says_why_at_the_cursor() {
     assert!(panel.refused.is_some(), "too large: {}", panel.size);
     assert!(
         !std::ptr::eq(s.display_scene(), s.scene()),
-        "the largest round that can be made shows"
+        "while dragging, the last size that worked stays on screen"
     );
     let warn = prism_view::Style::default().health_many;
     let o = s.overlay();

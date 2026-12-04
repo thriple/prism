@@ -703,12 +703,13 @@ fn round_cornered(
 
 /// Brief 58 step 3: chamfers of every edge at one point (a pyramid's tip,
 /// a box's corner), between flat faces along straight edges, meeting in
-/// one flat facet. On each face the two chamfers' lines meet at a point
-/// `d` in from both edges; the facet is the plane through those points.
-/// The tip beyond the facet is cut off first; then each shortened edge
-/// ends at a plain corner and is chamfered by the rolling round, whose
-/// strip runs out exactly onto the facet. None where the points are not
-/// on one plane or anything else of the solid is near the tip.
+/// flat facets. On each face the two chamfers' lines meet at a point `d`
+/// in from both edges; the facet is the plane through those points, or,
+/// where they are not on one plane, a fan of facets ([`tip_caps`]). The
+/// tip beyond the facets is cut off first; then each shortened edge ends
+/// at a plain corner and is chamfered by the rolling round, whose strip
+/// runs out exactly onto its facet. None where a strip would not end on
+/// one facet or anything else of the solid is near the tip.
 fn round_chamfer_tip(
     model: &mut Model,
     edges: &BTreeSet<EdgeId>,
@@ -745,6 +746,7 @@ fn round_chamfer_tip(
     // On each face at the point: where the two chamfers' lines meet.
     let faces = solid_faces(model, edges).ok()?;
     let mut meets: Vec<DVec3> = Vec::new();
+    let mut on_face: Vec<FaceId> = Vec::new();
     for f in &faces {
         let face = model.face(*f)?;
         let Some(k) = face.outer.iter().position(|x| *x == v) else {
@@ -762,73 +764,87 @@ fn round_chamfer_tip(
             return None;
         }
         meets.push(pv + (a + b) * (size / sin));
+        on_face.push(*f);
     }
     if meets.len() != edges.len() {
         return None;
     }
-    // The facet's plane through those points, facing toward the tip.
+    // The facets: the planes through those points, facing the tip. On one
+    // plane (a box corner, an even pyramid) one facet; otherwise the faces
+    // of their hull that face the tip, a fan of flat facets (DECISIONS
+    // #46), which keeps the tip convex.
+    let caps = tip_caps(&meets, pv, &tol)?;
+    // Each chamfer's strip ends on one facet: the two points on the faces
+    // beside its edge lie on one facet.
+    let edge_faces = model.edge_faces();
+    for e in edges {
+        let fs = edge_faces.get(e)?;
+        let at = |f: FaceId| on_face.iter().position(|x| *x == f).map(|i| meets[i]);
+        let (p, q) = (at(*fs.first()?)?, at(*fs.get(1)?)?);
+        if !caps
+            .iter()
+            .any(|(c, n)| n.dot(p - *c).abs() <= tol.dist && n.dot(q - *c).abs() <= tol.dist)
+        {
+            return None;
+        }
+    }
     let c = meets.iter().fold(DVec3::ZERO, |s, p| s + *p) / meets.len() as f64;
-    let mut normal = DVec3::ZERO;
-    for i in 0..meets.len() {
-        normal += (meets[i] - c).cross(meets[(i + 1) % meets.len()] - c);
-    }
-    let mut normal = normal.normalize_or_zero();
-    if normal == DVec3::ZERO {
-        return None;
-    }
-    if normal.dot(pv - c) < 0.0 {
-        normal = -normal;
-    }
-    if meets.iter().any(|p| normal.dot(*p - c).abs() > tol.dist) {
-        return None;
-    }
-    let height = normal.dot(pv - c);
-    if height <= tol.dist {
-        return None;
-    }
-    // Each edge must cross the facet's plane before its far end.
+    // Each edge must cross every facet's plane before its far end.
     let mut reach: f64 = 0.0;
     for (a, len) in &dirs {
-        let along = height / normal.dot(-*a);
-        if !(along > 0.0 && along < len - tol.dist) {
+        let mut along: f64 = 0.0;
+        for (cc, n) in &caps {
+            let h = n.dot(pv - *cc);
+            if h <= tol.dist || n.dot(-*a) <= 0.0 {
+                return None;
+            }
+            along = along.max(h / n.dot(-*a));
+        }
+        if along >= len - tol.dist {
             return None;
         }
         reach = reach.max((pv + *a * along - c).length());
     }
-    // Nothing else of the solid beyond the plane near the tip.
+    // Nothing else of the solid beyond a facet's plane near the tip.
     let half = 2.0 * reach + size;
-    let near = |p: DVec3| {
-        let q = p - normal * normal.dot(p - c);
-        (q - c).length() <= half * 1.5
-    };
     let solid = alone(model, &faces);
-    if solid
-        .vertices()
-        .any(|(id, p)| id != v && normal.dot(p - c) > -tol.dist && near(p))
-    {
-        return None;
+    for (cc, n) in &caps {
+        let near = |p: DVec3| {
+            let q = p - *n * n.dot(p - *cc);
+            (q - c).length() <= half * 1.5
+        };
+        if solid
+            .vertices()
+            .any(|(id, p)| id != v && n.dot(p - *cc) > -tol.dist && near(p))
+        {
+            return None;
+        }
     }
-    // The tip cut off by a block standing on the facet's plane.
-    let block = {
-        let fr = prism_math::Plane::new(c, normal).frame();
-        let mut m = Model::new();
-        m.set_tol(tol);
-        let at = |x: f64, y: f64| c + fr.u * x + fr.v * y;
-        crate::add_polygon(
-            &mut m,
-            &[
-                at(-half, -half),
-                at(half, -half),
-                at(half, half),
-                at(-half, half),
-            ],
-        );
-        let f = m.faces().next()?.0;
-        let up = m.face(f)?.plane()?.normal.dot(normal);
-        crate::push_pull(&mut m, f, (height + half) * up.signum(), false);
-        crate::boolean::is_solid(&m).then_some(m)?
-    };
-    let cut = crate::boolean::boolean(&solid, &block, crate::boolean::Op::Subtract).ok()?;
+    // The tip cut off by a block standing on each facet's plane.
+    let mut cut = solid.clone();
+    for (cc, normal) in &caps {
+        let h = normal.dot(pv - *cc);
+        let block = {
+            let fr = prism_math::Plane::new(*cc, *normal).frame();
+            let mut m = Model::new();
+            m.set_tol(tol);
+            let at = |x: f64, y: f64| *cc + fr.u * x + fr.v * y;
+            crate::add_polygon(
+                &mut m,
+                &[
+                    at(-half, -half),
+                    at(half, -half),
+                    at(half, half),
+                    at(-half, half),
+                ],
+            );
+            let f = m.faces().next()?.0;
+            let up = m.face(f)?.plane()?.normal.dot(*normal);
+            crate::push_pull(&mut m, f, (h + half) * up.signum(), false);
+            crate::boolean::is_solid(&m).then_some(m)?
+        };
+        cut = crate::boolean::boolean(&cut, &block, crate::boolean::Op::Subtract).ok()?;
+    }
     // The shortened edges, each from the facet along its old line.
     let on_line = |p: DVec3, a: DVec3| ((p - pv) - a * (p - pv).dot(a)).length() <= tol.dist;
     let short: BTreeSet<EdgeId> = cut
@@ -865,7 +881,53 @@ fn round_chamfer_tip(
     for (id, pl) in flat {
         done.edit_face(id, |g| g.surface = prism_geom::Surface::Plane(pl));
     }
+    // Exactly as worked out: each meeting point is a corner of the result.
+    if !meets
+        .iter()
+        .all(|m| done.vertices().any(|(_, p)| tol.same_point(p, *m)))
+    {
+        return None;
+    }
     put_in(model, &faces, &done)
+}
+
+/// The facets that close a tip of chamfers (brief 58 step 3): planes
+/// through the points where the chamfers' lines meet on each face, as
+/// (a point on it, its normal toward the tip `pv`). One plane when the
+/// points lie on one; otherwise each face of their hull that faces the
+/// tip (a fan of flat facets, DECISIONS #46). None for points in a line,
+/// or a hull face that does not face the tip.
+fn tip_caps(meets: &[DVec3], pv: DVec3, tol: &prism_math::Tol) -> Option<Vec<(DVec3, DVec3)>> {
+    let mut caps: Vec<(DVec3, DVec3)> = Vec::new();
+    let n = meets.len();
+    for i in 0..n {
+        for j in i + 1..n {
+            for k in j + 1..n {
+                let (a, b, c) = (meets[i], meets[j], meets[k]);
+                let mut normal = (b - a).cross(c - a).normalize_or_zero();
+                if normal == DVec3::ZERO || tol.parallel(b - a, c - a) {
+                    continue;
+                }
+                if normal.dot(pv - a) < 0.0 {
+                    normal = -normal;
+                }
+                // A hull face: every point on it or on the far side.
+                if meets.iter().any(|m| normal.dot(*m - a) > tol.dist) {
+                    continue;
+                }
+                // One entry per plane.
+                if caps.iter().any(|(p, q)| {
+                    tol.parallel(*q, normal)
+                        && q.dot(normal) > 0.0
+                        && normal.dot(*p - a).abs() <= tol.dist
+                }) {
+                    continue;
+                }
+                caps.push((a, normal));
+            }
+        }
+    }
+    (!caps.is_empty()).then_some(caps)
 }
 
 /// Prism's own rolling-ball round ([`crate::rolling`]): a fillet or

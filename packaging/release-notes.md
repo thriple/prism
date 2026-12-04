@@ -44,6 +44,10 @@
 
 **Fixed: chamfering the inside corner of an L-shaped block.** Chamfering the inside upright edge together with the two top edges that meet it cut far too much off the corner. It now comes out as if you had chamfered the upright edge first and then the two top edges, with a small facet at the corner.
 
+**Changed: Fillet and Chamfer refuse a size that is too big.** A size more than the edges take is no longer made at the largest size that fits. Nothing is made, the edges stay picked, and the label by the handle says why and the most they take; type or drag a size that fits and press Enter.
+
+**Better: chamfers meeting at a lopsided point.** Chamfering every edge at the tip of an uneven pyramid, where the chamfers do not meet on one plane, now closes the tip with a few flat facets instead of being refused after a long wait.
+
 **Changed: Entity Info shows the area's unit.** The area of the selected faces is given in your display unit with its decimals, such as 71.350 m², instead of a bare number.
 
 **New: a components library.** Window > Components has a Library tab listing the components in the Prism files of your Documents/Prism/Components folder (add more folders in Preferences). Click Place, or drag a picture into the view: a window glues to a wall and cuts its opening just like one of your own. Placing it again reuses the copy already in your model. Right-click a component and choose Save as Component… to add it to your library. A file that does not open is listed greyed with the reason. On the web, Open a File… lists a file's components for the session.

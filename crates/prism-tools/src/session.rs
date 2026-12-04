@@ -639,9 +639,9 @@ pub struct Session {
     /// What the previewed round did that the user is told (brief 56 step
     /// 6: mitred, an end cap, a notch closed).
     round_note: Option<&'static str>,
-    /// A size past what the edges take (DECISIONS #45, kind 2): the size
-    /// asked and the largest that works, which the preview shows and Enter
-    /// makes, and why the size asked could not be.
+    /// A size past what the edges take, refused (brief 58 rule 6): the
+    /// size asked, the largest that works (said, so dragging back to it
+    /// works), and why the size asked could not be.
     round_clamped: Option<(f64, f64, &'static str)>,
     /// The largest size that works for a target, kept while the size asked
     /// stays past it: (document revision, target, fillet, size, model).

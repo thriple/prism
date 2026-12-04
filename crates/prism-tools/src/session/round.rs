@@ -30,10 +30,6 @@ use super::{Event, Input, Session, pick};
 pub const FILLET: &str = "tool.fillet";
 
 const HOW: &str = "Click edges to collect them (a line in pieces as a whole) · double-click a face for all its edges · drag from an edge or type to set the size · Enter rounds them · Ctrl swaps fillet and chamfer";
-/// Said when a size past what the edges take is shown as the largest
-/// that works (DECISIONS #45, kind 2).
-const CLAMPED: &str =
-    "That size is more than these edges take: the largest that works is shown, and Enter makes it.";
 /// Said when no size fits the edges on its own (curved edges only).
 const NEED_SIZE: &str = "Type a size for these edges (curved edges have no size of their own)";
 const HOW_FEATURE: &str = "Drag the square handle or type a size + Enter to change the selected fillet or chamfer · click an edge to round more · Esc deselects";
@@ -544,7 +540,11 @@ impl Session {
             // While dragging, the reason is said at the cursor already.
             let text = match (self.round_refused, self.round_clamped) {
                 (Some(_), Some((_, made, why))) if !held => {
-                    format!("{kind} {}", clamp_text(why, &self.number.show(made)))
+                    format!(
+                        "{kind} {}: {}",
+                        self.number.show(size),
+                        clamp_text(why, &self.number.show(made))
+                    )
                 }
                 (_, Some(_)) => format!("{kind} {}", self.number.show(size)),
                 (Some(why), None) if !held => format!(
@@ -612,12 +612,8 @@ impl Session {
 
     /// Round `t` now (a click, or Enter on the selection).
     fn round_go(&mut self, t: Target, fillet: bool) {
-        // A size past what the edges take makes the largest that works.
-        if let Some((asked, made, _)) = self.round_clamped
-            && self.round_size == Some(asked)
-        {
-            self.round_size = Some(made);
-        }
+        // A size past what the edges take is refused: nothing is made, the
+        // edges stay picked and the reason is said (brief 58 rule 6).
         // The click's own result replaces the preview.
         self.round_clear();
         let from_selection = matches!(t, Target::Edges(_)) && !self.selection.is_empty();
@@ -880,11 +876,12 @@ fn clampable(why: &str) -> bool {
         || why == prism_ops::round::TOO_WIDE
 }
 
-/// Said when the largest size that works is made instead of the one asked.
-pub(super) fn clamp_text(why: &str, made: &str) -> String {
+/// Said when a size is more than the edges take: why, and the most they
+/// take, so dragging back to it works.
+pub(super) fn clamp_text(why: &str, most: &str) -> String {
     let why = why.strip_prefix("Refused: ").unwrap_or(why);
     format!(
-        "made at {made}, the most these edges take ({})",
+        "too big: {}; the most these edges take is {most}",
         why.trim_end_matches('.')
     )
 }
@@ -956,7 +953,8 @@ pub(super) struct Outcome {
     /// None: nothing hovered. Else the model to show and the warning that
     /// goes with it (empty for none), or why there is nothing to show.
     built: Option<Result<(&'static str, prism_topo::Model), &'static str>>,
-    /// A size past what the edges take: asked, made, and why.
+    /// A size past what the edges take: asked, the most they take, and
+    /// why it was refused.
     clamped: Option<(f64, f64, &'static str)>,
     /// What a round of many edges did that the user is told.
     note: Option<&'static str>,
@@ -976,9 +974,10 @@ impl Outcome {
     }
 
     /// Round `target` of `m` at `size` (None fits it). Past what the edges
-    /// take, the largest size that works is built and shown, and says so
-    /// (DECISIONS #45, kind 2). `at` is the smallest size tried and the
-    /// document's revision.
+    /// take, nothing is shown and it says why, with the largest size that
+    /// works (brief 58 rule 6, DECISIONS #45 as changed 2026-12-01: refused,
+    /// not clamped; the edges stay picked). `at` is the smallest size
+    /// tried and the document's revision.
     fn work_out(
         m: &prism_topo::Model,
         target: Option<Target>,
@@ -989,31 +988,23 @@ impl Outcome {
         collected: bool,
     ) -> Outcome {
         let built = target.as_ref().map(|t| command_for(m, t, fillet, size));
-        let clamped = match (&built, &target, size) {
+        let most = match (&built, &target, size) {
             (Some(Err(why)), Some(t), Some(asked)) if clampable(why) => {
-                largest_in(m, t, fillet, asked, at, &mut cache)
-                    .map(|(made, rounded)| (*why, asked, made, rounded))
+                largest_in(m, t, fillet, asked, at, &mut cache).map(|(most, _)| (asked, most, *why))
             }
             _ => None,
         };
         let mut note = None;
-        let mut clamp = None;
-        let built = match clamped {
-            Some((why, asked, made, rounded)) => {
-                clamp = Some((asked, made, why));
-                Some(Ok((CLAMPED, rounded)))
-            }
-            None => built.map(|b| {
-                b.map(|c| {
-                    let (rounded, n) = applied_noted(m, &c);
-                    note = n;
-                    ("", rounded)
-                })
-            }),
-        };
+        let built = built.map(|b| {
+            b.map(|c| {
+                let (rounded, n) = applied_noted(m, &c);
+                note = n;
+                ("", rounded)
+            })
+        });
         Outcome {
             built,
-            clamped: clamp,
+            clamped: most,
             note,
             cache,
             collected,

@@ -3440,12 +3440,12 @@ fn the_fillet_preview_is_built_beside_the_window() {
     let job = d.s.take_preview_job().expect("a job");
     assert!(d.s.preview_done(job.run()));
     assert_eq!(shown(&d), real + 1, "the round shows when it lands");
-    // Too big: the largest that works shows, with its text, when it lands.
+    // Too big: refused when it lands, nothing shown (brief 58 rule 6).
     d.s.round_text("5");
     let job = d.s.take_preview_job().expect("a job");
-    assert!(d.s.preview_done(job.run()));
-    assert!(d.s.hint().contains("largest that works"), "{}", d.s.hint());
+    d.s.preview_done(job.run());
     assert!(d.s.round_panel().unwrap().refused.is_some());
+    assert_eq!(shown(&d), real, "nothing shown");
     // Leaving the tool while one is being built: it never shows.
     d.s.round_input(RoundOp::Fillet(false));
     let job = d.s.take_preview_job().expect("a job");
@@ -3506,11 +3506,10 @@ fn the_fillet_window_previews_and_changes_the_last_round() {
     d.s.round_input(RoundOp::Fillet(false));
     assert_eq!(curved(&d), 0, "the window chose chamfer");
     d.s.round_input(RoundOp::Fillet(true));
-    // Too big a size: the largest that works is previewed, and says so
-    // (DECISIONS #45, kind 2; it used to show nothing).
+    // Too big a size: refused, nothing previewed (brief 58 rule 6,
+    // DECISIONS #45 as changed 2026-12-01; it was clamped before).
     d.s.round_text("5");
-    assert_eq!(shown(&d), real + 1, "the largest round shows");
-    assert!(d.s.hint().contains("largest that works"), "{}", d.s.hint());
+    assert_eq!(shown(&d), real, "nothing shown");
     assert!(d.s.round_panel().unwrap().refused.is_some());
     // Back to fitting each edge, then click and Enter.
     d.s.round_text("");
@@ -11622,36 +11621,48 @@ fn collected_edges_have_a_size_handle_to_drag() {
     assert!((got - want).abs() < 1e-3, "{got} {want}");
 }
 
-/// A size more than the edges take builds the largest that works, says
-/// so by the handle in orange, and Enter makes that (DECISIONS #45, kind
-/// 2: "as far as it goes"; owner: "the user needs choices more than
-/// limits").
+/// A size more than the edges take is refused, and the tool stays live
+/// (brief 58 rule 6; DECISIONS #45 as changed by the owner 2026-12-01,
+/// replacing "the largest that works is made"): nothing is shown or made,
+/// the edge stays picked, the label by the handle says why and the most
+/// the edges take, and a size that fits is then made without picking the
+/// edge again.
 #[test]
-fn a_size_too_large_makes_the_largest_that_works() {
+fn a_size_too_large_is_refused_and_the_tool_stays_live() {
     use prism_tools::session::RoundOp;
     let mut d = box_for_rounding();
     d.click(DVec3::new(1.0, 0.0, 2.0));
+    let picked = d.s.selection().edges.clone();
+    assert_eq!(picked.len(), 1);
     d.s.round_input(RoundOp::Size(Some(5.0)));
     assert!(
-        !std::ptr::eq(d.s.display_scene(), d.s.scene()),
-        "a round is shown"
+        std::ptr::eq(d.s.display_scene(), d.s.scene()),
+        "nothing is shown"
     );
     let warn = d.s.style.health_many;
-    assert!(
+    let label =
         d.s.overlay()
             .labels
             .iter()
-            .any(|l| l.color == warn && l.text.contains("the most these edges take")),
-        "{:?}",
-        d.s.overlay().labels
-    );
+            .find(|l| l.color == warn && l.text.contains("the most these edges take"))
+            .map(|l| l.text.clone())
+            .unwrap_or_else(|| panic!("{:?}", d.s.overlay().labels));
+    // The most it takes, as the label says: the box is 2 m, so nearly all
+    // of a face, not more.
+    let most: f64 =
+        d.s.number
+            .length(label.rsplit("take is ").next().expect("a size").trim())
+            .expect("a size");
+    assert!(most > 1.5 && most < 2.0, "{label}");
     let log = d.s.document().log().count();
     d.send(Input::Key { key: Key::Enter });
+    assert_eq!(d.s.document().log().count(), log, "nothing made");
+    assert_eq!(d.s.selection().edges, picked, "the edge stays picked");
+    // Back to a size that fits: made, without picking the edge again.
+    let r = 0.5;
+    d.s.round_input(RoundOp::Size(Some(r)));
+    d.send(Input::Key { key: Key::Enter });
     assert_eq!(d.s.document().log().count(), log + 1, "made");
-    let made = d.s.round_panel().expect("the tool").size;
-    let r: f64 = d.s.number.length(&made).expect("a size");
-    // The box is 2 m: the round can take nearly all of a face, not more.
-    assert!(r > 1.5 && r < 2.0, "{r}");
     let want = 8.0 - r * r * (1.0 - std::f64::consts::FRAC_PI_4) * 2.0;
     assert!((model_volume(d.s.model()) - want).abs() < 1e-3);
 }
