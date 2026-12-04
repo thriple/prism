@@ -620,8 +620,9 @@ fn info(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<PanelOp>) {
                 faces,
                 edges,
                 points,
-                area,
+                area_text,
                 materials,
+                ..
             }) => {
                 p.name_edit = None;
                 let line = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
@@ -636,7 +637,7 @@ fn info(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<PanelOp>) {
                 );
                 if *faces > 0 {
                     ui.label(
-                        RichText::new(format!("Area {area:.4}"))
+                        RichText::new(format!("Area {area_text}"))
                             .font(theme::mono())
                             .color(color::MUTED),
                     );

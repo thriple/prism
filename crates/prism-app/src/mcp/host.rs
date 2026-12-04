@@ -347,6 +347,7 @@ impl AppHost<'_> {
                 points,
                 area,
                 materials,
+                ..
             } => json!({
                 "groups": groups,
                 "faces": faces,

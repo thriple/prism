@@ -9011,6 +9011,26 @@ fn with_several_groups_the_inspector_shows_mixed_values_and_edits_all() {
     assert!(group_min(&d, a).y.abs() < 1e-9);
 }
 
+/// Entity Info gives the selected faces' area with its unit, in the
+/// model's display unit (owner, 2026-12-04: it showed a bare number).
+#[test]
+fn entity_info_gives_the_area_with_its_unit() {
+    let mut d = Driver::empty();
+    rect_on_ground(&mut d, 0.0, 0.0, 2.0, 2.0);
+    d.tool(SELECT);
+    d.click(DVec3::new(1.0, 1.0, 0.0));
+    let text = |d: &Driver| match d.s.entity_info() {
+        EntityInfo::Geometry { area_text, .. } => area_text,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(text(&d), "4.000 m²");
+    d.s.set_units(prism_math::DisplayUnits {
+        length: prism_math::LengthUnit::Centimetres,
+        decimals: 1,
+    });
+    assert_eq!(text(&d), "40000.0 cm²");
+}
+
 #[test]
 fn the_inspector_describes_selected_faces() {
     let mut d = Driver::empty();

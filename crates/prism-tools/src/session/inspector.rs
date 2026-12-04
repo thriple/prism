@@ -545,7 +545,7 @@ impl Session {
     }
 
     /// An area in the document's unit squared.
-    fn area_text(&self, a: f64) -> String {
+    pub(crate) fn area_text(&self, a: f64) -> String {
         let u = self.number.units;
         let unit = match u.length {
             prism_math::LengthUnit::Millimetres => "mm²",

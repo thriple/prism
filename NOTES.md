@@ -5758,5 +5758,6 @@ Brief: `docs/briefs/62-groups-and-components-2.md` (written 2026-12-03). Default
   - Rounds made in turn also left behind loose points (no edges) that an in-between step had made; a round now removes every point it leaves without edges, unless it was loose before.
   - Corner test 2, the wall's base edge next to the arc: picked together with the arc and line, the round carries on smoothly through the 0.85° crease (picture `docs/briefs/corner-test-2-base-edge.png`). Rounded afterwards, on its own, it is refused ("too big ... runs into a round next to it"): Prism cannot yet run a new round into the end of an earlier one. Left over; asked the owner whether it matters.
   - The pictures come from the ignored test `owner_order` in `crates/prism-render/tests/round_pictures.rs`.
+- **Entity Info shows the area's unit (owner, 2026-12-04):** it printed a bare number in square metres ("Area 71.3495"); it now uses the display unit and decimals, as the Inspector does ("Area 71.350 m²"). Test `entity_info_gives_the_area_with_its_unit`. Feet and inches show square inches, as before in the Inspector.
 - **PLAN 6.0 has an "In a release" column** (owner, 2026-12-03): the first numbered build with each chunk; update it with every release.
 

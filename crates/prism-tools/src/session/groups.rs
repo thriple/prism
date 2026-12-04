@@ -810,12 +810,14 @@ impl Session {
             };
         }
         let m = self.work_model();
+        let area: f64 = self.selection.faces.iter().map(|f| m.face_area(*f)).sum();
         EntityInfo::Geometry {
             groups: self.groups.len(),
             faces: self.selection.faces.len(),
             edges: self.selection.edges.len(),
             points: self.selection.vertices.len(),
-            area: self.selection.faces.iter().map(|f| m.face_area(*f)).sum(),
+            area,
+            area_text: self.area_text(area),
             materials: self.selection_materials(),
         }
     }
@@ -1529,6 +1531,8 @@ pub enum EntityInfo {
         edges: usize,
         points: usize,
         area: f64,
+        /// The area in the display unit, with its unit ("71.350 m²").
+        area_text: String,
         /// The selected faces' front and back materials ("Several" when
         /// they differ); None with no face selected.
         materials: Option<(String, String)>,
