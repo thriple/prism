@@ -981,7 +981,17 @@ impl AppHost<'_> {
         }))
     }
 
+    /// Each step is done before the next and before the answer: previews
+    /// and a Fillet's Enter are made at once, not beside the window.
     fn use_tool(&mut self, args: &Value) -> Result<Value, String> {
+        let background = self.viewport.session.background_previews();
+        self.viewport.session.set_background_previews(false);
+        let r = self.use_tool_steps(args);
+        self.viewport.session.set_background_previews(background);
+        r
+    }
+
+    fn use_tool_steps(&mut self, args: &Value) -> Result<Value, String> {
         if let Some(tool) = args.get("tool").and_then(Value::as_str) {
             let is_tool = self
                 .chrome

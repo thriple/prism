@@ -261,7 +261,7 @@ impl Session {
     }
 
     /// Whether preview jobs run beside the window.
-    pub(super) fn background_previews(&self) -> bool {
+    pub fn background_previews(&self) -> bool {
         self.previews.background
     }
 
