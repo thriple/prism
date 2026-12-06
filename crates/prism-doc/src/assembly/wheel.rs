@@ -77,9 +77,13 @@ impl Assembly {
     pub fn make_wheel(&mut self, ctx: DefId, tread: InstanceId) -> Option<InstanceId> {
         let inst = *self.def(ctx)?.instances.get(&tread)?;
         let tdef = inst.def;
+        let name = self.free_name("Wheel");
+        // The tread is packed with the wheel: a component named after it
+        // (not starting with "Wheel", which game scripts may look for),
+        // kept when its instance is deleted.
         if !self.def(tdef)?.is_component() {
-            let name = self.free_name("Tread");
-            self.def_mut_live(tdef)?.name = Some(name);
+            let tname = self.free_name(&format!("Tread of {name}"));
+            self.def_mut_live(tdef)?.name = Some(tname);
         }
         let flat = self.def_flattened(tdef)?;
         let (lo, hi) = flat.bbox()?;
@@ -95,7 +99,6 @@ impl Assembly {
         });
         let spec = Wheel::new(Some(tdef));
         let up = whi.z + ABOVE_TREAD + spec.tire.radius;
-        let name = self.free_name("Wheel");
         let def = self.new_def(Definition {
             model: Model::new(),
             name: Some(name),

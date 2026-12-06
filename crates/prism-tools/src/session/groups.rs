@@ -590,6 +590,14 @@ impl Session {
             .collect()
     }
 
+    /// The name of the wheel that uses component `def` as its tread.
+    pub fn tread_of(&self, def: prism_doc::DefId) -> Option<String> {
+        let asm = self.doc.assembly();
+        asm.defs()
+            .find(|(_, d)| d.wheel.as_ref().is_some_and(|w| w.tread == Some(def)))
+            .and_then(|(_, d)| d.name.clone())
+    }
+
     /// A component's geometry and everything inside it, in its own axes
     /// (the Components window's picture).
     pub fn component_model(&self, def: prism_doc::DefId) -> Option<prism_topo::Model> {
@@ -635,6 +643,24 @@ impl Session {
             def,
             name: name.to_owned(),
         })
+    }
+
+    /// Delete Component (the Components window's right-click): it and
+    /// every instance of it go, in one undo step. An open group inside one
+    /// of its instances is closed first. A wheel's tread only leaves the
+    /// list; the wheel keeps it.
+    pub fn delete_component(&mut self, def: prism_doc::DefId) -> bool {
+        let asm = self.doc.assembly();
+        let inside = self.ctx.iter().position(|i| {
+            asm.find_instance(*i)
+                .is_some_and(|(_, inst)| inst.def == def)
+        });
+        if let Some(k) = inside {
+            while self.ctx.len() > k && self.close_group() {}
+        }
+        self.cancel();
+        self.set_groups(BTreeSet::new());
+        self.run(Command::DeleteComponent { def })
     }
 
     // ---------- panels (part 3) ----------

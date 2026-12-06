@@ -286,6 +286,11 @@ pub enum Command {
         def: DefId,
         name: String,
     },
+    /// Delete a component and every instance of it (the Components
+    /// window's right-click).
+    DeleteComponent {
+        def: DefId,
+    },
     /// Hide or show instances (anywhere: instance ids are unique).
     SetHidden {
         instances: BTreeSet<InstanceId>,
@@ -921,6 +926,7 @@ impl Command {
             Command::ChangeAxes { .. } => "Change Axes",
             Command::ChangeModelAxes { .. } => "Change Model Axes",
             Command::Rename { .. } | Command::RenameTag { .. } => "Rename",
+            Command::DeleteComponent { .. } => "Delete Component",
             Command::SetHidden { hidden: true, .. } => "Hide",
             Command::SetHidden { .. } => "Unhide",
             Command::NameInstance { .. } => "Name",
@@ -1530,6 +1536,9 @@ impl Command {
             Command::Rename { def, name } => {
                 asm.rename(*def, name);
             }
+            Command::DeleteComponent { def } => {
+                asm.delete_component(*def);
+            }
             Command::SetHidden { instances, hidden } => asm.set_hidden(instances, *hidden),
             Command::NameInstance { instance, name } => asm.set_name(*instance, name),
             Command::AddTag { name } => {
@@ -2040,6 +2049,7 @@ impl Command {
             | Command::ChangeAxes { .. }
             | Command::ChangeModelAxes { .. }
             | Command::Rename { .. }
+            | Command::DeleteComponent { .. }
             | Command::SetHidden { .. }
             | Command::NameInstance { .. }
             | Command::AddTag { .. }

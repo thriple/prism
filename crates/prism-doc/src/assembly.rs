@@ -1915,10 +1915,68 @@ impl Assembly {
         }
     }
 
-    /// Drop definitions no instance reaches.
+    /// Delete Component (the Components window): every instance of the
+    /// component `def` goes, wherever it is, and the component with it.
+    /// One a wheel uses as its tread only leaves the list: the wheel keeps
+    /// it, packed inside, until the wheel goes too. False if `def` is no
+    /// component.
+    pub fn delete_component(&mut self, def: DefId) -> bool {
+        if def == ROOT || !self.def(def).is_some_and(Definition::is_component) {
+            return false;
+        }
+        let users: Vec<DefId> = self
+            .defs
+            .iter()
+            .filter(|(_, d)| d.instances.values().any(|i| i.def == def))
+            .map(|(id, _)| *id)
+            .collect();
+        for u in users {
+            if let Some(d) = self.def_mut_live(u) {
+                d.instances.retain(|_, i| i.def != def);
+            }
+        }
+        if self.is_tread(def) {
+            if let Some(d) = self.def_mut_live(def) {
+                d.name = None;
+            }
+        } else {
+            self.defs.remove(&def);
+        }
+        self.prune();
+        true
+    }
+
+    /// Whether a wheel uses `def` as its tread.
+    pub fn is_tread(&self, def: DefId) -> bool {
+        self.defs
+            .values()
+            .any(|d| d.wheel.as_ref().is_some_and(|w| w.tread == Some(def)))
+    }
+
+    /// Drop definitions nothing keeps. Components stay, placed or not: the
+    /// Components window lists them until Delete Component (owner,
+    /// 2026-12-06: "Components are like a library that builds up for that
+    /// save-file"). A wheel keeps its tread. A group no instance reaches
+    /// goes, with whatever only it reached.
     fn prune(&mut self) {
         let mut reached: BTreeSet<DefId> = [ROOT].into();
         let mut stack = vec![ROOT];
+        let kept: Vec<DefId> = self
+            .defs
+            .iter()
+            .filter(|(_, d)| d.is_component())
+            .map(|(id, _)| *id)
+            .chain(
+                self.defs
+                    .values()
+                    .filter_map(|d| d.wheel.as_ref().and_then(|w| w.tread)),
+            )
+            .collect();
+        for d in kept {
+            if self.defs.contains_key(&d) && reached.insert(d) {
+                stack.push(d);
+            }
+        }
         while let Some(d) = stack.pop() {
             if let Some(def) = self.def(d) {
                 for inst in def.instances.values() {

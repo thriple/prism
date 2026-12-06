@@ -401,3 +401,87 @@ fn the_game_export_writes_the_low_poly_tire_with_its_normal_map() {
         "hinge"
     );
 }
+
+/// Owner, 2026-12-06: deleting the tread from the scene once the wheel is
+/// finished keeps the wheel's tread, and the tread stays in the
+/// Components window, named after its wheel.
+#[test]
+fn deleting_the_tread_keeps_it_in_the_wheel_and_the_components() {
+    let (mut d, t) = tread();
+    assert!(d.run(Command::MakeWheel { tread: t }));
+    let (_, def) = the_wheel(&d);
+    let tdef = d.assembly().root().instances[&t].def;
+    let pitches = inside(&d, def).2;
+    assert!(d.run(Command::EraseInstances {
+        instances: [t].into(),
+    }));
+    let asm = d.assembly();
+    assert_eq!(inside(&d, def).2, pitches, "the wheel keeps its tread");
+    assert_eq!(asm.wheel(def).unwrap().built.note, None);
+    let names: Vec<&str> = asm.components().into_iter().map(|(_, n)| n).collect();
+    assert_eq!(names, ["Tread of Wheel", "Wheel"], "both listed");
+    assert_eq!(asm.uses(tdef), 0);
+}
+
+/// Components are a library that builds up for the file: deleting the
+/// last instance keeps the component; Delete Component removes it and
+/// every instance, in one undo step.
+#[test]
+fn a_component_stays_until_deleted_from_the_components_window() {
+    let (mut d, t) = tread();
+    assert!(d.run(Command::MakeWheel { tread: t }));
+    let (w, def) = the_wheel(&d);
+    assert!(d.run(Command::EraseInstances {
+        instances: [w].into(),
+    }));
+    assert!(d.assembly().def(def).is_some(), "kept, with no instance");
+    assert!(d.run(Command::AddInstance {
+        def,
+        at: prism_math::DAffine3::IDENTITY,
+    }));
+    assert!(d.run(Command::AddInstance {
+        def,
+        at: prism_math::DAffine3::from_translation(DVec3::X * 3.0),
+    }));
+    assert_eq!(d.assembly().uses(def), 2);
+    let steps = d.log().count();
+    assert!(d.run(Command::DeleteComponent { def }));
+    assert_eq!(d.log().count(), steps + 1, "one undo step");
+    let asm = d.assembly();
+    assert!(asm.def(def).is_none() && asm.uses(def) == 0);
+    assert!(
+        asm.def(ROOT)
+            .unwrap()
+            .instances
+            .values()
+            .all(|i| i.def != def)
+    );
+    // The tread, with no wheel left to keep it, is still a component.
+    let tdef = asm.root().instances[&t].def;
+    assert!(asm.def(tdef).unwrap().is_component());
+    assert!(d.undo());
+    assert_eq!(d.assembly().uses(def), 2, "undo brings them back");
+}
+
+/// Delete Component on the tread a wheel uses: it leaves the list and the
+/// scene, and the wheel keeps it packed inside; the wheel deleted too, it
+/// is gone for good.
+#[test]
+fn deleting_a_wheels_tread_component_leaves_the_wheel_whole() {
+    let (mut d, t) = tread();
+    assert!(d.run(Command::MakeWheel { tread: t }));
+    let (_, def) = the_wheel(&d);
+    let tdef = d.assembly().root().instances[&t].def;
+    let pitches = inside(&d, def).2;
+    assert!(d.run(Command::DeleteComponent { def: tdef }));
+    let asm = d.assembly();
+    assert!(
+        asm.components().iter().all(|(id, _)| *id != tdef),
+        "off the list"
+    );
+    assert!(asm.root().instances.get(&t).is_none(), "out of the scene");
+    assert!(asm.def(tdef).is_some(), "kept for the wheel");
+    assert_eq!(inside(&d, def).2, pitches);
+    assert!(d.run(Command::DeleteComponent { def }));
+    assert!(d.assembly().def(tdef).is_none(), "gone with its wheel");
+}

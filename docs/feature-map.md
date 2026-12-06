@@ -91,16 +91,16 @@ Done since and left out: the camera items (Everyday Commands), Intersect within 
 | A Push/Pull drag on a lofted (NURBS) face runs at about 7 fps: each move redoes the pull and re-tessellates every trimmed NURBS face. Cache tessellation per face, skip an unchanged distance, coarser preview while dragging (NOTES "Other leads from replaying the owner's recordings", session 9) | Performance & Scale |
 | GPU instancing, one draw per component definition (Groups & Components 2) | Performance & Scale |
 | Kernel calls and Validate off the interface thread (DECISIONS #39; Solids & CAD 1 and 3c) | Performance & Scale |
-| Loops that touch themselves at one corner ("pinched"), and the property test's rare failures (Core Model, the solid rule) | Drawing & Edit Polish |
-| The coplanar and solid rules after Offset, Import, Move, Rotate and Scale; an opening an edit did not close (Push/Pull edge by edge, the solid rule) | Drawing & Edit Polish |
-| The Eraser can step over an edge on a fast drag; Shift to hide in the Eraser (Edit Tools 1) | Drawing & Edit Polish |
-| Guides: select, move and delete them; Move and Rotate take them along (Edit Tools 2) | Drawing & Edit Polish |
+| Loops that touch themselves at one corner ("pinched"), and the property test's rare failures (Core Model, the solid rule) | Solids & CAD (moved 2026-12-06) |
+| The coplanar and solid rules after Offset, Import, Move, Rotate and Scale; an opening an edit did not close (Push/Pull edge by edge, the solid rule) | Solids & CAD (moved 2026-12-06) |
+| The Eraser can step over an edge on a fast drag (Edit Tools 1; Shift to hide is done, brief 62) | Drawing & Edit Polish |
+| Guides: select and delete them (the Eraser already erases them); Move and Rotate take them along (Edit Tools 2) | Drawing & Edit Polish |
 | Offset of edge chains; Tape Measure's "type a length to resize the model" (Edit Tools 2) | Drawing & Edit Polish |
-| Retyping the previous segment while a line chains; measurement-box arithmetic and `[x,y,z]` / `<dx,dy,dz>` (Inference & Drawing) | Drawing & Edit Polish |
-| Smart Guides: equal sizes, chains of more than two, Rotate and Scale, hidden behind faces, overlapping labels, settings in View Settings (Everyday Commands 4) | Drawing & Edit Polish |
-| Angle Guides for curved edges and in Move, Line and Scale (Angle Guides) | Drawing & Edit Polish |
-| Typed values in the Axes tool (Group Axes); Freehand's Shift for a 3D stroke (Everyday Commands 3) | Drawing & Edit Polish |
-| A curve that crosses itself is cut there; a midpoint snap on a spline (Freeform NURBS 1) | Drawing & Edit Polish |
+| Retyping the previous segment while a line chains; measurement-box arithmetic (the parser is built) and `[x,y,z]` / `<dx,dy,dz>`; a bare number in the document's unit (Inference & Drawing, Inspector & Features 1) | Drawing & Edit Polish |
+| Smart Guides: equal sizes, chains of more than two, Rotate and Scale, hidden behind faces, overlapping labels, settings in View Settings (Everyday Commands 4) | Input & Feel (moved 2026-12-06) |
+| Angle Guides for curved edges and in Move, Line and Scale (Angle Guides) | Input & Feel (moved 2026-12-06) |
+| Typed values in the Axes tool (Group Axes; Freehand's Shift for a 3D stroke is done) | Drawing & Edit Polish |
+| A midpoint snap on a spline (Freeform NURBS 1; a curve that crosses itself is cut there since 2026-11-13) | Drawing & Edit Polish |
 | Edit tools on a closed group say "double-click the group to open it" (the Fillet window) | Tool Pass |
 | Explode selects what it exploded; arrays (x3, /4) of groups; the Eraser drags over closed groups (Groups & Components 1) | Groups & Components 2 |
 | The Components window places new instances; the Outliner drags rows, searches and filters; hiding loose faces and edges (Groups & Components 2 and 3) | Groups & Components 2 |

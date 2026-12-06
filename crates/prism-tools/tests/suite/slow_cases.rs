@@ -268,3 +268,84 @@ fn scene_detail_breakdown() {
         );
     }
 }
+
+/// A tread of `n` × `n` blocks on a base, as a group (about 6 n² faces).
+fn tread_doc(n: i32) -> (Document, prism_doc::InstanceId) {
+    let mut m = prism_topo::Model::new();
+    let (w, l) = (0.6, 1.2);
+    let a = prism_ops::sticky::add_rect(&mut m, 0.0, 0.0, w, l, 0.0);
+    prism_ops::push_pull(&mut m, a.faces[0], 0.01, false);
+    let (bw, bl) = (w / f64::from(n), l / f64::from(n));
+    for i in 0..n {
+        for j in 0..n {
+            let x = f64::from(i) * bw + bw * 0.2;
+            let y = f64::from(j) * bl + bl * 0.2;
+            let r = prism_ops::sticky::add_rect(&mut m, x, y, x + bw * 0.6, y + bl * 0.6, 0.01);
+            if let Some(f) = r.faces.first() {
+                prism_ops::push_pull(&mut m, *f, 0.008, false);
+            }
+        }
+    }
+    // A box to pull, away from the wheels, drawn loose at the top level.
+    let mut root = prism_topo::Model::new();
+    let r = prism_ops::sticky::add_rect(&mut root, 5.0, 5.0, 6.0, 6.0, 0.0);
+    prism_ops::push_pull(&mut root, r.faces[0], 1.0, false);
+    let mut d = Document::with_model(root);
+    d.run(prism_doc::Command::AddGroup {
+        model: m,
+        name: "Tread".into(),
+        at: prism_math::DAffine3::IDENTITY,
+    });
+    let t = *d
+        .assembly()
+        .root()
+        .instances
+        .keys()
+        .next()
+        .expect("the tread");
+    assert!(d.assembly().root().model.face_count() == 6);
+    (d, t)
+}
+
+/// Owner, 2026-12-06: with two treaded wheels in the scene, even drawing
+/// a box is slow. How long an edit and a Push/Pull drag take, with and
+/// without the wheels.
+#[test]
+#[ignore = "prints timings"]
+fn wheels_in_the_scene() {
+    for wheels in [0, 2] {
+        let (mut doc, t) = tread_doc(20);
+        for _ in 0..wheels {
+            assert!(doc.run(prism_doc::Command::MakeWheel { tread: t }));
+        }
+        let cam = Camera {
+            eye: DVec3::new(5.5, -2.0, 6.0),
+            target: DVec3::new(5.5, 5.5, 0.5),
+        };
+        let t0 = Instant::now();
+        let mut d = Timed::new(doc, Some(cam));
+        let open = t0.elapsed().as_secs_f64() * 1e3;
+        let s = d.s.scene();
+        println!(
+            "\n== {wheels} wheels: {} faces, {} triangles drawn; opened in {open:.0} ms",
+            s.faces.len(),
+            s.mesh.indices.len() / 3
+        );
+        let mut hover = Vec::new();
+        d.send(Input::Tool {
+            id: prism_tools::session::LINE.into(),
+        });
+        for k in 0..20 {
+            hover.push(d.mv(DVec2::new(600.0 + f64::from(k) * 5.0, 500.0)));
+        }
+        stats("line tool hover", &hover);
+        match d.over_a_face() {
+            Some(p) => {
+                let (a, v, b) = d.push(p, 20);
+                println!("push/pull: start {a:.1} ms, finish {b:.1} ms");
+                stats("push/pull drag", &v);
+            }
+            None => println!("push/pull: no flat face in sight"),
+        }
+    }
+}

@@ -443,6 +443,7 @@ impl App {
                     name,
                     uses,
                     glue: viewport.session.component_glue(def),
+                    tread_of: viewport.session.tread_of(def),
                 })
                 .collect();
             // The Library tab lists the folders when first shown.
@@ -483,6 +484,9 @@ impl App {
                             Ok(None) => {}
                             Err(e) => chrome.status_note(format!("Could not open: {e}")),
                         }
+                    }
+                    crate::chrome::ComponentOp::Delete(d) => {
+                        viewport.session.delete_component(prism_doc::DefId(d));
                     }
                     crate::chrome::ComponentOp::Rename(d, name) => {
                         if !viewport

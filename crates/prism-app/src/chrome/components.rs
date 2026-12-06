@@ -25,6 +25,38 @@ pub struct ComponentRow {
     pub uses: usize,
     /// What it glues to (brief 62 part A).
     pub glue: Option<prism_doc::Glue>,
+    /// The wheel it is the tread of, if one uses it.
+    pub tread_of: Option<String>,
+}
+
+/// A component row's right-click menu: Delete Component, and the row's
+/// buttons again.
+fn row_menu(
+    resp: &egui::Response,
+    row: &ComponentRow,
+    ops: &mut Vec<ComponentOp>,
+    state: &mut ComponentsWindow,
+) {
+    let def = row.def;
+    resp.context_menu(|ui| {
+        if ui.button("Place").clicked() {
+            ops.push(ComponentOp::Place(def));
+            ui.close();
+        }
+        if ui.button("Select Instances").clicked() {
+            ops.push(ComponentOp::Select(def));
+            ui.close();
+        }
+        if ui.button("Rename").clicked() {
+            state.renaming = Some((def, row.name.clone()));
+            ui.close();
+        }
+        ui.separator();
+        if ui.button("Delete Component").clicked() {
+            ops.push(ComponentOp::Delete(def));
+            ui.close();
+        }
+    });
 }
 
 /// A component row dragged towards the viewport (egui's drag and drop
@@ -39,6 +71,9 @@ pub enum ComponentOp {
     Place(u32),
     Select(u32),
     Rename(u32, String),
+    /// Delete Component: it and every instance of it (the row's
+    /// right-click).
+    Delete(u32),
     /// What it glues to and whether it cuts an opening.
     Glue(u32, Option<prism_doc::Glue>),
     /// The library's component with this key follows the cursor (brief
@@ -168,6 +203,7 @@ pub(super) fn card(chrome: &mut Chrome, ui: &mut Ui, folded: &mut BTreeSet<&'sta
                         ),
                     };
                     let grip = grip.on_hover_cursor(egui::CursorIcon::Grab);
+                    row_menu(&grip, row, &mut ops, &mut state);
                     grip.dnd_set_drag_payload(ComponentDrag(row.def));
                     if grip.drag_started() {
                         ops.push(ComponentOp::Place(row.def));
@@ -183,11 +219,16 @@ pub(super) fn card(chrome: &mut Chrome, ui: &mut Ui, folded: &mut BTreeSet<&'sta
                             }
                         }
                         _ => {
-                            ui.label(RichText::new(&row.name).color(color::INK));
+                            let name = ui.add(
+                                egui::Label::new(RichText::new(&row.name).color(color::INK))
+                                    .sense(egui::Sense::click()),
+                            );
+                            row_menu(&name, row, &mut ops, &mut state);
                             ui.label(
-                                RichText::new(match row.uses {
-                                    1 => "1 instance".to_owned(),
-                                    n => format!("{n} instances"),
+                                RichText::new(match (row.uses, &row.tread_of) {
+                                    (0, Some(w)) => format!("tread of {w}"),
+                                    (1, _) => "1 instance".to_owned(),
+                                    (n, _) => format!("{n} instances"),
                                 })
                                 .font(theme::mono())
                                 .color(color::MUTED),
