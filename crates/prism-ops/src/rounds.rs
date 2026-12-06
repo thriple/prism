@@ -90,6 +90,16 @@ pub fn round_edges_noted(
             .filter(|id| !used.contains(id))
             .collect()
     };
+    // A round asked for again with the same inputs (the refusal check, the
+    // preview, then Enter) is taken from the last ones made: the same
+    // inputs always give the same round. Only for a round made on its own
+    // budget, so one inside other work still spends its steps.
+    let outermost = !crate::budget::set();
+    let key = (model.clone(), edges.clone(), size.to_bits(), fillet);
+    if outermost && let Some((m, r)) = kept_round(&key) {
+        *model = m;
+        return r;
+    }
     let before = loose(model);
     // Counted steps, not time, so the same round always comes out the same
     // (brief 58: a round never freezes the program).
@@ -101,9 +111,51 @@ pub fn round_edges_noted(
             model.remove_vertex(*v);
         }
     }
-    match r {
+    let r = match r {
         Err(_) if ran_out => Err(BUSY),
         r => r,
+    };
+    if outermost {
+        keep_round(key, (model.clone(), r.clone()));
+    }
+    r
+}
+
+/// The inputs of a round: the model, the edges, the size's bits and
+/// whether it is a fillet.
+type RoundKey = (Model, BTreeSet<EdgeId>, u64, bool);
+/// What it made: the model after, and the result.
+type RoundMade = (Model, RoundResult);
+type RoundResult = Result<(Vec<FaceId>, Option<&'static str>), &'static str>;
+
+/// How many rounds are kept (the Fillet tool's search for the largest size
+/// that fits tries several).
+const KEPT_ROUNDS: usize = 8;
+
+/// The last rounds made, shared by every thread (the Fillet preview is
+/// worked out beside the window, Enter on it).
+static ROUNDS: std::sync::Mutex<Vec<(RoundKey, RoundMade)>> = std::sync::Mutex::new(Vec::new());
+
+/// Whether this round was made already and is kept (asking for it again
+/// takes no time).
+pub fn is_kept(model: &Model, edges: &BTreeSet<EdgeId>, size: f64, fillet: bool) -> bool {
+    kept_round(&(model.clone(), edges.clone(), size.to_bits(), fillet)).is_some()
+}
+
+fn kept_round(key: &RoundKey) -> Option<RoundMade> {
+    let kept = ROUNDS.lock().ok()?;
+    kept.iter()
+        .find(|(k, _)| k.1 == key.1 && k.2 == key.2 && k.3 == key.3 && k.0 == key.0)
+        .map(|(_, made)| made.clone())
+}
+
+fn keep_round(key: RoundKey, made: RoundMade) {
+    if let Ok(mut kept) = ROUNDS.lock() {
+        kept.retain(|(k, _)| *k != key);
+        kept.push((key, made));
+        if kept.len() > KEPT_ROUNDS {
+            let _ = kept.remove(0);
+        }
     }
 }
 

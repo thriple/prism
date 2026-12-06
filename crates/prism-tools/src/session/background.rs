@@ -32,6 +32,8 @@ pub(super) enum Landed {
     Model(Option<Model>),
     /// The Fillet tool's preview, with its texts.
     Round(Box<super::round::Outcome>),
+    /// A round made after Enter, now kept (brief 58 step 4).
+    RoundMade,
     /// A timelapse frame's document (frame number, document).
     Frame(usize, Box<prism_doc::Document>),
 }
@@ -139,6 +141,10 @@ impl Session {
             self.frame_landed(result.seq, k, *doc);
             return true;
         }
+        // A round made after Enter is the tool's own: it is made now.
+        if let Landed::RoundMade = result.landed {
+            return self.round_made(result.seq);
+        }
         let p = &self.previews;
         if result.seq <= p.floor || result.seq <= p.shown {
             self.previews.asked.remove(&result.seq);
@@ -158,9 +164,15 @@ impl Session {
                 self.previews.built = None;
                 self.round_landed(*outcome, result.scene);
             }
-            Landed::Frame(..) => {}
+            Landed::Frame(..) | Landed::RoundMade => {}
         }
         true
+    }
+
+    /// Job `seq` was lost (it panicked): a round waiting on it is not
+    /// made, and the tool says so.
+    pub fn preview_lost(&mut self, seq: u64) {
+        self.round_lost(seq);
     }
 
     /// The model the preview on screen built for `c`, if it was made from
@@ -230,6 +242,27 @@ impl Session {
             }),
         };
         self.send_job(job);
+    }
+
+    /// Ask for a round to be made and kept (`make`), so making it after
+    /// does not hold the window. Returns the job's number.
+    pub(super) fn request_round_made(&mut self, make: impl FnOnce() + Send + 'static) -> u64 {
+        self.previews.seq += 1;
+        let seq = self.previews.seq;
+        let job = PreviewJob {
+            seq,
+            build: Box::new(move || {
+                make();
+                (Landed::RoundMade, None)
+            }),
+        };
+        self.send_job(job);
+        seq
+    }
+
+    /// Whether preview jobs run beside the window.
+    pub(super) fn background_previews(&self) -> bool {
+        self.previews.background
     }
 
     /// Ask for timelapse frame `k`'s document, which `work` builds (the

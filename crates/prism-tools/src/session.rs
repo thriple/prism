@@ -109,7 +109,7 @@ pub use mirror::{MIRROR_NOTHING, MIRROR_TOOL};
 pub use paint::{Brush, PAINT};
 pub use precision::{BELOW_PRECISION, PRESETS, PrecisionChange};
 pub use primitives::{PRIM_TOOL, PrimPanel, PrimSet};
-pub use round::{FILLET, RoundOp, RoundPanel};
+pub use round::{FILLET, ROUNDING, ROUNDING_STOPPED, RoundOp, RoundPanel};
 pub use sections::{SECTION_TOOL, line_param};
 pub use shapes::{CIRCLE, DEFAULT_SIDES, POLYGON, polygon_points};
 pub use shelling::{JOB_RUNNING, JOB_STOPPED, SHELL, ShellPanel, ShellSet};
@@ -658,6 +658,8 @@ pub struct Session {
     /// finished, so Space left the tool and the round was gone).
     round_pending: Selection,
     round_down: Option<round::Down>,
+    /// A round being made beside the window after Enter (brief 58 step 4).
+    round_commit: Option<round::Committing>,
     /// The size handle of the selected feature, while it is dragged, and
     /// its guide.
     round_handle: Option<features::Handle>,
@@ -1039,6 +1041,7 @@ impl Session {
             round_limit: std::cell::RefCell::new(None),
             round_pending: Selection::default(),
             round_down: None,
+            round_commit: None,
             round_handle: None,
             shell_handle: None,
             job: None,
@@ -1730,7 +1733,7 @@ impl Session {
             self.notice = None;
             self.overlay_dirty = true;
         }
-        if self.job_input(&e.input, &mut resp) {
+        if self.job_input(&e.input, &mut resp) || self.round_commit_input(&e.input, &mut resp) {
             return resp;
         }
         match &e.input {

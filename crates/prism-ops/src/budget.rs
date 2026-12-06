@@ -39,6 +39,11 @@ pub(crate) fn spend(n: u64) -> bool {
     })
 }
 
+/// Whether a budget is set (work is running inside a [`within`]).
+pub(crate) fn set() -> bool {
+    LEFT.with(Cell::get).is_some()
+}
+
 /// Whether the budget set is used up.
 pub(crate) fn out() -> bool {
     LEFT.with(|c| c.get().is_some_and(|(left, _)| left == 0))

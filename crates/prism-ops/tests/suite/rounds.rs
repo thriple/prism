@@ -1178,3 +1178,36 @@ fn four_chamfers_at_a_lopsided_tip_meet_in_flat_facets() {
         }
     }
 }
+
+/// Brief 58 step 4: the Fillet tool asks for the same round several times
+/// (the refusal check, the preview, Enter). The second time comes from the
+/// rounds kept, and is exactly the first: the model, the faces and the
+/// note. A refusal is kept the same way.
+#[test]
+fn a_round_asked_again_is_the_same_round() {
+    let m = prism_ops::primitives::Primitive::Box {
+        w: 1.0,
+        d: 1.0,
+        h: 1.0,
+    }
+    .build();
+    let long: BTreeSet<EdgeId> = m.edges().map(|(id, _)| id).take(3).collect();
+    let mut a = m.clone();
+    let ra = prism_ops::rounds::round_edges_noted(&mut a, &long, 0.1, false);
+    let mut b = m.clone();
+    let rb = prism_ops::rounds::round_edges_noted(&mut b, &long, 0.1, false);
+    assert!(ra.is_ok());
+    assert_eq!(ra, rb);
+    assert_eq!(a, b);
+    // A size too big: refused both times, the model untouched.
+    let mut c = m.clone();
+    let rc = prism_ops::rounds::round_edges_noted(&mut c, &long, 5.0, false);
+    assert!(rc.is_err());
+    assert_eq!(c, m);
+    let mut d = m.clone();
+    assert_eq!(
+        prism_ops::rounds::round_edges_noted(&mut d, &long, 5.0, false),
+        rc
+    );
+    assert_eq!(d, m);
+}

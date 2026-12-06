@@ -3455,6 +3455,64 @@ fn the_fillet_preview_is_built_beside_the_window() {
     assert_eq!(shown(&d), real, "no preview left behind");
 }
 
+/// Brief 58 step 4: in the app, Enter on a round not made yet does not
+/// hold the window. It is made beside the window; until then the model is
+/// as it was, the hint says so, clicks do nothing and Esc stops it (and
+/// takes Enter out of the recording). When it lands it is made, in one
+/// undo step, and a replay of the recording makes the same model.
+#[test]
+fn enter_on_a_round_not_made_yet_makes_it_beside_the_window() {
+    use prism_tools::session::{FILLET, ROUNDING, ROUNDING_STOPPED};
+    let mut d = Driver::empty();
+    d.s.start_recording();
+    rect_on_ground(&mut d, 0.0, 0.0, 2.0, 2.0);
+    d.tool(PUSH);
+    d.click(DVec3::new(1.0, 1.0, 0.0));
+    d.hover(DVec3::new(1.0, 1.0, 0.5));
+    d.typed("2");
+    let faces = d.faces();
+    d.tool(FILLET);
+    d.s.set_background_previews(true);
+    // Collect an upright edge, then a typed size + Enter.
+    d.click(DVec3::new(2.0, 0.0, 1.0));
+    d.typed("0.37");
+    assert_eq!(d.faces(), faces, "not made yet");
+    assert_eq!(d.s.hint(), ROUNDING);
+    // A click meanwhile does nothing; Esc stops it.
+    d.click(DVec3::new(0.0, 0.0, 1.0));
+    key(&mut d, Key::Escape);
+    assert_eq!(d.s.hint(), ROUNDING_STOPPED);
+    while let Some(job) = d.s.take_preview_job() {
+        d.s.preview_done(job.run());
+    }
+    assert_eq!(d.faces(), faces, "stopped: nothing made");
+    // Another size, and let it land: made, one undo step. (The stopped
+    // one, made since, would now be made at once: it is kept.)
+    d.typed("0.41");
+    assert_eq!(d.faces(), faces);
+    let job = d.s.take_preview_job().expect("the round's job");
+    assert!(d.s.preview_done(job.run()));
+    assert_eq!(d.faces(), faces + 1, "made when it lands");
+    assert_ne!(d.s.hint(), ROUNDING);
+    valid(&d);
+    let json = d.s.stop_recording().expect("recording");
+    let r: Recording = serde_json::from_str(&json).expect("valid");
+    assert_eq!(
+        Session::replay(&r).model().geometry_json(),
+        r.result,
+        "the replay makes the same"
+    );
+    // A job lost (it panicked in the app): the tool says so and takes
+    // input again.
+    d.click(DVec3::new(0.0, 0.0, 1.0));
+    d.typed("0.43");
+    let job = d.s.take_preview_job().expect("the round's job");
+    d.s.preview_lost(job.seq());
+    assert!(d.s.hint().contains("could not be made"), "{}", d.s.hint());
+    undo(&mut d);
+    assert_eq!(d.faces(), faces, "one undo step");
+}
+
 /// The Fillet window (brief 29): hovering an edge previews the round at
 /// the window's kind and size without changing the model; Ctrl and the
 /// window's kind swap it; a refused edge says why and shows nothing; the

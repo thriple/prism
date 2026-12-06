@@ -29,6 +29,27 @@ use super::{Event, Input, Session, pick};
 
 pub const FILLET: &str = "tool.fillet";
 
+/// Said while a round asked for with Enter is being made.
+pub const ROUNDING: &str =
+    "Rounding: it is made when it is ready (a round of many edges takes a while). Esc stops it.";
+/// Said when Esc stops it.
+pub const ROUNDING_STOPPED: &str = "Stopped: nothing was rounded.";
+
+/// Said when the round being made beside the window failed.
+pub const ROUNDING_FAILED: &str = "The round could not be made: nothing was changed.";
+
+/// A round asked for with Enter whose result was not ready: made beside
+/// the window (DECISIONS #48), then run as its command, which takes the
+/// kept result. Meanwhile the view can be moved and Esc stops it.
+pub(super) struct Committing {
+    seq: u64,
+    target: Target,
+    fillet: bool,
+    /// The recorded event that asked for it: taken out of the recording if
+    /// it is stopped, so a replay does not make it.
+    event: Option<usize>,
+}
+
 const HOW: &str = "Click edges to collect them (a line in pieces as a whole) · double-click a face for all its edges · drag from an edge or type to set the size · Enter rounds them · Ctrl swaps fillet and chamfer";
 /// Said when no size fits the edges on its own (curved edges only).
 const NEED_SIZE: &str = "Type a size for these edges (curved edges have no size of their own)";
@@ -177,7 +198,8 @@ impl Session {
     /// Show the hovered edge rounded at the window's kind and size (only
     /// rebuilt when one of those, or the model, changes).
     pub(super) fn round_preview(&mut self) {
-        if self.tool != FILLET {
+        // A round being made after Enter: its job is not replaced.
+        if self.tool != FILLET || self.round_commit.is_some() {
             return;
         }
         let fillet = self.round_fillet(self.ctrl_held);
@@ -610,8 +632,122 @@ impl Session {
         true
     }
 
-    /// Round `t` now (a click, or Enter on the selection).
+    /// Round `t` (a click, or Enter on the selection). In the app, a round
+    /// of edges not made yet is made beside the window first.
     fn round_go(&mut self, t: Target, fillet: bool) {
+        if self.background_previews()
+            && self.round_commit.is_none()
+            && let Target::Edges(edges) = &t
+        {
+            let m = self.work_model().clone();
+            let size = self
+                .round_size
+                .or_else(|| prism_ops::rounds::fit(&m, edges));
+            if let Some(size) = size
+                && !prism_ops::rounds::is_kept(&m, edges, size, fillet)
+            {
+                let e = edges.clone();
+                let seq = self.request_round_made(move || {
+                    let mut m = m;
+                    let _ = prism_ops::rounds::round_edges_noted(&mut m, &e, size, fillet);
+                });
+                self.round_commit = Some(Committing {
+                    seq,
+                    target: t,
+                    fillet,
+                    event: self
+                        .recording
+                        .as_ref()
+                        .map(|r| r.events.len().saturating_sub(1)),
+                });
+                self.notice = Some(ROUNDING);
+                self.overlay_dirty = true;
+                self.dirty = true;
+                return;
+            }
+        }
+        self.round_go_now(t, fillet);
+    }
+
+    /// The round asked for with Enter is made: run it (it takes the kept
+    /// result). False if it was not the one waiting.
+    pub(super) fn round_made(&mut self, seq: u64) -> bool {
+        let Some(c) = self.round_commit.take_if(|c| c.seq == seq) else {
+            return false;
+        };
+        if self.notice == Some(ROUNDING) {
+            self.notice = None;
+        }
+        // The tool was left another way meanwhile (not by input, which
+        // waits): nothing is made.
+        if self.tool == FILLET {
+            self.round_go_now(c.target, c.fillet);
+        }
+        true
+    }
+
+    /// The job making the round asked for with Enter was lost: nothing is
+    /// made, the tool says so and takes input again.
+    pub(super) fn round_lost(&mut self, seq: u64) {
+        if self.round_commit.take_if(|c| c.seq == seq).is_some() {
+            self.notice = Some(ROUNDING_FAILED);
+            self.overlay_dirty = true;
+            self.dirty = true;
+        }
+    }
+
+    /// While a round asked for with Enter is being made: Esc stops it, the
+    /// view can still be moved, and anything else is ignored (and left out
+    /// of the recording, as it did nothing). True if the input was taken.
+    pub(super) fn round_commit_input(&mut self, input: &Input, resp: &mut super::Response) -> bool {
+        use super::{Button, Key};
+        if self.round_commit.is_none() {
+            return false;
+        }
+        match input {
+            Input::Key { key: Key::Escape } => {
+                let c = self.round_commit.take();
+                if let Some(r) = &mut self.recording {
+                    r.events.pop();
+                    if let Some(i) = c.and_then(|c| c.event)
+                        && i < r.events.len()
+                    {
+                        r.events.remove(i);
+                    }
+                }
+                self.notice = Some(ROUNDING_STOPPED);
+                resp.used_escape = true;
+                self.overlay_dirty = true;
+                self.dirty = true;
+                true
+            }
+            Input::Time
+            | Input::Move { .. }
+            | Input::Wheel { .. }
+            | Input::Scroll { .. }
+            | Input::Pinch { .. }
+            | Input::Resize { .. }
+            | Input::Held { .. }
+            | Input::Press {
+                button: Button::Middle,
+                ..
+            }
+            | Input::Release {
+                button: Button::Middle,
+            } => false,
+            _ => {
+                if let Some(r) = &mut self.recording {
+                    r.events.pop();
+                }
+                self.notice = Some(ROUNDING);
+                self.overlay_dirty = true;
+                true
+            }
+        }
+    }
+
+    /// Round `t` now.
+    fn round_go_now(&mut self, t: Target, fillet: bool) {
         // A size past what the edges take is refused: nothing is made, the
         // edges stay picked and the reason is said (brief 58 rule 6).
         // The click's own result replaces the preview.

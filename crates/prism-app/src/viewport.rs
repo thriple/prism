@@ -38,14 +38,17 @@ pub struct Viewport {
 /// a time (native only; the web build runs them at once, in the session).
 #[derive(Default)]
 struct PreviewWorker {
-    running: Option<std::sync::mpsc::Receiver<prism_tools::session::PreviewResult>>,
+    running: Option<(
+        u64,
+        std::sync::mpsc::Receiver<prism_tools::session::PreviewResult>,
+    )>,
 }
 
 impl PreviewWorker {
     /// Hand back a finished preview, and start the one waiting, if any.
     fn pump(&mut self, session: &mut Session, ctx: &Context) {
         use std::sync::mpsc::TryRecvError;
-        if let Some(rx) = &self.running {
+        if let Some((seq, rx)) = &self.running {
             match rx.try_recv() {
                 Ok(result) => {
                     session.preview_done(result);
@@ -54,13 +57,17 @@ impl PreviewWorker {
                 Err(TryRecvError::Empty) => {}
                 // The job panicked: nothing to show, and the next one may
                 // run (a bad preview never freezes the window).
-                Err(TryRecvError::Disconnected) => self.running = None,
+                Err(TryRecvError::Disconnected) => {
+                    session.preview_lost(*seq);
+                    self.running = None;
+                }
             }
         }
         if self.running.is_none()
             && let Some(job) = session.take_preview_job()
         {
             let (tx, rx) = std::sync::mpsc::channel();
+            let seq = job.seq();
             let ctx = ctx.clone();
             let spawned = std::thread::Builder::new()
                 .name("preview".into())
@@ -69,7 +76,7 @@ impl PreviewWorker {
                     ctx.request_repaint();
                 });
             if spawned.is_ok() {
-                self.running = Some(rx);
+                self.running = Some((seq, rx));
             }
         }
     }

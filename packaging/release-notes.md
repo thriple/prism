@@ -1,3 +1,5 @@
+**Faster: Fillet / Chamfer.** A round is worked out once: the preview, the check and Enter share it, so Enter after the preview is instant (a bent tube's twelve edges took about 21 s and now take no time once the preview shows). Enter before the preview is ready no longer freezes the window: it says "Rounding", the view can still be moved, and Esc stops it.
+
 **Changed: components stay in the file until you delete them.** Deleting the last copy of a component from the model no longer removes it from the Components window: the window is the file's own library. Right-click a component there and choose Delete Component to remove it and every copy of it (one undo step).
 
 **Changed: a finished wheel keeps its tread.** Make Wheel turns the tread into a component named "Tread of Wheel". You can now delete the tread from the scene, or the wheel, or both; both stay in the Components window, and the wheel keeps its tread even if you delete the tread from the window.
