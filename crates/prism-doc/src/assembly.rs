@@ -1281,6 +1281,12 @@ impl Assembly {
         self.defs.get(&id).map(|d| &**d)
     }
 
+    /// The definition as shared between undo steps: the same `Arc` means
+    /// not changed since (what a cache of its drawing keys on).
+    pub fn def_shared(&self, id: DefId) -> Option<&Arc<Definition>> {
+        self.defs.get(&id)
+    }
+
     pub fn defs(&self) -> impl Iterator<Item = (DefId, &Definition)> + '_ {
         self.defs.iter().map(|(id, d)| (*id, &**d))
     }

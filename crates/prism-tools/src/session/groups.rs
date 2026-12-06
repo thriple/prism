@@ -246,6 +246,13 @@ impl Session {
             }
             prism_geom::with_per_turn(n, || Scene::build_with(m, guides))
         };
+        // A definition's own scene, kept between rebuilds while it is the
+        // same (the same shared copy, drawn as finely): a wheel's tire and
+        // tread pitch took most of every edit's time to draw again (owner,
+        // 2026-12-06: two wheels made drawing a box slow).
+        let mut cache = self.def_scenes.borrow_mut();
+        let mut kept = std::collections::BTreeSet::new();
+        let mut cached_used = Vec::new();
         let mut owners = Vec::new();
         let mut pieces = Vec::new();
         if !self.ctx.is_empty() {
@@ -307,9 +314,25 @@ impl Session {
             if d.model.face_count() == 0 && d.model.edge_count() == 0 {
                 continue;
             }
-            let base = local
-                .entry(placed.def)
-                .or_insert_with(|| draw(placed.def, &d.model, false));
+            let base = local.entry(placed.def).or_insert_with(|| {
+                let shared = asm.def_shared(placed.def);
+                let n = self.detail_for(placed.def, needs.get(&placed.def).copied());
+                kept.insert(placed.def);
+                if let (Some(shared), Some((a, cn, sc))) = (shared, cache.get(&placed.def))
+                    && std::sync::Arc::ptr_eq(a, shared)
+                    && *cn == n
+                {
+                    if needs.contains_key(&placed.def) {
+                        cached_used.push((placed.def, n));
+                    }
+                    return sc.clone();
+                }
+                let sc = draw(placed.def, &d.model, false);
+                if let Some(shared) = shared {
+                    cache.insert(placed.def, (shared.clone(), n, sc.clone()));
+                }
+                sc
+            });
             let mut scene = base.placed(&placed.world).unwrap_or_else(|| {
                 let mut m = d.model.clone();
                 prism_ops::transform::affine(&mut m, &placed.world);
@@ -322,12 +345,16 @@ impl Session {
                 faded: hidden || (!inside && !sibling),
             });
         }
+        // What no longer draws is let go (hidden must be free).
+        cache.retain(|d, _| kept.contains(d));
+        drop(cache);
         let mut scene = draw(
             def,
             work.as_ref().unwrap_or(&asm.root().model),
             self.view.guides,
         );
         drop(draw);
+        used.extend(cached_used);
         dress(asm, &self.ctx, &mut scene);
         for p in &pieces {
             scene.merge(p.scene.clone(), p.owner, p.faded);

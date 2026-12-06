@@ -74,6 +74,31 @@ pub enum Kind {
     Free,
 }
 
+/// Whether a key on edge `e` is the one last snapped to, or woken.
+fn edge_key_live(e: EdgeId, prev: Option<Key>, mem: &Memory) -> bool {
+    let on = |k: Key| matches!(k, Key::Mid(x) | Key::Edge(x) | Key::Centre(x) | Key::Quadrant(x, _) if x == e);
+    prev.is_some_and(on) || mem.woken.iter().any(|w| on(w.key))
+}
+
+/// Whether every drawn point of `e` is more than `ring` pixels from the
+/// cursor, all on one side of it (the box round them on screen misses the
+/// ring). A point behind the eye counts as near: the edge is looked at.
+fn far_on_screen(view: &View, e: &prism_view::scene::SceneEdge, cursor: DVec2, ring: f64) -> bool {
+    let mut lo = DVec2::splat(f64::INFINITY);
+    let mut hi = DVec2::splat(f64::NEG_INFINITY);
+    for p in [e.a, e.b].iter().chain(e.mid.iter()) {
+        let Some((q, _)) = view.to_screen(*p) else {
+            return false;
+        };
+        lo = lo.min(q);
+        hi = hi.max(q);
+    }
+    cursor.x < lo.x - ring
+        || cursor.x > hi.x + ring
+        || cursor.y < lo.y - ring
+        || cursor.y > hi.y + ring
+}
+
 impl Kind {
     /// Priority and capture radius in pixels at aperture 1 (feel test).
     pub fn priority(self) -> (f64, f64) {
@@ -532,8 +557,24 @@ pub fn infer(
         c.vertex = Some(id);
         push(Kind::Endpoint, p, Key::Vertex(id), true, c);
     }
+    // The widest ring an edge's own snaps (its middle, a point on it, an
+    // arc's quarters) catch the cursor in, in pixels.
+    let ring = [Kind::Midpoint, Kind::Quadrant, Kind::OnEdge]
+        .into_iter()
+        .map(|k| k.priority().1)
+        .fold(0.0, f64::max)
+        * settings.aperture
+        * settings.release;
     for e in &scene.edges {
         if ctx.exclude.contains(&e.va) || ctx.exclude.contains(&e.vb) {
+            continue;
+        }
+        // Nowhere near the cursor on screen, nothing on the edge can snap
+        // (an arc's centre is offered only once the arc is hovered or
+        // woken, so those are always looked at). This keeps a scene with
+        // many curved edges quick (owner, 2026-12-06: two wheels with
+        // treads made the Line tool lag).
+        if !edge_key_live(e.id, prev, mem) && far_on_screen(view, e, cursor, ring) {
             continue;
         }
         if let Curve::Arc {

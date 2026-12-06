@@ -13077,3 +13077,35 @@ fn a_library_window_glues_cuts_its_opening_and_placing_again_reuses_it() {
     assert!(asm.defs().all(|(_, x)| !x.is_component()));
     assert_eq!(front_holes(&d), 0);
 }
+
+/// Each group's drawing is kept between rebuilds while the group is
+/// unchanged (owner, 2026-12-06: wheels made every edit slow). What is
+/// drawn after edits outside and inside it is what a fresh session draws.
+#[test]
+fn kept_drawings_of_groups_match_a_fresh_build() {
+    let same = |d: &Driver| {
+        let fresh = Session::new(d.s.document().clone());
+        let (a, b) = (d.s.scene(), fresh.scene());
+        assert_eq!(a.faces.len(), b.faces.len());
+        assert_eq!(a.mesh.indices.len(), b.mesh.indices.len());
+        let sum = |s: &prism_view::Scene| s.mesh.positions.iter().copied().sum::<DVec3>();
+        assert!((sum(a) - sum(b)).length() < 1e-6);
+    };
+    let mut d = Driver::empty();
+    let g = grouped_box(&mut d);
+    same(&d);
+    // An edit outside the group: the group's drawing is reused.
+    rect_on_ground(&mut d, 4.0, 0.0, 5.0, 1.0);
+    same(&d);
+    // An edit inside it: drawn again.
+    d.s.open_path_to(&[g]);
+    assert_eq!(d.s.open_path(), [g]);
+    rect_on_ground(&mut d, 0.5, 0.5, 1.5, 1.5);
+    d.send(Input::Key { key: Key::Escape });
+    d.send(Input::Key { key: Key::Escape });
+    same(&d);
+    d.send(Input::Action {
+        id: "edit.undo".into(),
+    });
+    same(&d);
+}

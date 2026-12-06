@@ -324,6 +324,10 @@ fn wheels_in_the_scene() {
         };
         let t0 = Instant::now();
         let mut d = Timed::new(doc, Some(cam));
+        d.s.measure = Some(|| {
+            static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+            START.get_or_init(Instant::now).elapsed().as_secs_f64()
+        });
         let open = t0.elapsed().as_secs_f64() * 1e3;
         let s = d.s.scene();
         println!(
@@ -339,6 +343,7 @@ fn wheels_in_the_scene() {
             hover.push(d.mv(DVec2::new(600.0 + f64::from(k) * 5.0, 500.0)));
         }
         stats("line tool hover", &hover);
+        eprintln!("TIMINGS {:?}", d.s.timings());
         match d.over_a_face() {
             Some(p) => {
                 let (a, v, b) = d.push(p, 20);

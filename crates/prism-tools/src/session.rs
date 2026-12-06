@@ -580,6 +580,13 @@ pub struct Timings {
     pub scene_ms: f64,
 }
 
+/// Each placed definition's kept scene: its shared copy, the detail it was
+/// drawn at, and the scene.
+type DefScenes = std::collections::BTreeMap<
+    prism_doc::DefId,
+    (std::sync::Arc<prism_doc::Definition>, usize, Scene),
+>;
+
 pub struct Session {
     doc: Document,
     version: u64,
@@ -751,6 +758,9 @@ pub struct Session {
     previews: background::Previews,
     /// Drawing detail that follows the view (brief 59 Part C).
     detail: detail::Detail,
+    /// Each placed definition's own scene, kept between rebuilds while the
+    /// definition is the same shared copy, drawn as finely.
+    def_scenes: std::cell::RefCell<DefScenes>,
     /// The modeling recording played back (brief 60), and what it draws.
     playback: Option<timelapse::Playback>,
     playback_scene: Option<Scene>,
@@ -906,6 +916,7 @@ impl Session {
             preview: None,
             previews: background::Previews::default(),
             detail: detail::Detail::default(),
+            def_scenes: Default::default(),
             playback: None,
             playback_scene: None,
             key_clip: Default::default(),
