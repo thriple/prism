@@ -2411,8 +2411,9 @@ fn editing_one_component_instance_changes_the_other() {
     act(&mut d, "flip.x");
     act(&mut d, "edit.explode");
     valid(&d);
-    // The exploded copy's own component went with it.
-    assert_eq!(d.s.component_rows().len(), 1);
+    // The exploded copy's own component stays in the Components window
+    // until deleted there (DECISIONS #60).
+    assert_eq!(d.s.component_rows().len(), 2);
 }
 
 #[test]

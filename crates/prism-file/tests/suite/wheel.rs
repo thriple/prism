@@ -479,7 +479,7 @@ fn deleting_a_wheels_tread_component_leaves_the_wheel_whole() {
         asm.components().iter().all(|(id, _)| *id != tdef),
         "off the list"
     );
-    assert!(asm.root().instances.get(&t).is_none(), "out of the scene");
+    assert!(!asm.root().instances.contains_key(&t), "out of the scene");
     assert!(asm.def(tdef).is_some(), "kept for the wheel");
     assert_eq!(inside(&d, def).2, pitches);
     assert!(d.run(Command::DeleteComponent { def }));
