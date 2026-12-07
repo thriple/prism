@@ -6887,15 +6887,16 @@ fn a_line_in_pieces_is_rounded_as_a_whole() {
     assert!(top_front(&d).is_empty(), "both pieces went");
     valid(&d);
     undo(&mut d);
-    // A piece picked by hand is taken alone as the pick, but the kernel
-    // carries a round on along edges that continue smoothly, so the whole
-    // line is still rounded (NOTES, step C).
+    // A piece picked by hand is rounded alone: the round stops at the
+    // line down the front in a flat cap, and the other piece stays sharp
+    // (owner, 2026-12-07, Fillet review #12).
     d.tool(SELECT);
     d.click(DVec3::new(0.5, 0.0, 2.0));
     assert_eq!(d.s.selection().edges.len(), 1);
     d.tool(FILLET);
     d.send(Input::Key { key: Key::Enter });
-    assert_eq!(cylinders(&d), 2);
+    assert_eq!(cylinders(&d), 1, "only the picked piece");
+    assert_eq!(top_front(&d).len(), 1, "the other piece is still there");
     valid(&d);
 }
 
