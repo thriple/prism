@@ -231,10 +231,12 @@ fn rotating_a_hinged_part_turns_about_the_joints_axis_and_clamps_the_typed_angle
         dir: DVec3::new(0.0, 0.0, 1.0),
     });
     let id = *doc.assembly().joints().0.keys().next().expect("one");
+    // Turning the first part turns the joint the other way (the second
+    // part against the first), so it is the min bound that holds it.
     doc.run(Command::SetJointBound {
         id,
-        max: true,
-        value: Some(45f64.to_radians()),
+        max: false,
+        value: Some(-45f64.to_radians()),
     });
 
     let mut d = Driver::new(session_on(doc));
@@ -304,10 +306,11 @@ fn sliding_a_slide_joints_part_stays_on_its_axis_and_clamps_the_typed_distance()
         dir: DVec3::new(1.0, 0.0, 0.0),
     });
     let id = *doc.assembly().joints().0.keys().next().expect("one");
+    // Moving the first part moves the joint the other way: the min bound.
     doc.run(Command::SetJointBound {
         id,
-        max: true,
-        value: Some(0.5),
+        max: false,
+        value: Some(-0.5),
     });
 
     let mut d = Driver::new(session_on(doc));
@@ -693,5 +696,59 @@ fn a_hinged_door_carries_what_is_fixed_to_it_and_leaves_the_frame() {
     assert!(
         placed(&d, frame, DVec3::ZERO).length() < 1e-9,
         "the frame stays"
+    );
+}
+
+/// Turn the selected part about z by `deg`, typed, from a click on `at`.
+fn turn_typed(d: &mut Driver, at: DVec3, arm: DVec3, deg: &str) {
+    d.tool(ROTATE);
+    d.click(at);
+    d.click(arm);
+    d.hover(at + DVec3::new(0.0, 1.0, 0.0));
+    d.typed(deg);
+}
+
+#[test]
+fn a_hinges_limit_holds_over_many_turns_and_a_stopped_joint_holds_still() {
+    let (mut doc, a, b) = two_boxes_doc();
+    doc.run(Command::AddJoint {
+        kind: JointKind::Hinge,
+        a,
+        b,
+        origin: DVec3::new(2.0, 0.0, 0.0),
+        dir: DVec3::Z,
+    });
+    let id = *doc.assembly().joints().0.keys().next().expect("one");
+    doc.run(Command::SetJointBound {
+        id,
+        max: true,
+        value: Some(90f64.to_radians()),
+    });
+    let mut d = Driver::new(session_on(doc));
+    d.tool(SELECT);
+    d.click(DVec3::new(2.5, 0.5, 0.5));
+    turn_typed(
+        &mut d,
+        DVec3::new(2.5, 0.5, 0.5),
+        DVec3::new(3.0, 0.0, 0.0),
+        "60",
+    );
+    let v = d.s.document().assembly().joint_value(id).unwrap();
+    assert!((v - 60f64.to_radians()).abs() < 1e-6, "{}", v.to_degrees());
+    // A second 60 degrees stops at the 90 degree limit, not 120.
+    let corner = placed(&d, b, DVec3::new(0.5, 0.5, 1.0));
+    let arm = placed(&d, b, DVec3::new(1.0, 0.0, 1.0));
+    turn_typed(&mut d, corner, arm, "60");
+    let v = d.s.document().assembly().joint_value(id).unwrap();
+    assert!((v - 90f64.to_radians()).abs() < 1e-6, "{}", v.to_degrees());
+
+    d.action("joint.stop");
+    let before = placed(&d, b, DVec3::ZERO);
+    let corner = placed(&d, b, DVec3::new(0.5, 0.5, 1.0));
+    let arm = placed(&d, b, DVec3::new(1.0, 0.0, 1.0));
+    turn_typed(&mut d, corner, arm, "-30");
+    assert!(
+        (placed(&d, b, DVec3::ZERO) - before).length() < 1e-9,
+        "stopped"
     );
 }

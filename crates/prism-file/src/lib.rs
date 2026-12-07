@@ -159,6 +159,10 @@ struct JointV1 {
     max: Option<f64>,
     #[serde(default, skip_serializing_if = "is_false")]
     stopped: bool,
+    /// The second part in the first's frame when made (schema 23): the
+    /// affine's 12 numbers, column by column.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    zero: Option<[f64; 12]>,
 }
 
 /// The document's materials (schema 8).
@@ -512,6 +516,7 @@ pub fn write(c: &Contents, app: &str) -> Vec<u8> {
                     min: j.min,
                     max: j.max,
                     stopped: j.stopped,
+                    zero: j.zero.map(|z| z.to_cols_array()),
                 })
                 .collect(),
         };
@@ -777,6 +782,7 @@ pub fn read(bytes: &[u8]) -> Result<Contents, FileError> {
                             min: j.min,
                             max: j.max,
                             stopped: j.stopped,
+                            zero: j.zero.map(|z| prism_math::DAffine3::from_cols_array(&z)),
                         },
                     )
                 })

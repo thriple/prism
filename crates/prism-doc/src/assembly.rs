@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use prism_math::{DAffine3, DVec3};
+use prism_math::{DAffine3, DQuat, DVec3};
 use prism_ops::select::Selection;
 use prism_ops::transform;
 use prism_topo::{EdgeId, FaceId, MaterialId, Model, VertexId};
@@ -141,6 +141,11 @@ pub struct Joint {
     pub max: Option<f64>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub stopped: bool,
+    /// The second part's pose in the first's own coordinates when the
+    /// joint was made (its zero): where the joint is now is worked out
+    /// from it (Fit & Mechanisms part 3). Filled in when missing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zero: Option<DAffine3>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -159,42 +164,46 @@ impl Joint {
         self.min.is_none_or(|lo| value >= lo) && self.max.is_none_or(|hi| value <= hi)
     }
 
-    /// `value` brought inside this joint's bounds, nearest side. A
-    /// stopped joint does not move at all.
+    /// `value` brought inside this joint's bounds, nearest side.
     pub fn clamp(&self, value: f64) -> f64 {
-        if self.stopped {
-            return 0.0;
-        }
         let value = self.min.map_or(value, |lo| value.max(lo));
         self.max.map_or(value, |hi| value.min(hi))
     }
 }
 
 impl Joint {
-    /// A Ball joint's turn of `angle` about `axis` (unit), brought inside
-    /// its cone: the stem tilts `t` where cos t = cos a + (1 - cos a) c²,
-    /// c being the stem's share along the turn's axis, so the largest
-    /// turn that keeps t within the cone has cos a = (cos max - c²) /
-    /// (1 - c²). A turn about the stem itself only twists it (no twist
-    /// limit, brief 63). A stopped joint does not move.
-    pub fn clamp_turn(&self, axis: DVec3, angle: f64) -> f64 {
-        if self.stopped {
-            return 0.0;
-        }
+    /// A Ball joint's turn of `angle` about `axis` (unit), cut short where
+    /// its stem would leave the cone: `stem` is where the stem points now,
+    /// turned with the part (`k` = 1) or against it (`k` = -1, the other
+    /// part turning), and the cone is measured from `axis_dir`. A stem
+    /// already outside may still turn back in. Without a cone, unchanged.
+    pub fn clamp_turn(&self, stem: DVec3, axis: DVec3, angle: f64, k: f64) -> f64 {
         let Some(cone) = self.max else {
             return angle;
         };
-        let c2 = axis.dot(self.axis_dir).powi(2);
-        let k = 1.0 - c2;
-        if k <= 1e-12 {
-            return angle;
+        let tilt =
+            |t: f64| (DQuat::from_axis_angle(axis, k * t) * stem).angle_between(self.axis_dir);
+        let most = cone.max(tilt(0.0));
+        // Walk out to the first step past the cone, then narrow it down.
+        const STEPS: usize = 256;
+        let mut ok = 0.0;
+        for i in 1..=STEPS {
+            let t = angle * i as f64 / STEPS as f64;
+            if tilt(t) > most {
+                let mut bad = t;
+                for _ in 0..60 {
+                    let mid = (ok + bad) / 2.0;
+                    if tilt(mid) > most {
+                        bad = mid;
+                    } else {
+                        ok = mid;
+                    }
+                }
+                return ok;
+            }
+            ok = t;
         }
-        let cos = (cone.cos() - c2) / k;
-        if cos <= -1.0 {
-            return angle;
-        }
-        let most = cos.min(1.0).acos();
-        angle.clamp(-most, most)
+        angle
     }
 }
 
@@ -1135,7 +1144,68 @@ impl Assembly {
             })
             .collect();
         self.next_joint = next.max(self.joints.keys().next_back().map_or(0, |k| k.0 + 1));
+        // A joint saved before it kept its zero: where it is now is zero.
+        let zeros: Vec<(JointId, DAffine3)> = self
+            .joints
+            .iter()
+            .filter(|(_, j)| j.zero.is_none())
+            .filter_map(|(id, j)| {
+                let (_, ia) = self.find_instance(j.a)?;
+                let (_, ib) = self.find_instance(j.b)?;
+                Some((*id, ia.transform.inverse() * ib.transform))
+            })
+            .collect();
+        for (id, z) in zeros {
+            if let Some(j) = self.joints.get_mut(&id) {
+                j.zero = Some(z);
+            }
+        }
         self
+    }
+
+    /// Where a joint is now, from its zero: a Hinge's angle (radians,
+    /// within a half turn either way), a Slide's distance, a Ball's tilt
+    /// from its stem (radians); 0 for a Fixed joint.
+    pub fn joint_value(&self, id: JointId) -> Option<f64> {
+        let j = self.joints.get(&id)?;
+        let (ctx, ia) = self.find_instance(j.a)?;
+        let (_, ib) = self.find_instance(j.b)?;
+        let w = self.def_world(ctx)?;
+        // The second part's motion since its zero, in the first's frame.
+        let d = ia.transform.inverse() * ib.transform * j.zero?.inverse();
+        let to_a = (w * ia.transform).inverse();
+        let axis = to_a.transform_vector3(j.axis_dir).normalize_or_zero();
+        let origin = to_a.transform_point3(j.axis_origin);
+        Some(match j.kind {
+            JointKind::Hinge => {
+                let q = DQuat::from_mat3(&d.matrix3);
+                let a = 2.0 * q.xyz().dot(axis).atan2(q.w);
+                // Into (-pi, pi].
+                let tau = std::f64::consts::TAU;
+                let a = a.rem_euclid(tau);
+                if a > std::f64::consts::PI { a - tau } else { a }
+            }
+            JointKind::Slide => (d.transform_point3(origin) - origin).dot(axis),
+            JointKind::Ball => d.transform_vector3(axis).angle_between(axis),
+            JointKind::Fixed => 0.0,
+        })
+    }
+
+    /// Where a Ball joint's stem points now, in the world: its stem as
+    /// made, turned with the second part since.
+    pub fn joint_stem(&self, id: JointId) -> Option<DVec3> {
+        let j = self.joints.get(&id)?;
+        let (ctx, ia) = self.find_instance(j.a)?;
+        let (_, ib) = self.find_instance(j.b)?;
+        let w = self.def_world(ctx)?;
+        let m = w * ib.transform * j.zero?.inverse() * ia.transform.inverse() * w.inverse();
+        Some(m.transform_vector3(j.axis_dir).normalize_or(j.axis_dir))
+    }
+
+    /// A definition's coordinates in the world (for the joints' own,
+    /// which are in the world).
+    pub fn def_world_of(&self, def: DefId) -> Option<DAffine3> {
+        self.def_world(def)
     }
 
     /// A new joint between `a` and `b`, two different instances of `ctx`,
@@ -1156,9 +1226,10 @@ impl Assembly {
             return None;
         }
         let def = self.def(ctx)?;
-        if !def.instances.contains_key(&a) || !def.instances.contains_key(&b) {
+        let (Some(ia), Some(ib)) = (def.instances.get(&a), def.instances.get(&b)) else {
             return None;
-        }
+        };
+        let zero = Some(ia.transform.inverse() * ib.transform);
         let id = JointId(self.next_joint);
         self.next_joint += 1;
         self.joints.insert(
@@ -1172,6 +1243,7 @@ impl Assembly {
                 min: None,
                 max: None,
                 stopped: false,
+                zero,
             },
         );
         Some(id)
@@ -2842,14 +2914,15 @@ impl Assembly {
                 }
             }
         }
-        // A joint whose two parts both moved goes with them (its axis is
-        // in the world; `m` is in `ctx`'s own coordinates).
+        // A joint goes with its first part (its axis is in the world; `m`
+        // is in `ctx`'s own coordinates): a Hinge or Slide turned or slid
+        // along itself is unchanged, a Ball's stem turns with it.
         let Some(w) = self.def_world(ctx) else {
             return;
         };
         let m = w * *m * w.inverse();
         for j in self.joints.values_mut() {
-            if instances.contains(&j.a) && instances.contains(&j.b) {
+            if instances.contains(&j.a) {
                 j.axis_origin = m.transform_point3(j.axis_origin);
                 j.axis_dir = m.transform_vector3(j.axis_dir).normalize_or(j.axis_dir);
             }

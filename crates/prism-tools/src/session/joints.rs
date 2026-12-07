@@ -342,15 +342,55 @@ impl Session {
         found.next().is_none().then_some((*id, *j))
     }
 
-    /// `angle` (about `axis`, unit) brought inside `id`'s limit: a
-    /// Hinge's bounds or a Ball's cone. Unchanged if `id` is None or
+    /// Which way the selected part moves the joint: 1 for its second
+    /// part, -1 for its first (the joint moves the other way).
+    fn joint_side(&self, j: &Joint) -> f64 {
+        if self.groups.contains(&j.b) {
+            1.0
+        } else {
+            -1.0
+        }
+    }
+
+    /// `angle` (about `axis`, unit) cut short where `id` would pass its
+    /// limit, counted from the joint's zero: a Hinge's bounds or a Ball's
+    /// cone. A stopped joint does not turn. Unchanged if `id` is None or
     /// gone.
     pub(super) fn joint_clamp_angle(&self, id: Option<JointId>, axis: DVec3, angle: f64) -> f64 {
-        match id.and_then(|id| self.doc.assembly().joint(id)) {
-            None => angle,
-            Some(j) if j.kind == JointKind::Ball => j.clamp_turn(axis, angle),
-            Some(j) => j.clamp(angle),
+        let asm = self.doc.assembly();
+        let Some((id, j)) = id.and_then(|id| Some((id, asm.joint(id)?))) else {
+            return angle;
+        };
+        if j.stopped {
+            return 0.0;
         }
+        let k = self.joint_side(j);
+        match j.kind {
+            JointKind::Ball => match asm.joint_stem(id) {
+                Some(stem) => j.clamp_turn(stem, axis, angle, k),
+                None => angle,
+            },
+            _ => {
+                let v0 = asm.joint_value(id).unwrap_or(0.0);
+                k * (j.clamp(v0 + k * angle) - v0)
+            }
+        }
+    }
+
+    /// `delta` kept along `id`'s own axis and cut short at its range,
+    /// counted from the joint's zero. A stopped joint does not move.
+    /// Unchanged if `id` is None or gone.
+    pub(super) fn joint_clamp_delta(&self, id: Option<JointId>, delta: DVec3) -> DVec3 {
+        let asm = self.doc.assembly();
+        let Some((id, j)) = id.and_then(|id| Some((id, asm.joint(id)?))) else {
+            return delta;
+        };
+        if j.stopped {
+            return DVec3::ZERO;
+        }
+        let k = self.joint_side(j);
+        let v0 = asm.joint_value(id).unwrap_or(0.0);
+        j.axis_dir * (k * (j.clamp(v0 + k * delta.dot(j.axis_dir)) - v0))
     }
 
     /// The parts a Move, Rotate or Scale of the selected parts takes with
@@ -361,15 +401,6 @@ impl Session {
         through: Option<JointId>,
     ) -> std::collections::BTreeSet<InstanceId> {
         self.doc.assembly().carried(&self.groups, through)
-    }
-
-    /// `delta` kept along `id`'s own axis and brought inside its range,
-    /// unchanged if `id` is None or gone.
-    pub(super) fn joint_clamp_delta(&self, id: Option<JointId>, delta: DVec3) -> DVec3 {
-        let Some(j) = id.and_then(|id| self.doc.assembly().joint(id)) else {
-            return delta;
-        };
-        j.axis_dir * j.clamp(delta.dot(j.axis_dir))
     }
 
     /// How far a joint's gizmo reaches: a share of the model's size, the

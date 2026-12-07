@@ -317,28 +317,63 @@ fn a_balls_turn_stops_at_its_cone() {
         value: Some(30f64.to_radians()),
     });
     let j = *d.assembly().joint(id).unwrap();
+    let stem = d.assembly().joint_stem(id).unwrap();
+    assert!((stem - j.axis_dir).length() < 1e-12, "at its zero");
     // Square to the stem: the turn is the tilt.
-    let a = j.clamp_turn(v(0.0, 0.0, 1.0), 80f64.to_radians());
+    let a = j.clamp_turn(stem, v(0.0, 0.0, 1.0), 80f64.to_radians(), 1.0);
     assert!((a - 30f64.to_radians()).abs() < 1e-9, "{}", a.to_degrees());
-    assert!((j.clamp_turn(v(0.0, 0.0, 1.0), -0.2) + 0.2).abs() < 1e-12);
+    let a = j.clamp_turn(stem, v(0.0, 0.0, 1.0), -0.2, 1.0);
+    assert!((a + 0.2).abs() < 1e-12);
     // About the stem itself: only a twist, never limited.
-    assert_eq!(j.clamp_turn(v(1.0, 0.0, 0.0), 3.0), 3.0);
-    // At 45 degrees to the stem: a bigger turn gives the same 30 degree
-    // tilt. Check by turning the stem.
+    assert_eq!(j.clamp_turn(stem, v(1.0, 0.0, 0.0), 3.0, 1.0), 3.0);
+    // At 45 degrees to the stem: a bigger turn gives the same tilt.
     let axis = v(1.0, 0.0, 1.0).normalize();
-    let a = j.clamp_turn(axis, 170f64.to_radians());
-    let stem = prism_math::DQuat::from_axis_angle(axis, a) * j.axis_dir;
-    assert!((stem.angle_between(j.axis_dir) - 30f64.to_radians()).abs() < 1e-9);
+    let a = j.clamp_turn(stem, axis, 170f64.to_radians(), 1.0);
+    let turned = prism_math::DQuat::from_axis_angle(axis, a) * stem;
+    assert!((turned.angle_between(j.axis_dir) - 30f64.to_radians()).abs() < 1e-9);
     assert!(a > 30f64.to_radians());
 }
 
 #[test]
-fn a_stopped_joint_does_not_move() {
-    let (mut d, _, _, id) = joint_doc(JointKind::Hinge);
-    d.run(Command::SetJointStopped { id, stopped: true });
-    let j = *d.assembly().joint(id).unwrap();
-    assert_eq!(j.clamp(1.0), 0.0);
-    assert_eq!(j.clamp_turn(v(0.0, 0.0, 1.0), 1.0), 0.0);
+fn a_joint_knows_where_it_is_from_its_zero() {
+    let (mut d, a, b, id) = joint_doc(JointKind::Hinge);
+    // The hinge is along x through (1.5, 0.5, 0.5): turn b about it.
+    let turn = |d: &mut Document, i: InstanceId, angle: f64| {
+        d.run(Command::Place {
+            instances: [i].into(),
+            change: prism_doc::Change::Rotate {
+                centre: v(1.5, 0.5, 0.5),
+                axis: v(1.0, 0.0, 0.0),
+                angle,
+            },
+        });
+    };
+    assert_eq!(d.assembly().joint_value(id), Some(0.0));
+    turn(&mut d, b, 0.5);
+    turn(&mut d, b, 0.25);
+    assert!((d.assembly().joint_value(id).unwrap() - 0.75).abs() < 1e-12);
+    // The first part turned the same way: the joint turns back.
+    turn(&mut d, a, 0.25);
+    assert!((d.assembly().joint_value(id).unwrap() - 0.5).abs() < 1e-12);
+    // Both moved together: unchanged.
+    d.run(Command::Place {
+        instances: [a, b].into(),
+        change: prism_doc::Change::Rotate {
+            centre: v(0.0, 0.0, 0.0),
+            axis: v(0.0, 0.0, 1.0),
+            angle: 1.0,
+        },
+    });
+    assert!((d.assembly().joint_value(id).unwrap() - 0.5).abs() < 1e-12);
+
+    let (mut d, _, b, id) = joint_doc(JointKind::Slide);
+    d.run(Command::Place {
+        instances: [b].into(),
+        change: prism_doc::Change::Translate {
+            by: v(0.3, 0.0, 0.0),
+        },
+    });
+    assert!((d.assembly().joint_value(id).unwrap() - 0.3).abs() < 1e-12);
 }
 
 #[test]
