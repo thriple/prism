@@ -562,6 +562,12 @@ pub enum Command {
         instances: BTreeSet<InstanceId>,
         fit: Option<Fit>,
     },
+    /// Put a tolerance modifier on faces of a definition (None takes it off).
+    SetFaceFit {
+        def: DefId,
+        faces: BTreeSet<prism_topo::FaceId>,
+        fit: Option<Fit>,
+    },
     /// Change a machine or material profile (or add one, `index` past the end).
     SetProfile {
         index: usize,
@@ -1004,6 +1010,8 @@ impl Command {
             Command::DeleteJoint { .. } => "Remove Joint",
             Command::SetFit { fit: None, .. } => "Remove Tolerance",
             Command::SetFit { .. } => "Set Tolerance",
+            Command::SetFaceFit { fit: None, .. } => "Remove Tolerance",
+            Command::SetFaceFit { .. } => "Set Tolerance",
             Command::SetProfile { .. } => "Edit Profile",
             Command::SetLocked { locked: true, .. } => "Lock",
             Command::SetLocked { .. } => "Unlock",
@@ -1447,6 +1455,7 @@ impl Command {
             Command::SetJointStopped { id, stopped } => asm.set_joint_stopped(*id, *stopped),
             Command::DeleteJoint { id } => asm.delete_joint(*id),
             Command::SetFit { instances, fit } => asm.set_fit(instances, *fit),
+            Command::SetFaceFit { def, faces, fit } => asm.set_face_fit(*def, faces, *fit),
             Command::SetProfile { index, profile } => asm.set_profile(*index, profile.clone()),
             Command::AddSection { origin, normal } => {
                 asm.add_section(*origin, *normal);
@@ -2118,6 +2127,7 @@ impl Command {
             | Command::SetJointStopped { .. }
             | Command::DeleteJoint { .. }
             | Command::SetFit { .. }
+            | Command::SetFaceFit { .. }
             | Command::SetProfile { .. }
             | Command::AddSection { .. }
             | Command::MoveSection { .. }

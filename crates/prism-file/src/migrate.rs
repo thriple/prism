@@ -98,6 +98,8 @@ pub fn migrate(mut raw: Raw) -> Result<Raw, FileError> {
             22 => raw,
             // Schema 24 adds tolerance modifiers (`fits.json`, optional).
             23 => raw,
+            // Schema 25 adds face modifiers and two kinds (optional fields).
+            24 => raw,
             s => return Err(FileError::Damaged(format!("no migration from schema {s}"))),
         };
         schema += 1;

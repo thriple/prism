@@ -85,3 +85,67 @@ fn nothing_selected_is_refused_plainly() {
     s.fit_input(FitOp::Kind(Some(FitKind::Press)));
     assert_eq!(s.hint(), prism_tools::session::FIT_PICK);
 }
+
+#[test]
+fn faces_take_a_clearance_but_not_a_shrink() {
+    let mut s = peg();
+    act(&mut s, "view.compensated");
+    // Into the group, and every face of it selected.
+    let i = *s.selected_groups().iter().next().unwrap();
+    let def = s.document().assembly().find_instance(i).unwrap().1.def;
+    s.open_group(i);
+    act(&mut s, "edit.selall");
+    let p = s.fit_panel();
+    assert!(p.faces && p.selected == 6, "{p:?}");
+    assert_eq!(p.kinds, FitKind::FACE.to_vec());
+    s.fit_input(FitOp::Kind(Some(FitKind::Shrink)));
+    assert_eq!(s.hint(), prism_tools::session::FIT_FACE);
+    s.fit_input(FitOp::Profile(2));
+    s.fit_input(FitOp::Kind(Some(FitKind::Clearance)));
+    let fits = &s.document().assembly().face_fits()[&def];
+    assert_eq!(fits.len(), 6);
+    assert!(
+        s.fit_panel().effect.contains("moved in"),
+        "{}",
+        s.fit_panel().effect
+    );
+    // Drawn as it is while the group is open; closed, every face moved
+    // in by 0.1 mm: 9.8 mm across.
+    assert!((width(&s) - 0.010).abs() < 1e-9, "{}", width(&s));
+    s.handle(&Event {
+        t: 0.0,
+        input: Input::Key {
+            key: prism_tools::Key::Escape,
+        },
+    });
+    s.handle(&Event {
+        t: 0.0,
+        input: Input::Key {
+            key: prism_tools::Key::Escape,
+        },
+    });
+    assert!((width(&s) - 0.0098).abs() < 1e-9, "{}", width(&s));
+}
+
+#[test]
+fn model_health_flags_a_part_thinner_than_its_bit() {
+    let mut s = peg();
+    // CNC: a 3.175 mm bit, but the peg is 10 mm: nothing thin.
+    s.fit_input(FitOp::Profile(1));
+    s.fit_input(FitOp::Kind(Some(FitKind::Clearance)));
+    let row = |s: &Session| {
+        s.health_rows()
+            .into_iter()
+            .find(|r| r.key == "minfeature")
+            .unwrap()
+    };
+    assert_eq!(row(&s).count, 0);
+    // A 20 mm minimum: the peg's 10 mm walls are too thin.
+    s.fit_text(ProfileField::MinFeature, "20mm");
+    let r = row(&s);
+    assert_eq!(r.count, 1);
+    assert!(r.detail.contains("wall"), "{}", r.detail);
+    act(&mut s, "edit.desel");
+    s.select_health("minfeature");
+    assert_eq!(s.selected_groups().len(), 1);
+}

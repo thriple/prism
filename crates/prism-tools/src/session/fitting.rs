@@ -15,14 +15,16 @@ pub enum ProfileField {
     Tool,
     Clearance,
     Shrink,
+    MinFeature,
 }
 
 impl ProfileField {
-    pub const ALL: [ProfileField; 4] = [
+    pub const ALL: [ProfileField; 5] = [
         ProfileField::Kerf,
         ProfileField::Tool,
         ProfileField::Clearance,
         ProfileField::Shrink,
+        ProfileField::MinFeature,
     ];
 
     pub fn label(self) -> &'static str {
@@ -31,6 +33,7 @@ impl ProfileField {
             ProfileField::Tool => "Bit diameter",
             ProfileField::Clearance => "Clearance",
             ProfileField::Shrink => "Shrink",
+            ProfileField::MinFeature => "Minimum feature",
         }
     }
 
@@ -40,6 +43,7 @@ impl ProfileField {
             ProfileField::Tool => p.tool,
             ProfileField::Clearance => p.clearance,
             ProfileField::Shrink => p.shrink,
+            ProfileField::MinFeature => p.min_feature,
         }
     }
 
@@ -49,6 +53,7 @@ impl ProfileField {
             ProfileField::Tool => p.tool = v.max(0.0),
             ProfileField::Clearance => p.clearance = v.max(0.0),
             ProfileField::Shrink => p.shrink = v.clamp(0.0, 0.5),
+            ProfileField::MinFeature => p.min_feature = v.max(0.0),
         }
     }
 }
@@ -67,8 +72,12 @@ pub enum FitOp {
 /// What the window shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FitPanel {
-    /// How many groups and components are selected.
+    /// How many groups and components are selected, or faces when no
+    /// group is (`faces`).
     pub selected: usize,
+    pub faces: bool,
+    /// The kinds the selection can take (a face only moves).
+    pub kinds: Vec<FitKind>,
     /// Their modifier's kind, when they all have the same (None: none).
     pub kind: Option<FitKind>,
     /// Their modifiers differ.
@@ -83,22 +92,69 @@ pub struct FitPanel {
 }
 
 /// Said when the window is used with nothing selected.
-pub const FIT_PICK: &str = "Select a group or component to put a tolerance modifier on";
+pub const FIT_PICK: &str = "Select a group, a component or faces to put a tolerance modifier on";
+/// Said when a face is given a kind only a whole part takes.
+pub const FIT_FACE: &str = "A face takes a Clearance or Press fit; Shrink, Kerf and Dog-bone are for a whole group or component";
+
+/// What the window's modifier goes on.
+enum Target {
+    Parts(std::collections::BTreeSet<prism_doc::InstanceId>),
+    Faces(
+        prism_doc::DefId,
+        std::collections::BTreeSet<prism_topo::FaceId>,
+    ),
+}
 
 impl Session {
+    /// The selected groups and components, or else the selected faces of
+    /// the open group.
+    fn fit_target(&self) -> Option<Target> {
+        if !self.groups.is_empty() {
+            return Some(Target::Parts(self.groups.clone()));
+        }
+        if self.selection.faces.is_empty() {
+            return None;
+        }
+        let def = self
+            .doc
+            .assembly()
+            .context_def(&self.ctx)
+            .unwrap_or(prism_doc::ROOT);
+        Some(Target::Faces(def, self.selection.faces.clone()))
+    }
+
+    /// The modifier of each thing selected.
+    fn fit_target_fits(&self, t: &Target) -> Vec<Option<Fit>> {
+        let asm = self.doc.assembly();
+        match t {
+            Target::Parts(g) => g.iter().map(|i| asm.fit(*i)).collect(),
+            Target::Faces(d, fs) => fs.iter().map(|f| asm.face_fit(*d, *f)).collect(),
+        }
+    }
+
     /// What the Tolerance window shows for the selection.
     pub fn fit_panel(&self) -> FitPanel {
         let asm = self.doc.assembly();
         let profiles = asm.profiles();
-        let fits: Vec<Option<Fit>> = self.groups.iter().map(|i| asm.fit(*i)).collect();
+        let target = self.fit_target();
+        let fits = target
+            .as_ref()
+            .map_or_else(Vec::new, |t| self.fit_target_fits(t));
         let first = fits.first().copied().flatten();
         let mixed = fits.iter().any(|f| *f != fits[0]);
         let profile = first
             .map(|f| f.profile)
             .unwrap_or(self.fit_profile)
             .min(profiles.len().saturating_sub(1));
+        let faces = matches!(target, Some(Target::Faces(..)));
         let mut p = FitPanel {
-            selected: self.groups.len(),
+            selected: fits.len(),
+            faces,
+            kinds: if faces {
+                FitKind::FACE.to_vec()
+            } else {
+                FitKind::ALL.to_vec()
+            },
             kind: first.map(|f| f.kind),
             mixed,
             profiles: profiles.iter().map(|p| p.name.clone()).collect(),
@@ -113,17 +169,27 @@ impl Session {
             p.effect = match first.filter(|_| !mixed) {
                 Some(f) => {
                     let (d, k) = f.amounts(pr);
-                    if f.kind == FitKind::Shrink {
-                        format!("Exported {:.2} % larger", (k - 1.0) * 100.0)
-                    } else {
-                        format!(
+                    match f.kind {
+                        FitKind::Shrink => {
+                            format!("Exported {:.2} % larger", (k - 1.0) * 100.0)
+                        }
+                        FitKind::DogBone => format!(
+                            "Inside corners relieved for a {} bit",
+                            self.number.show(pr.tool)
+                        ),
+                        _ if faces => format!(
+                            "Exported with the faces moved {} {}",
+                            if d < 0.0 { "in" } else { "out" },
+                            self.number.show(d.abs())
+                        ),
+                        _ => format!(
                             "Exported {} each side {}",
                             if d < 0.0 { "smaller" } else { "larger" },
                             self.number.show(d.abs())
-                        )
+                        ),
                     }
                 }
-                None if mixed => "The selected parts' modifiers differ".to_owned(),
+                None if mixed => "The selection's modifiers differ".to_owned(),
                 None => "Exported as drawn".to_owned(),
             };
         }
@@ -163,42 +229,62 @@ impl Session {
         }
     }
 
+    /// The command that puts `fit` on the target.
+    fn fit_command(t: Target, fit: Option<Fit>) -> Command {
+        match t {
+            Target::Parts(instances) => Command::SetFit { instances, fit },
+            Target::Faces(def, faces) => Command::SetFaceFit { def, faces, fit },
+        }
+    }
+
     pub(super) fn fit_set(&mut self, op: &FitOp) {
         let asm = self.doc.assembly();
-        let chosen = self
-            .groups
-            .iter()
-            .find_map(|i| asm.fit(*i))
+        let target = self.fit_target();
+        let chosen = target
+            .as_ref()
+            .and_then(|t| self.fit_target_fits(t).into_iter().flatten().next())
             .map_or(self.fit_profile, |f| f.profile);
         match op {
             FitOp::Kind(kind) => {
-                if self.groups.is_empty() {
+                let Some(t) = target else {
                     self.notice = Some(FIT_PICK);
+                    return;
+                };
+                if let (Target::Faces(..), Some(k)) = (&t, kind)
+                    && !FitKind::FACE.contains(k)
+                {
+                    self.notice = Some(FIT_FACE);
                     return;
                 }
                 let fit = kind.map(|kind| Fit {
                     kind,
                     profile: chosen,
                 });
-                self.run(Command::SetFit {
-                    instances: self.groups.clone(),
-                    fit,
-                });
+                self.run(Self::fit_command(t, fit));
             }
             FitOp::Profile(k) => {
                 self.fit_profile = *k;
-                let with: std::collections::BTreeSet<_> = self
-                    .groups
-                    .iter()
-                    .copied()
-                    .filter(|i| asm.fit(*i).is_some())
-                    .collect();
-                let kind = with.iter().find_map(|i| asm.fit(*i)).map(|f| f.kind);
+                let Some(t) = target else { return };
+                let kind = self
+                    .fit_target_fits(&t)
+                    .into_iter()
+                    .flatten()
+                    .next()
+                    .map(|f| f.kind);
+                // Only the things that have a modifier change profile.
+                let t = match t {
+                    Target::Parts(g) => {
+                        Target::Parts(g.into_iter().filter(|i| asm.fit(*i).is_some()).collect())
+                    }
+                    Target::Faces(d, fs) => Target::Faces(
+                        d,
+                        fs.into_iter()
+                            .filter(|f| asm.face_fit(d, *f).is_some())
+                            .collect(),
+                    ),
+                };
                 if let Some(kind) = kind {
-                    self.run(Command::SetFit {
-                        instances: with,
-                        fit: Some(Fit { kind, profile: *k }),
-                    });
+                    self.run(Self::fit_command(t, Some(Fit { kind, profile: *k })));
                 }
             }
             FitOp::Set(field, v) => {

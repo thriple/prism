@@ -513,6 +513,40 @@ fn fits_round_trip() {
     assert_eq!(back.assembly.fit(a).unwrap().profile, 1);
     assert_eq!(back.assembly.profiles()[0].kerf, 0.0002);
     assert_eq!(write(&back, "test"), bytes);
+    // A face's modifier, a Dog-bone, and a minimum feature (schema 25).
+    let def = d.assembly().find_instance(a).unwrap().1.def;
+    let face = d
+        .assembly()
+        .def(def)
+        .unwrap()
+        .model
+        .faces()
+        .next()
+        .unwrap()
+        .0;
+    d.run(Command::SetFaceFit {
+        def,
+        faces: [face].into(),
+        fit: Some(prism_doc::Fit {
+            kind: prism_doc::FitKind::Clearance,
+            profile: 2,
+        }),
+    });
+    d.run(Command::SetFit {
+        instances: [a].into(),
+        fit: Some(prism_doc::Fit {
+            kind: prism_doc::FitKind::DogBone,
+            profile: 1,
+        }),
+    });
+    let c = Contents {
+        assembly: d.assembly().clone(),
+        settings: Default::default(),
+    };
+    let back = read(&write(&c, "test")).expect("reads");
+    assert_eq!(back.assembly, c.assembly);
+    assert_eq!(back.assembly.face_fit(def, face).unwrap().profile, 2);
+    assert_eq!(back.assembly.profiles()[1].min_feature, 0.003_175);
 }
 
 /// Joints are saved and read back exactly (schema 19); a file with none

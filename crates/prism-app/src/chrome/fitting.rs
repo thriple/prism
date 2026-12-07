@@ -1,10 +1,9 @@
 //! The Tolerance window (Fit & Mechanisms part 4): a modifier on the
-//! selected groups and components, the machine profile it takes its
+//! selected groups and components (or faces, 4b), the machine profile it takes its
 //! amount from, and that profile's values. Tools > Fabrication > Tolerance
 //! Modifier opens it in the side column.
 
 use egui::{RichText, Ui};
-use prism_doc::FitKind;
 use prism_tools::session::FitOp;
 use prism_ui::theme::{color, size};
 use prism_ui::widgets::{SideCard, SoftButton, field};
@@ -20,7 +19,7 @@ pub(super) fn card(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<
     let f = &data.fit;
     let resp = SideCard::new(TITLE)
         .subtitle(if f.selected == 0 {
-            "Select a group or component"
+            "Select a group, a component or faces"
         } else {
             "Applied on export; the drawn part stays as it is"
         })
@@ -34,7 +33,7 @@ pub(super) fn card(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<
                     {
                         ops.push(PanelOp::Fit(FitOp::Kind(None)));
                     }
-                    for k in FitKind::ALL {
+                    for k in f.kinds.iter().copied() {
                         let on = f.kind == Some(k) && !f.mixed;
                         if ui
                             .add(SoftButton::new(k.name()).small().selected(on))

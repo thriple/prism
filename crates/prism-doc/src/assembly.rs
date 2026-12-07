@@ -385,6 +385,9 @@ pub struct Assembly {
     fits: BTreeMap<InstanceId, crate::fit::Fit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     profiles: Option<Vec<crate::fit::Profile>>,
+    /// Tolerance modifiers on single faces of a definition (part 4b).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    face_fits: BTreeMap<DefId, BTreeMap<FaceId, crate::fit::Fit>>,
     /// The document's tolerance (DECISIONS #42): one fixed distance, given
     /// to every definition's model.
     #[serde(default)]
@@ -458,6 +461,7 @@ impl Assembly {
             joints: BTreeMap::new(),
             next_joint: 0,
             fits: BTreeMap::new(),
+            face_fits: BTreeMap::new(),
             profiles: None,
             tol,
             glued: BTreeMap::new(),
@@ -595,6 +599,7 @@ impl Assembly {
             joints: BTreeMap::new(),
             next_joint: 0,
             fits: BTreeMap::new(),
+            face_fits: BTreeMap::new(),
             profiles: None,
             tol,
             glued: BTreeMap::new(),
@@ -1279,15 +1284,82 @@ impl Assembly {
         self
     }
 
-    /// The copy made on export (PLAN 1.15): each group or component with a
-    /// modifier grown, shrunk or scaled by its profile's amount, its own
-    /// geometry only (groups inside it are left as drawn). A component
-    /// with a modifier gets a copy of its own. Also says which parts
-    /// could not be changed (not closed solids), by instance.
-    pub fn compensated(&self) -> (Assembly, Vec<InstanceId>) {
+    /// Every definition's face modifiers.
+    pub fn face_fits(&self) -> &BTreeMap<DefId, BTreeMap<FaceId, crate::fit::Fit>> {
+        &self.face_fits
+    }
+
+    /// A face's modifier.
+    pub fn face_fit(&self, def: DefId, f: FaceId) -> Option<crate::fit::Fit> {
+        self.face_fits.get(&def)?.get(&f).copied()
+    }
+
+    /// Put a modifier on faces of `def`, or take theirs off (None).
+    pub fn set_face_fit(
+        &mut self,
+        def: DefId,
+        faces: &BTreeSet<FaceId>,
+        fit: Option<crate::fit::Fit>,
+    ) {
+        let Some(d) = self.def(def) else {
+            return;
+        };
+        let live: Vec<FaceId> = faces
+            .iter()
+            .copied()
+            .filter(|f| d.model.face(*f).is_some())
+            .collect();
+        let map = self.face_fits.entry(def).or_default();
+        for f in live {
+            match fit {
+                Some(x) => map.insert(f, x),
+                None => map.remove(&f),
+            };
+        }
+        if map.is_empty() {
+            self.face_fits.remove(&def);
+        }
+    }
+
+    /// Set the face modifiers from a file.
+    pub fn with_face_fits(
+        mut self,
+        face_fits: BTreeMap<DefId, BTreeMap<FaceId, crate::fit::Fit>>,
+    ) -> Self {
+        self.face_fits = face_fits;
+        self
+    }
+
+    /// The copy made on export (PLAN 1.15). First each definition's faces
+    /// with a modifier are moved along their normals (every copy of a
+    /// component alike: it is the component's own geometry). Then each
+    /// group or component with a modifier is grown, shrunk, scaled or
+    /// relieved by its profile's amount, its own geometry only (groups
+    /// inside it are left as drawn); a component with a modifier gets a
+    /// copy of its own. Also says how many parts could not be changed
+    /// (not closed solids, or a face that would not move): they are left
+    /// as drawn.
+    pub fn compensated(&self) -> (Assembly, usize) {
         let mut out = self.clone();
-        let mut failed = Vec::new();
+        let mut failed = 0;
         let profiles = self.profiles();
+        for (def, faces) in &self.face_fits {
+            let Some(model) = self.def(*def).map(|d| d.model.clone()) else {
+                continue;
+            };
+            let moves: Vec<(FaceId, f64)> = faces
+                .iter()
+                .filter_map(|(f, fit)| Some((*f, fit.amounts(profiles.get(fit.profile)?).0)))
+                .collect();
+            match prism_ops::compensate::offset_faces(&model, &moves) {
+                Ok(m) => {
+                    if let Some(d) = out.def_mut_live(*def) {
+                        d.model = m;
+                    }
+                }
+                Err(_) => failed += 1,
+            }
+        }
         for (i, fit) in &self.fits {
             let Some((parent, inst)) = self.find_instance(*i) else {
                 continue;
@@ -1296,13 +1368,18 @@ impl Assembly {
                 continue;
             };
             let (d, k) = fit.amounts(p);
-            let Some(model) = self.def(inst.def).map(|d| d.model.clone()) else {
+            let Some(model) = out.def(inst.def).map(|d| d.model.clone()) else {
                 continue;
             };
-            let mut m = match prism_ops::compensate::offset_body(&model, d) {
+            let made = if fit.kind == crate::fit::FitKind::DogBone {
+                prism_ops::compensate::dog_bone(&model, p.tool / 2.0)
+            } else {
+                prism_ops::compensate::offset_body(&model, d)
+            };
+            let mut m = match made {
                 Ok(m) => m,
                 Err(_) => {
-                    failed.push(*i);
+                    failed += 1;
                     continue;
                 }
             };

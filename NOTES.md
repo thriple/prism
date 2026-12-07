@@ -5834,3 +5834,19 @@ The owner found the 89 cases too many and many alike, so step 5's review was mad
   - Sweep Motion Range still checks the drawn parts, not the compensated ones.
   - Show Compensated rebuilds the copy on every edit while it is on; fine for a few parts.
   - Profiles can be edited but not added, renamed or removed from the window (`SetProfile` past the end adds one; no UI yet).
+
+## Fit & Mechanisms part 4b: face modifiers, Kerf, Dog-bone, minimum feature (brief 63, 2026-12-07)
+
+- **Face modifiers** (`Command::SetFaceFit`, `Assembly::face_fits`): Clearance or Press on chosen faces of a definition (the open group's, or loose geometry). On export each moves along its own normal by the profile's amount, the way Push/Pull moves it (`prism_ops::compensate::offset_faces`): a hole's wall with Clearance moves into the material, so the hole grows. They belong to the definition, so every copy of a component gets them. Shrink, Kerf and Dog-bone are refused on a face, with a plain reason.
+- **Kerf:** the whole part out by half the profile's kerf, so the cut on the waste side leaves it at its drawn size. Outside corners stay sharp (a real beam rounds them by the kerf's radius; well under the tolerance that matters for a fit). Applies to mesh export too, harmlessly.
+- **Dog-bone:** a round relief the size of the profile's bit at each inside corner along the part's own blue axis (`inside_corners`, `dog_bone`): the axis a router cuts down with the part flat on the bed. The relief passes through the corner (10 tolerances past it, so the boolean crosses both walls cleanly). Inside corners along other axes (a pocket's floor) are left alone; a part cut on its side needs its group's axes turned first.
+- **Minimum feature:** a new profile value (Laser 0.5 mm, CNC 3.175 mm, FDM 0.8 mm: my defaults). Model Health's "Thinner than the machine makes" counts parts with a modifier that have a wall thinner, or a slot narrower, than it (`thin_features`: facing flat faces, overlap judged by their boxes). Clicking the row selects those parts. Flagged, not changed.
+- **Kernel fix (found on the way):** subtracting a round rod a few millimetres across left the result open (any radius under about 4.5 mm with the default 0.01 mm tolerance). The curved crossing's grid starts half a step past each face, and a grid point within ten tolerances of an outline counts as on it; on a small curve half a step is under that, so each half of a cut cylinder ran past its seam and a straight crossing doubled back past its own end. `crossing::Tracer::runs` now leaves those points off a run's ends and puts the end on the outline. Regression test: `boolean::small_round_holes_and_notches_are_closed_solids`. Holes made with the Hole tool in small parts likely had the same problem.
+- **Show Compensated** is off while a group is open (what is edited is the drawn geometry).
+- File format 25 (`faces` in `fits.json`; two kinds; `min_feature`).
+- Geometry rules (DECISIONS #42/#43) unchanged: modifiers change only the export copy, never the drawn model.
+- **Left over:**
+  - A face modifier is keyed by face id; an edit that replaces the face drops it (it is skipped on export), and in rare cases a new face could take the old id.
+  - Thin-feature overlap uses the faces' boxes, so an L-shaped face can be flagged against a face it does not really face.
+  - Round holes smaller than the bit are part 5's Fit Helper, not this check.
+

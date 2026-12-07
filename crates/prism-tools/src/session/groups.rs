@@ -178,8 +178,13 @@ impl Session {
             self.ctx.pop();
         }
         // View > Show Compensated: parts with a tolerance modifier as
-        // they will be exported.
-        let asm = if self.view.compensated && !self.doc.assembly().fits().is_empty() {
+        // they will be exported. Not while a group is open: what is
+        // edited is the drawn geometry.
+        let asm = if self.view.compensated
+            && self.ctx.is_empty()
+            && (!self.doc.assembly().fits().is_empty()
+                || !self.doc.assembly().face_fits().is_empty())
+        {
             self.doc.assembly().compensated().0
         } else {
             self.doc.assembly().clone()

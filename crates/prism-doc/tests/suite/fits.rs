@@ -64,7 +64,7 @@ fn a_clearance_fit_exports_a_10mm_peg_at_9_8mm_and_leaves_it_drawn_at_10() {
     }));
     assert!((width(d.assembly(), p) - 0.010).abs() < 1e-9);
     let (out, failed) = d.assembly().compensated();
-    assert!(failed.is_empty());
+    assert_eq!(failed, 0);
     assert!((width(&out, p) - 0.0098).abs() < 1e-9, "{}", width(&out, p));
     // Undo takes the modifier off.
     d.undo();
@@ -99,4 +99,88 @@ fn press_and_shrink_make_it_larger() {
     });
     let w = width(&d.assembly().compensated().0, p);
     assert!((w * 0.98 - 0.010).abs() < 1e-9, "{w}");
+}
+
+#[test]
+fn a_face_modifier_moves_only_that_face_and_undoes() {
+    let mut d = Document::new();
+    let p = peg(&mut d);
+    let def = d.assembly().find_instance(p).unwrap().1.def;
+    let side = prism_ops::face_at(
+        &d.assembly().def(def).unwrap().model,
+        DVec3::new(0.010, 0.005, 0.010),
+    )
+    .expect("the +x side");
+    assert!(d.run(Command::SetFaceFit {
+        def,
+        faces: [side].into(),
+        fit: Some(Fit {
+            kind: FitKind::Clearance,
+            profile: 2,
+        }),
+    }));
+    let (out, failed) = d.assembly().compensated();
+    assert_eq!(failed, 0);
+    assert!((width(&out, p) - 0.0099).abs() < 1e-9, "{}", width(&out, p));
+    assert!(
+        (width(d.assembly(), p) - 0.010).abs() < 1e-9,
+        "drawn as it is"
+    );
+    d.undo();
+    assert!(d.assembly().face_fits().is_empty());
+}
+
+#[test]
+fn a_dog_bone_modifier_relieves_an_inside_corner_on_export() {
+    let mut d = Document::new();
+    // An L: a 20 mm square plate, 6 mm thick, less a 10 mm square.
+    for (x0, y0, x1, y1) in [(0.0, 0.0, 0.020, 0.010), (0.0, 0.010, 0.010, 0.020)] {
+        d.run(Command::Rect {
+            x0,
+            y0,
+            x1,
+            y1,
+            z: 0.0,
+        });
+    }
+    for at in [DVec3::new(0.015, 0.005, 0.0), DVec3::new(0.005, 0.015, 0.0)] {
+        let f = prism_ops::face_at(d.model(), at).expect("half");
+        let up = d.model().face(f).unwrap().plane().unwrap().normal.z > 0.0;
+        d.run(Command::PushPull {
+            face: f,
+            distance: if up { 0.006 } else { -0.006 },
+            new_loop: false,
+        });
+    }
+    let m = d.model();
+    assert!(prism_ops::boolean::is_solid(m), "one L-shaped solid");
+    let sel = Selection {
+        edges: m.edges().map(|(id, _)| id).collect(),
+        faces: m.faces().map(|(id, _)| id).collect(),
+        ..Default::default()
+    };
+    let l = d.assembly().next_instance();
+    d.run(Command::MakeGroup {
+        selection: sel,
+        instances: BTreeSet::new(),
+    });
+    d.run(Command::SetFit {
+        instances: [l].into(),
+        fit: Some(Fit {
+            kind: FitKind::DogBone,
+            profile: 1, // CNC, 3.175 mm bit
+        }),
+    });
+    let (out, failed) = d.assembly().compensated();
+    assert_eq!(failed, 0);
+    let (_, inst) = out.find_instance(l).unwrap();
+    let m = &out.def(inst.def).unwrap().model;
+    assert!(prism_ops::boolean::is_solid(m));
+    assert!(m.faces().any(|(_, f)| f.is_curved()), "a round relief");
+    let drawn = &d
+        .assembly()
+        .def(d.assembly().find_instance(l).unwrap().1.def)
+        .unwrap()
+        .model;
+    assert!(!drawn.faces().any(|(_, f)| f.is_curved()), "drawn as it is");
 }

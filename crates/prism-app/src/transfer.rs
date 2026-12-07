@@ -784,7 +784,7 @@ impl Transfer {
             let printing = matches!(f.extension(), "stl" | "3mf");
             let note =
                 prism_ops::health::export_note(whole.as_ref().unwrap_or(s.model()), printing);
-            let note = match (note, unfit_note(unfit.len())) {
+            let note = match (note, unfit_note(unfit)) {
                 (Some(a), Some(b)) => Some(format!("{a} {b}")),
                 (a, b) => a.or(b),
             };
@@ -866,16 +866,17 @@ fn has_choice(s: &Session) -> bool {
 }
 
 /// Said after an export when some parts with a tolerance modifier could
-/// not be grown or shrunk (not closed solids): they went out as drawn.
+/// not be changed (not closed solids, or a face that would not move):
+/// they went out as drawn.
 fn unfit_note(n: usize) -> Option<String> {
     match n {
         0 => None,
         1 => Some(
-            "1 part with a tolerance modifier is not a closed solid, so it went out as drawn."
+            "1 part with a tolerance modifier could not be changed, so it went out as drawn."
                 .to_owned(),
         ),
         n => Some(format!(
-            "{n} parts with a tolerance modifier are not closed solids, so they went out as drawn."
+            "{n} parts with a tolerance modifier could not be changed, so they went out as drawn."
         )),
     }
 }

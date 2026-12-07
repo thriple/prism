@@ -20,6 +20,10 @@ pub struct Profile {
     pub clearance: f64,
     /// How much the material shrinks as it cools (a print).
     pub shrink: f64,
+    /// The thinnest wall or narrowest slot the machine makes well (Model
+    /// Health flags thinner ones; 4b). Zero: not checked.
+    #[serde(default)]
+    pub min_feature: f64,
 }
 
 /// The three profiles a document starts with (brief 63).
@@ -31,6 +35,7 @@ pub fn starting_profiles() -> Vec<Profile> {
             tool: 0.0,
             clearance: 0.000_1,
             shrink: 0.0,
+            min_feature: 0.000_5,
         },
         Profile {
             name: "CNC, 3.175 mm bit".to_owned(),
@@ -38,6 +43,7 @@ pub fn starting_profiles() -> Vec<Profile> {
             tool: 0.003_175,
             clearance: 0.000_2,
             shrink: 0.0,
+            min_feature: 0.003_175,
         },
         Profile {
             name: "FDM print".to_owned(),
@@ -45,6 +51,7 @@ pub fn starting_profiles() -> Vec<Profile> {
             tool: 0.0,
             clearance: 0.000_2,
             shrink: 0.0,
+            min_feature: 0.000_8,
         },
     ]
 }
@@ -60,16 +67,34 @@ pub enum FitKind {
     /// Larger by the profile's shrink, about its own middle, so it shrinks
     /// back to size as it cools.
     Shrink,
+    /// Larger all over by half the profile's kerf: the cut, on the waste
+    /// side of the line, leaves the part at its drawn size (4b).
+    Kerf,
+    /// A round relief the size of the profile's bit at each inside corner
+    /// along the part's blue axis, so a square corner fits all the way in
+    /// (4b).
+    DogBone,
 }
 
 impl FitKind {
-    pub const ALL: [FitKind; 3] = [FitKind::Clearance, FitKind::Press, FitKind::Shrink];
+    pub const ALL: [FitKind; 5] = [
+        FitKind::Clearance,
+        FitKind::Press,
+        FitKind::Shrink,
+        FitKind::Kerf,
+        FitKind::DogBone,
+    ];
+
+    /// The kinds a single face can take: it moves along its own normal.
+    pub const FACE: [FitKind; 2] = [FitKind::Clearance, FitKind::Press];
 
     pub fn name(self) -> &'static str {
         match self {
             FitKind::Clearance => "Clearance fit",
             FitKind::Press => "Press fit",
             FitKind::Shrink => "Shrink",
+            FitKind::Kerf => "Kerf",
+            FitKind::DogBone => "Dog-bone",
         }
     }
 }
@@ -91,6 +116,8 @@ impl Fit {
             FitKind::Clearance => (-p.clearance / 2.0, 1.0),
             FitKind::Press => (p.clearance / 2.0, 1.0),
             FitKind::Shrink => (0.0, 1.0 / (1.0 - p.shrink.clamp(0.0, 0.5))),
+            FitKind::Kerf => (p.kerf / 2.0, 1.0),
+            FitKind::DogBone => (0.0, 1.0),
         }
     }
 }

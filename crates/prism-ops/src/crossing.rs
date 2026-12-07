@@ -759,19 +759,43 @@ impl Tracer<'_> {
                 i += 1;
                 continue;
             }
+            let mut j = i;
+            while j < pts.len() && flags[j] {
+                j += 1;
+            }
+            // Places taken as in only for being near an outline (within
+            // ten tolerances of it) are left off the run's ends: the end
+            // is put on the outline itself. Else, where the grid's step is
+            // under ten tolerances (a small curve), a run doubles back past
+            // its own end, and both halves of a cut cylinder overrun their
+            // seam.
+            let strict = |q: DVec2| self.a.holds_2d(q, 0.0) && self.b.holds(self.point(q), 0.0);
+            let (mut s, mut e) = (i, j);
+            while s < e && !strict(pts[s]) {
+                s += 1;
+            }
+            while e > s && !strict(pts[e - 1]) {
+                e -= 1;
+            }
+            // None of it strictly in (a crossing along an outline): as
+            // traced.
+            let any = s < e;
+            if !any {
+                (s, e) = (i, j);
+            }
             let mut run: Vec<DVec3> = Vec::new();
             if i > 0 {
                 let b = self.bisect(pts[i], pts[i - 1]);
                 run.push(self.snap(self.point(b)));
+            } else if any && (s > i || !strict(pts[i])) {
+                run.push(self.snap(self.point(pts[i])));
             }
-            let mut j = i;
-            while j < pts.len() && flags[j] {
-                run.push(self.point(pts[j]));
-                j += 1;
-            }
+            run.extend(pts[s..e].iter().map(|q| self.point(*q)));
             if j < pts.len() {
                 let b = self.bisect(pts[j - 1], pts[j]);
                 run.push(self.snap(self.point(b)));
+            } else if any && (e < j || !strict(pts[j - 1])) {
+                run.push(self.snap(self.point(pts[j - 1])));
             }
             out.push((run, false));
             i = j;

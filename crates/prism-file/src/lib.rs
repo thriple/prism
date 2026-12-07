@@ -60,8 +60,9 @@ pub use migrate::{Raw, migrate};
 /// `groups.json`). Schema 21: hidden edges and faces (geometry layout 10), and groups shown
 /// in spite of a hidden tag (`shown_anyway` in `groups.json`). Schema 22:
 /// glue. Schema 23: Ball and Fixed joints. Schema 24: tolerance modifiers
-/// and profiles (`fits.json`).
-pub const SCHEMA: u32 = 24;
+/// and profiles (`fits.json`). Schema 25: modifiers on faces, Kerf and
+/// Dog-bone, a profile's minimum feature.
+pub const SCHEMA: u32 = 25;
 /// The `format` field of every manifest.
 pub const FORMAT: &str = "prism";
 /// The file extension.
@@ -175,6 +176,9 @@ struct FitsV1 {
     /// None: the starting three.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     profiles: Option<Vec<prism_doc::Profile>>,
+    /// Modifiers on single faces (schema 25): (definition, face, modifier).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    faces: Vec<(u32, u32, prism_doc::Fit)>,
 }
 
 /// The document's materials (schema 8).
@@ -534,7 +538,7 @@ pub fn write(c: &Contents, app: &str) -> Vec<u8> {
         };
         files.push((JOINTS.to_owned(), pretty(&m)));
     }
-    if !asm.fits().is_empty() || asm.own_profiles().is_some() {
+    if !asm.fits().is_empty() || asm.own_profiles().is_some() || !asm.face_fits().is_empty() {
         manifest.entries.push(Entry {
             path: FITS.to_owned(),
             kind: "fits".to_owned(),
@@ -543,6 +547,11 @@ pub fn write(c: &Contents, app: &str) -> Vec<u8> {
         let m = FitsV1 {
             fits: asm.fits().iter().map(|(i, f)| (i.0, *f)).collect(),
             profiles: asm.own_profiles().cloned(),
+            faces: asm
+                .face_fits()
+                .iter()
+                .flat_map(|(d, fs)| fs.iter().map(move |(f, x)| (d.0, f.0, *x)))
+                .collect(),
         };
         files.push((FITS.to_owned(), pretty(&m)));
     }
@@ -817,13 +826,25 @@ pub fn read(bytes: &[u8]) -> Result<Contents, FileError> {
     if let Some(json) = raw.files.get(FITS) {
         let m: FitsV1 =
             serde_json::from_slice(json).map_err(|e| FileError::Damaged(format!("{FITS}: {e}")))?;
-        assembly = assembly.with_fits(
-            m.fits
-                .into_iter()
-                .map(|(i, f)| (InstanceId(i), f))
-                .collect(),
-            m.profiles,
-        );
+        let mut faces: std::collections::BTreeMap<
+            prism_doc::DefId,
+            std::collections::BTreeMap<prism_topo::FaceId, prism_doc::Fit>,
+        > = Default::default();
+        for (d, f, x) in m.faces {
+            faces
+                .entry(prism_doc::DefId(d))
+                .or_default()
+                .insert(prism_topo::FaceId(f), x);
+        }
+        assembly = assembly
+            .with_fits(
+                m.fits
+                    .into_iter()
+                    .map(|(i, f)| (InstanceId(i), f))
+                    .collect(),
+                m.profiles,
+            )
+            .with_face_fits(faces);
     }
     // The document's tolerance: the file's own, or (none saved: the
     // default, or an older file) one its smallest details survive

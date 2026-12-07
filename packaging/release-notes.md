@@ -1,5 +1,9 @@
 **New: Tolerance Modifier** (Tools > Fabrication). Select a group or component and give it a Clearance fit, Press fit or Shrink. The part you drew stays exactly as drawn; when you export, it goes out smaller, larger or scaled by the amount in its machine profile (Laser, CNC or FDM print to start, each editable). View > Show > Compensated shows the parts as they will be exported.
 
+**New: more tolerance modifiers.** Select faces (inside a group) and give them a Clearance or Press fit: only those faces move on export, so a slot can be widened without touching the rest of the part. Two more kinds for whole parts: Kerf (the outline goes out half the cutter's width larger, so a laser or saw cut leaves the part at its drawn size) and Dog-bone (each inside corner gets a round relief the size of the router bit, so a square corner fits all the way in). Model Health now lists parts with walls or slots thinner than their machine can make (each profile has a Minimum feature).
+
+**Fixed: small round holes and notches.** Cutting a round hole or notch a few millimetres across with a boolean could leave the result open; it is now a closed solid at any size.
+
 **New: Sweep Motion Range** (Tools > Mechanisms). Select a joint, or one of its parts, and it runs through its whole range, showing where the parts first run into each other each way and how close they come, with buttons to go to each spot. Esc stops it. Joint limits now hold over several turns, counted from where the joint was made.
 
 **New: Ball and Fixed joints.** Ball turns a part any way about a point, with an optional cone limiting its tilt; Fixed locks two parts so they move together. Joined parts now move as a chain: turning a door on its hinge takes the handle fixed to it, and moving a chassis takes its wheels. A stopped joint now really holds its part still.

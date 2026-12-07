@@ -139,6 +139,21 @@ impl Session {
             },
             fix: (unused > 0).then_some("Purge"),
         });
+        // Walls and slots thinner than the profile's minimum feature, on
+        // parts with a tolerance modifier (Fit & Mechanisms 4b): flagged,
+        // not changed.
+        let thin = self.thin_parts();
+        rows.push(HealthRow {
+            key: "minfeature",
+            label: "Thinner than the machine makes",
+            count: thin.len(),
+            detail: match thin.as_slice() {
+                [] => String::new(),
+                [(_, d)] => d.clone(),
+                [(_, d), rest @ ..] => format!("{d}, and {} more", rest.len()),
+            },
+            fix: None,
+        });
         rows.push(HealthRow {
             key: "scale",
             label: "Scale",
@@ -158,8 +173,47 @@ impl Session {
         rows
     }
 
+    /// Parts with a tolerance modifier that have a wall or slot thinner
+    /// than their profile's minimum feature, each with what was found.
+    fn thin_parts(&self) -> Vec<(prism_doc::InstanceId, String)> {
+        let asm = self.doc.assembly();
+        let profiles = asm.profiles();
+        let mut out = Vec::new();
+        for (i, fit) in asm.fits() {
+            let (Some((_, inst)), Some(p)) = (asm.find_instance(*i), profiles.get(fit.profile))
+            else {
+                continue;
+            };
+            let Some(d) = asm.def(inst.def) else { continue };
+            let found = prism_ops::compensate::thin_features(&d.model, p.min_feature);
+            let Some(&(_, _, gap, wall)) = found.iter().min_by(|a, b| a.2.total_cmp(&b.2)) else {
+                continue;
+            };
+            let name = asm.name_of(*i).unwrap_or("A part");
+            out.push((
+                *i,
+                format!(
+                    "{name}: a {} {} {}, under {} for {}",
+                    if wall { "wall" } else { "slot" },
+                    self.number.show(gap),
+                    if wall { "thick" } else { "wide" },
+                    self.number.show(p.min_feature),
+                    p.name
+                ),
+            ));
+        }
+        out
+    }
+
     /// Select a row's items and zoom to them.
     pub fn select_health(&mut self, key: &str) {
+        if key == "minfeature" {
+            let parts: BTreeSet<prism_doc::InstanceId> =
+                self.thin_parts().into_iter().map(|(i, _)| i).collect();
+            self.set_selection(Selection::default());
+            self.set_groups(parts);
+            return;
+        }
         let r = check(self.work_model());
         let f = match key {
             "duplicates" => r.duplicates,

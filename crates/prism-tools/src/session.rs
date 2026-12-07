@@ -97,7 +97,7 @@ pub use drafting::{DRAFT_FIRST, DRAFT_TOOL, DraftPanel, DraftSet};
 pub use draw::{FREEHAND, RRECT, freehand_curve, rrect_corners, simplify};
 pub use edit::{ERASE, MOVE, PUSH, ROTATE, SCALE};
 use edit::{EditOp, is_edit};
-pub use fitting::{FIT_PICK, FitOp, FitPanel, ProfileField};
+pub use fitting::{FIT_FACE, FIT_PICK, FitOp, FitPanel, ProfileField};
 pub use follow::FOLLOW;
 pub use groups::{
     BEVERLY_TAGS, EntityInfo, FeatureItem, OutlineFilter, OutlineRow, Owner, TagOp, filter_outline,

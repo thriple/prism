@@ -671,3 +671,56 @@ fn the_section_view_needs_a_cutting_plane() {
     );
     assert_eq!(r.unwrap_err(), prism_file::drawing::NO_SECTION);
 }
+
+/// A laser plate with a Kerf modifier (Fit & Mechanisms 4b): its outline
+/// goes out half the kerf larger all round, on the waste side of the
+/// line, so the cut part comes out at its drawn size; the drawn plate is
+/// left as it is.
+#[test]
+fn a_kerf_modifier_offsets_the_outline_by_half_the_kerf() {
+    let mut d = Document::new();
+    d.run(Command::Rect {
+        x0: 0.0,
+        y0: 0.0,
+        x1: 0.1,
+        y1: 0.05,
+        z: 0.0,
+    });
+    pull(&mut d, DVec3::new(0.05, 0.025, 0.0), 0.006);
+    let m = d.model();
+    let id = d.assembly().next_instance();
+    d.run(Command::MakeGroup {
+        selection: prism_ops::Selection {
+            edges: m.edges().map(|(id, _)| id).collect(),
+            faces: m.faces().map(|(id, _)| id).collect(),
+            ..Default::default()
+        },
+        instances: BTreeSet::new(),
+    });
+    // The laser profile: a 0.15 mm kerf.
+    d.run(Command::SetFit {
+        instances: [id].into(),
+        fit: Some(prism_doc::Fit {
+            kind: prism_doc::FitKind::Kerf,
+            profile: 0,
+        }),
+    });
+    let svg = |a: &prism_doc::Assembly| {
+        export(
+            a,
+            everything(),
+            View::Flat,
+            LengthUnit::Millimetres,
+            Format::Svg,
+        )
+        .unwrap()
+        .text
+    };
+    let drawn = svg(d.assembly());
+    assert!(drawn.contains(r#"width="100mm""#), "{drawn}");
+    let (comp, failed) = d.assembly().compensated();
+    assert_eq!(failed, 0);
+    let cut = svg(&comp);
+    assert!(cut.contains(r#"width="100.15mm""#), "{cut}");
+    assert!(cut.contains(r#"height="50.15mm""#), "{cut}");
+}
