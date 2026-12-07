@@ -24,6 +24,7 @@ pub use materials::image_loaded;
 pub use panels::{PanelData, PanelOp};
 pub(crate) mod dock;
 mod features;
+mod fitting;
 mod frame;
 mod hotkeys;
 mod mcp_window;
@@ -554,6 +555,10 @@ impl Chrome {
                     "win.info" => self.panels.info = true,
                     "win.inspector" => self.panels.inspector = true,
                     "win.tags" => self.panels.tags = true,
+                    "tol.mod" => {
+                        self.panels.fit = true;
+                        self.panels.folded.remove(fitting::TITLE);
+                    }
                     "win.wheel" => {
                         self.panels.wheel = true;
                         self.panels.folded.remove(wheels::WHEEL);

@@ -63,6 +63,8 @@ pub enum PanelOp {
     /// The Wheel Designer window: a change, or a field's text.
     Wheel(prism_tools::session::WheelOp),
     WheelText(prism_tools::session::WheelField, String),
+    Fit(prism_tools::session::FitOp),
+    FitText(prism_tools::session::ProfileField, String),
     /// The Text window: a change to its settings.
     Text(prism_tools::session::TextSet),
     Array(prism_tools::session::ArraySet),
@@ -125,6 +127,7 @@ pub struct PanelData {
     pub hole: Option<prism_tools::session::HolePanel>,
     /// The Wheel Designer window (brief 57 part 4).
     pub wheel: prism_tools::session::WheelPanel,
+    pub fit: prism_tools::session::FitPanel,
     /// The Draft Angle window (while its tool is active).
     pub draft: Option<prism_tools::session::DraftPanel>,
     /// The Bend / Twist / Taper window (while its tool is active).
@@ -222,6 +225,9 @@ pub struct Panels {
     /// The Wheel Designer window, and the field being typed in.
     pub wheel: bool,
     pub wheel_typing: Option<(prism_tools::session::WheelField, String)>,
+    /// The Tolerance window (Fit & Mechanisms part 4).
+    pub fit: bool,
+    pub fit_typing: Option<(prism_tools::session::ProfileField, String)>,
     /// Model Health's problems not drawn in the model (its switch off).
     pub health_marks_off: bool,
     /// The name field in Entity Info, and which instance it is for.
@@ -308,6 +314,7 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
                     super::timelapse::card(ui, &mut p, &data, &mut ops);
                     super::placing::align_card(ui, &mut p, &data, &mut ops);
                     super::wheels::card(ui, &mut p, &data, &mut ops);
+                    super::fitting::card(ui, &mut p, &data, &mut ops);
                     super::placing::distribute_card(ui, &mut p, &data, &mut ops);
                     super::hints::card(chrome, ui, &mut p);
                     super::inspector::card(ui, &mut p, &data, &mut ops);

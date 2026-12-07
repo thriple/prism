@@ -710,6 +710,14 @@ pub const ACTIONS: &[RawAction] = &[
         proto_run: "",
         when: "",
     },
+    // Fit & Mechanisms part 4: parts drawn as they will be exported.
+    RawAction {
+        id: "view.compensated",
+        name: "Compensated",
+        key: "",
+        proto_run: "",
+        when: "",
+    },
     RawAction {
         id: "view.xray",
         name: "X-ray",
@@ -2050,6 +2058,7 @@ pub const MENUBAR: &[(&str, &[Item])] = &[
                     Item::Action("view.smart"),
                     Item::Action("view.effects"),
                     Item::Action("view.hidden"),
+                    Item::Action("view.compensated"),
                 ],
             ),
             Item::Sub(

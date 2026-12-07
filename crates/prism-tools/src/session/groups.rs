@@ -177,7 +177,13 @@ impl Session {
         while self.doc.assembly().context_def(&self.ctx).is_none() {
             self.ctx.pop();
         }
-        let asm = self.doc.assembly().clone();
+        // View > Show Compensated: parts with a tolerance modifier as
+        // they will be exported.
+        let asm = if self.view.compensated && !self.doc.assembly().fits().is_empty() {
+            self.doc.assembly().compensated().0
+        } else {
+            self.doc.assembly().clone()
+        };
         let b = self.built(&asm);
         let def = asm.context_def(&self.ctx).unwrap_or(ROOT);
         self.groups

@@ -5,6 +5,7 @@
 mod approx;
 mod curved;
 mod fillet_session;
+mod fits;
 mod joints;
 mod new_loop;
 mod owner_cylinder;

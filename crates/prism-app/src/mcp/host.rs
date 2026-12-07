@@ -477,8 +477,8 @@ impl AppHost<'_> {
             edges: if only { &s.selection().edges } else { &none_e },
             groups: if only { s.selected_groups() } else { &none_g },
         };
-        let e = drawing::export(s.document().assembly(), scope, view, unit, format)
-            .map_err(str::to_owned)?;
+        let (comp, _) = s.document().assembly().compensated();
+        let e = drawing::export(&comp, scope, view, unit, format).map_err(str::to_owned)?;
         Ok(json!({
             "summary": e.summary(),
             "parts": e.parts,

@@ -48,6 +48,9 @@ pub struct ViewStyle {
     pub guides: bool,
     /// Hidden objects drawn as ghosts that can be picked and unhidden.
     pub hidden: bool,
+    /// Parts with a tolerance modifier drawn as they will be exported,
+    /// grown or shrunk (Fit & Mechanisms part 4).
+    pub compensated: bool,
     /// Section Display: the active section plane cuts the model (Annotation
     /// & Sections part 1), and whether the planes are drawn.
     pub section: bool,
@@ -115,6 +118,7 @@ impl ViewStyle {
             grid: true,
             guides: true,
             hidden: false,
+            compensated: false,
             section: true,
             section_planes: true,
             dimensions: true,
@@ -255,6 +259,7 @@ impl ViewStyle {
             "view.grid" => self.grid,
             "view.guides" => self.guides,
             "view.hidden" => self.hidden,
+            "view.compensated" => self.compensated,
             "view.section" => self.section,
             "view.sectionplanes" => self.section_planes,
             "view.dimensions" => self.dimensions,
@@ -285,6 +290,7 @@ impl ViewStyle {
             "view.grid" => &mut self.grid,
             "view.guides" => &mut self.guides,
             "view.hidden" => &mut self.hidden,
+            "view.compensated" => &mut self.compensated,
             "view.section" => &mut self.section,
             "view.sectionplanes" => &mut self.section_planes,
             "view.dimensions" => &mut self.dimensions,
@@ -321,7 +327,7 @@ impl ViewStyle {
 }
 
 /// The View menu's toggles.
-pub const TOGGLES: [&str; 23] = [
+pub const TOGGLES: [&str; 24] = [
     "show.faces",
     "show.lines",
     "show.points",
@@ -330,6 +336,7 @@ pub const TOGGLES: [&str; 23] = [
     "view.grid",
     "view.guides",
     "view.hidden",
+    "view.compensated",
     "view.section",
     "view.sectionplanes",
     "view.dimensions",

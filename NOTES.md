@@ -5819,3 +5819,18 @@ The owner found the 89 cases too many and many alike, so step 5's review was mad
   - No MCP tool for the sweep yet.
   - Tolerance modifiers' clearances (part 4) are not in the gap yet. PLAN 1.15 wants them included once part 4 exists.
   - Ball limits are checked by walking the turn (256 steps, then narrowed), not in closed form.
+
+## Fit & Mechanisms part 4a: tolerance modifier and profiles (brief 63, 2026-12-07)
+
+- **Split.** Part 4 is two releases. 4a (this one): the modifier on a group or component, the profiles, export and View > Show Compensated. 4b: the modifier on a face, Kerf / tool compensation and dog-bone on DXF/SVG outlines, minimum feature in Model Health.
+- **Profiles** (`prism_doc::Profile`): name, kerf, bit diameter, clearance, shrink. The document starts with brief 63's three ("Laser, 6 mm ply", "CNC, 3.175 mm bit", "FDM print"); the laser's 0.1 mm and the CNC's 0.2 mm clearance are my defaults (the brief gave only kerf and FDM's 0.2 mm). Edited with `Command::SetProfile`.
+- **The modifier** (`prism_doc::Fit`, `Command::SetFit`) on an instance: Clearance fit (every face in by half the clearance, so a 10 mm peg with 0.2 mm is 9.8 mm), Press fit (out by as much), Shrink (scaled about its middle by 1 / (1 − shrink)). It is the instance's own geometry only; groups inside it go out as drawn. A component instance with one gets its own copy on export, so other copies stay as drawn.
+- **The offset** (`prism_ops::compensate::offset_body`) reuses Shell's slab with no faces open and keeps the moved side. A part that is not a closed solid cannot be offset: it goes out as drawn and the export says so.
+- **Export:** mesh export (STL, 3MF, OBJ, GLB) and drawing export (DXF/SVG, and MCP's) use `Assembly::compensated()`; the drawn model never changes.
+- **View > Show > Compensated** (`view.compensated`, saved in the view style) draws that copy.
+- **The Tolerance window** (Tools > Fabrication > Tolerance Modifier, `tol.mod`): None / Clearance / Press / Shrink for the selected groups and components, the profile buttons, the shown profile's values as typed fields, and a line saying what export will do. File format 24 (`fits.json`).
+- **Left over:**
+  - Part 4b (above).
+  - Sweep Motion Range still checks the drawn parts, not the compensated ones.
+  - Show Compensated rebuilds the copy on every edit while it is on; fine for a few parts.
+  - Profiles can be edited but not added, renamed or removed from the window (`SetProfile` past the end adds one; no UI yet).

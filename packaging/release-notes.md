@@ -1,3 +1,5 @@
+**New: Tolerance Modifier** (Tools > Fabrication). Select a group or component and give it a Clearance fit, Press fit or Shrink. The part you drew stays exactly as drawn; when you export, it goes out smaller, larger or scaled by the amount in its machine profile (Laser, CNC or FDM print to start, each editable). View > Show > Compensated shows the parts as they will be exported.
+
 **New: Sweep Motion Range** (Tools > Mechanisms). Select a joint, or one of its parts, and it runs through its whole range, showing where the parts first run into each other each way and how close they come, with buttons to go to each spot. Esc stops it. Joint limits now hold over several turns, counted from where the joint was made.
 
 **New: Ball and Fixed joints.** Ball turns a part any way about a point, with an optional cone limiting its tilt; Fixed locks two parts so they move together. Joined parts now move as a chain: turning a door on its hinge takes the handle fixed to it, and moving a chassis takes its wheels. A stopped joint now really holds its part still.

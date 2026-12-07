@@ -455,7 +455,8 @@ impl Transfer {
                 edges: if only { &s.selection().edges } else { &none_e },
                 groups: if only { s.selected_groups() } else { &none_g },
             };
-            let made = drawing::export(s.document().assembly(), scope, e.view, e.unit, e.format);
+            let (comp, _) = s.document().assembly().compensated();
+            let made = drawing::export(&comp, scope, e.view, e.unit, e.format);
             let made = match made {
                 Ok(m) => m,
                 Err(why) => {
@@ -759,12 +760,14 @@ impl Transfer {
                 game_wheels: e.game_wheels && !e.merge,
             };
             let faces = (e.selection_only && has_selection).then(|| s.selection().faces.clone());
+            // Parts with a tolerance modifier go out grown or shrunk
+            // (PLAN 1.15); the drawn model is left as it is.
+            let (comp, unfit) = s.document().assembly().compensated();
             // With groups, what is shown is exported, groups placed
             // (selection-only export works on loose geometry at the root).
-            let whole = (faces.is_none() && s.document().assembly().has_instances())
-                .then(|| s.document().assembly().flattened_visible());
+            let whole = (faces.is_none() && comp.has_instances()).then(|| comp.flattened_visible());
             #[cfg(target_arch = "wasm32")]
-            let asm = Some(s.document().assembly());
+            let asm = Some(&comp);
             let model = whole.as_ref().unwrap_or(s.model());
             let only = if whole.is_some() {
                 None
@@ -775,12 +778,16 @@ impl Transfer {
             // merged (brief 35); OBJ with materials is several files (its
             // .mtl and images).
             let structured = f == Format::Glb && !e.merge && faces.is_none();
-            let doc = s.document().assembly();
+            let doc = &comp;
             // Check what was written (PLAN 1.3): printing formats must be
             // watertight. The export still happens.
             let printing = matches!(f.extension(), "stl" | "3mf");
             let note =
                 prism_ops::health::export_note(whole.as_ref().unwrap_or(s.model()), printing);
+            let note = match (note, unfit_note(unfit.len())) {
+                (Some(a), Some(b)) => Some(format!("{a} {b}")),
+                (a, b) => a.or(b),
+            };
             // Natively the export runs beside the window, with a progress
             // bar (counted in faces drawn) and Cancel.
             #[cfg(not(target_arch = "wasm32"))]
@@ -856,4 +863,19 @@ impl Transfer {
 fn has_choice(s: &Session) -> bool {
     let sel = s.selection();
     !sel.faces.is_empty() || !sel.edges.is_empty() || !s.selected_groups().is_empty()
+}
+
+/// Said after an export when some parts with a tolerance modifier could
+/// not be grown or shrunk (not closed solids): they went out as drawn.
+fn unfit_note(n: usize) -> Option<String> {
+    match n {
+        0 => None,
+        1 => Some(
+            "1 part with a tolerance modifier is not a closed solid, so it went out as drawn."
+                .to_owned(),
+        ),
+        n => Some(format!(
+            "{n} parts with a tolerance modifier are not closed solids, so they went out as drawn."
+        )),
+    }
 }

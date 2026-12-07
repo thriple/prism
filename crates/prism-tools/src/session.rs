@@ -44,6 +44,7 @@ mod duplicate;
 mod edit;
 mod effects;
 mod features;
+mod fitting;
 mod follow;
 mod glueing;
 mod groups;
@@ -96,6 +97,7 @@ pub use drafting::{DRAFT_FIRST, DRAFT_TOOL, DraftPanel, DraftSet};
 pub use draw::{FREEHAND, RRECT, freehand_curve, rrect_corners, simplify};
 pub use edit::{ERASE, MOVE, PUSH, ROTATE, SCALE};
 use edit::{EditOp, is_edit};
+pub use fitting::{FIT_PICK, FitOp, FitPanel, ProfileField};
 pub use follow::FOLLOW;
 pub use groups::{
     BEVERLY_TAGS, EntityInfo, FeatureItem, OutlineFilter, OutlineRow, Owner, TagOp, filter_outline,
@@ -343,6 +345,10 @@ pub enum Input {
     /// A change from the Wheel Designer window (brief 57 part 4).
     WheelDesigner {
         op: WheelOp,
+    },
+    /// A change from the Tolerance window (Fit & Mechanisms part 4).
+    Tolerance {
+        op: FitOp,
     },
     /// A change from the Timelapse window (brief 60).
     Timelapse {
@@ -678,6 +684,8 @@ pub struct Session {
     /// Sweep Motion Range, running, and what the last one found.
     sweep: Option<sweeping::SweepRun>,
     sweep_done: Option<sweeping::SweepDone>,
+    /// The Tolerance window's profile while nothing selected has a modifier.
+    fit_profile: usize,
     /// Make a long edit all at once (replaying a recording made before
     /// edits could be made a piece at a time).
     sync_jobs: bool,
@@ -1057,6 +1065,7 @@ impl Session {
             job: None,
             sweep: None,
             sweep_done: None,
+            fit_profile: 0,
             sync_jobs: false,
             view_steps: true,
             loft_selection: true,
@@ -1839,6 +1848,7 @@ impl Session {
                 self.library_place_start(std::sync::Arc::new((**clip).clone()))
             }
             Input::WheelDesigner { op } => self.wheel_set(op),
+            Input::Tolerance { op } => self.fit_set(op),
             Input::Deform { kind } => self.deform_kind_set(*kind),
             Input::AltTap => self.toggle_loop(),
             Input::ShiftUp => {
@@ -2287,6 +2297,7 @@ impl Session {
         // Guides and hidden objects change what the scene holds.
         let rebuild = v.guides != self.view.guides
             || v.hidden != self.view.hidden
+            || v.compensated != self.view.compensated
             || v.section != self.view.section;
         self.view = v;
         self.style = self.view.apply(&Style::default());

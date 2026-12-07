@@ -115,7 +115,9 @@ pub struct Context {
 }
 
 /// Actions Rust runs in this chunk (opens a window, toggles a panel).
-const COMMANDS: [&str; 36] = [
+const COMMANDS: [&str; 37] = [
+    // The Tolerance window (Fit & Mechanisms part 4).
+    "tol.mod",
     // The Timelapse window and the timeline (brief 60).
     "win.timelapse",
     "win.timeline",
@@ -174,7 +176,7 @@ const EVENTS: [&str; 8] = [
     "cmd:shadow",
 ];
 /// Settings that show a check mark while on.
-const TOGGLES: [&str; 30] = [
+const TOGGLES: [&str; 31] = [
     // Glue Components (brief 62 part A): on by default.
     "edit.glue",
     // The modeling recorder (brief 60): ticked while recording.
@@ -182,6 +184,7 @@ const TOGGLES: [&str; 30] = [
     "view.effects",
     "view.smart",
     "view.hidden",
+    "view.compensated",
     "view.section",
     "view.sectionplanes",
     "view.dimensions",
