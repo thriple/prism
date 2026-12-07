@@ -780,10 +780,10 @@ fn rolled(
 const RUN_ON: f64 = 45.0;
 
 /// `edges` (one open run) with the corner line followed past each end
-/// while it carries on between the same two faces (an edge only split by
-/// a point) and turns less than [`RUN_ON`] degrees. Where a line drawn on
-/// a face parts the corner, the round stops there and ends in a flat cap
-/// (owner, 2026-12-07, review #12: only what is picked is rounded;
+/// while it carries on, tangent, between faces beside the run's two (the
+/// same faces, or ones across a real edge at that point: a cove running
+/// smoothly on into a flat). Not across a line drawn on a face: there the
+/// round stops and ends in a flat cap (owner, 2026-12-07, review #12;
 /// DECISIONS #49 as changed). Unchanged if `edges` is not one open run.
 fn carried_on(model: &Model, edges: &BTreeSet<EdgeId>) -> BTreeSet<EdgeId> {
     let mut out = edges.clone();
@@ -791,6 +791,7 @@ fn carried_on(model: &Model, edges: &BTreeSet<EdgeId>) -> BTreeSet<EdgeId> {
         return out;
     };
     let ef = model.edge_faces();
+    let tol = model.tol();
     let two = |e: EdgeId| -> Option<[FaceId; 2]> {
         let f = ef.get(&e)?;
         match f[..] {
@@ -808,9 +809,29 @@ fn carried_on(model: &Model, edges: &BTreeSet<EdgeId>) -> BTreeSet<EdgeId> {
             .normalize_or_zero();
         (t != DVec3::ZERO).then_some(if x.a == v { t } else { -t })
     };
-    let beside = |f: FaceId, g: FaceId, _at: VertexId| f == g;
+    // Faces of one plane parted by a line drawn on them.
+    let one_plane = |f: FaceId, g: FaceId| match (
+        model.face(f).and_then(|x| x.plane()),
+        model.face(g).and_then(|x| x.plane()),
+    ) {
+        (Some(a), Some(b)) => {
+            tol.parallel(a.normal, b.normal)
+                && a.normal.dot(b.normal) > 0.0
+                && a.contains(b.origin, &tol)
+        }
+        _ => false,
+    };
+    let beside = |f: FaceId, g: FaceId, at: VertexId| {
+        f == g
+            || (!one_plane(f, g)
+                && model.edges().any(|(id, x)| {
+                    x.has(at)
+                        && ef
+                            .get(&id)
+                            .is_some_and(|fs| fs.contains(&f) && fs.contains(&g))
+                }))
+    };
     let limit = RUN_ON.to_radians().cos();
-    let tol = model.tol();
     for (mut v, mut from) in [
         (points[0], pieces[0]),
         (
@@ -828,8 +849,13 @@ fn carried_on(model: &Model, edges: &BTreeSet<EdgeId>) -> BTreeSet<EdgeId> {
                 .filter(|(id, x)| *id != from && x.has(v) && !out.contains(id))
                 .filter_map(|(id, _)| {
                     let [a, b] = two(id)?;
-                    let side = (beside(a, f1, v) && beside(b, f2, v))
-                        || (beside(b, f1, v) && beside(a, f2, v));
+                    // Across a line drawn on one of the run's faces: no.
+                    let parted = [a, b]
+                        .into_iter()
+                        .any(|x| [f1, f2].into_iter().any(|f| x != f && one_plane(x, f)));
+                    let side = !parted
+                        && ((beside(a, f1, v) && beside(b, f2, v))
+                            || (beside(b, f1, v) && beside(a, f2, v)));
                     let t = leaving(id, v)?;
                     // Tangent joins only, for now: a kink under the limit
                     // is a mitred corner (brief 58 step 3).

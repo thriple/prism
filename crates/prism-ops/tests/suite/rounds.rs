@@ -1007,10 +1007,11 @@ fn three_chamfers_at_a_corner_meet_in_a_flat_triangle() {
     assert!((cut - want).abs() < 1e-9, "{cut} {want}");
 }
 
-/// Brief 58 step 3's check: four chamfers at a pyramid's tip meet in one
-/// flat face (level, by symmetry), the slanted faces staying flat.
+/// Four chamfers at a pyramid's tip end pointed (owner, 2026-12-07,
+/// review #5): the strips run on until they meet at one point on the
+/// axis, below the old tip; every face flat, no facet.
 #[test]
-fn four_chamfers_at_an_apex_meet_in_a_flat_face() {
+fn four_chamfers_at_an_apex_end_pointed() {
     let mut py = Model::new();
     let base = [
         v(0.0, 0.0, 0.0),
@@ -1033,34 +1034,26 @@ fn four_chamfers_at_an_apex_meet_in_a_flat_face() {
         let mut w = py.clone();
         round_edges(&mut w, &slants, d, false).unwrap_or_else(|why| panic!("{d}: {why}"));
         clean(&w);
-        assert!(vertex_at(&w, apex).is_none(), "{d}: the tip is cut off");
+        assert!(vertex_at(&w, apex).is_none(), "{d}: the old tip is gone");
         assert!(w.faces().all(|(_, f)| f.plane().is_some()), "{d}: all flat");
         assert!(w.edges().all(|(_, e)| !e.soft), "{d}: no soft lines");
-        let tops: Vec<_> = w
-            .faces()
-            .filter(|(_, f)| f.plane().is_some_and(|p| p.normal.z > 1.0 - 1e-9))
-            .collect();
-        let [(_, top)] = tops[..] else {
-            panic!("{d}: one level face at the tip, got {}", tops.len())
-        };
-        assert_eq!(top.outer.len(), 4, "{d}: a square");
-        // Each chamfer is a strip `d` in from its edge on both faces: the
-        // top's corners are `d` from both edges of each slanted face.
-        for x in &top.outer {
-            let p = w.vertex(*x);
-            let inside = |a: DVec3, b: DVec3| {
-                let u = (b - a).normalize();
-                ((p - a) - u * (p - a).dot(u)).length()
-            };
-            let dists: Vec<f64> = base.iter().map(|b| inside(apex, *b)).collect();
-            let mut near: Vec<f64> = dists.clone();
-            near.sort_by(f64::total_cmp);
-            // On a slanted face, its two edges at the tip are each `d` off.
-            assert!(
-                (near[0] - d).abs() < 1e-9 && (near[1] - d).abs() < 1e-9,
-                "{d}: {dists:?}"
-            );
-        }
+        assert!(
+            !w.faces()
+                .any(|(_, f)| f.plane().is_some_and(|p| p.normal.z > 1.0 - 1e-9)),
+            "{d}: no level face at the tip"
+        );
+        // The base, the four slanted faces and the four strips.
+        assert_eq!(w.faces().count(), 9, "{d}");
+        // The new tip: the highest point, on the axis, where the four
+        // strips meet.
+        let (tip, p) = w.vertices().max_by(|a, b| a.1.z.total_cmp(&b.1.z)).unwrap();
+        assert!(
+            (p.x - 1.0).abs() < 1e-9 && (p.y - 1.0).abs() < 1e-9,
+            "{d}: {p}"
+        );
+        assert!(p.z < 1.5, "{d}: below the old tip");
+        let at_tip = w.faces().filter(|(_, f)| f.outer.contains(&tip)).count();
+        assert_eq!(at_tip, 4, "{d}: the four strips meet there");
     }
 }
 
@@ -1117,13 +1110,11 @@ fn an_inside_chamfer_and_two_top_ones_meet_as_drawn_in_turn() {
 }
 
 /// Four chamfers at a lopsided pyramid's tip (rectangle base, apex off
-/// centre): the points where the chamfers' lines meet on the four faces
-/// are not on one plane, so the tip is closed by a fan of flat facets,
-/// the faces of their hull that face the tip (DECISIONS #46: chamfers
-/// meet in flat facets, never a curved patch). Every face flat, each
-/// strip `d` in from its edge on both faces.
+/// centre) end pointed too (owner, 2026-12-07, review #6): the strips run
+/// on until they meet, here along a short ridge, since four planes in
+/// general meet in no one point. Every face flat, no facet.
 #[test]
-fn four_chamfers_at_a_lopsided_tip_meet_in_flat_facets() {
+fn four_chamfers_at_a_lopsided_tip_end_in_a_ridge() {
     let mut py = Model::new();
     let base = [
         v(0.0, 0.0, 0.0),
@@ -1146,36 +1137,20 @@ fn four_chamfers_at_a_lopsided_tip_meet_in_flat_facets() {
         let mut w = py.clone();
         round_edges(&mut w, &slants, d, false).unwrap_or_else(|why| panic!("{d}: {why}"));
         clean(&w);
-        assert!(vertex_at(&w, apex).is_none(), "{d}: the tip is cut off");
+        assert!(vertex_at(&w, apex).is_none(), "{d}: the old tip is gone");
         assert!(w.faces().all(|(_, f)| f.plane().is_some()), "{d}: all flat");
-        // A chamfer meets its faces at an angle: hard lines (owner,
-        // 2026-12-04: soft only below the tolerance's angle).
         assert!(w.edges().all(|(_, e)| !e.soft), "{d}: no soft lines");
-        // Five faces, four strips, and the facets at the tip.
-        let facets: Vec<_> = w
-            .faces()
-            .filter(|(_, f)| f.outer.iter().all(|x| w.vertex(*x).z > 1.0))
+        // The base, the four slanted faces and the four strips.
+        assert_eq!(w.faces().count(), 9, "{d}");
+        // The top is one edge (a ridge) between two strips, no higher
+        // than the old tip.
+        let top = w.vertices().map(|(_, p)| p.z).fold(f64::MIN, f64::max);
+        assert!(top < 1.5, "{d}: below the old tip");
+        let ridge: Vec<_> = w
+            .edges()
+            .filter(|(_, e)| w.vertex(e.a).z > top - 0.05 * d && w.vertex(e.b).z > top - 0.05 * d)
             .collect();
-        assert_eq!(facets.len(), 2, "{d}: two facets");
-        assert_eq!(w.faces().count(), 5 + 4 + 2, "{d}");
-        // Each facet corner is `d` from both edges of a slanted face.
-        for (_, f) in &facets {
-            for x in &f.outer {
-                let p = w.vertex(*x);
-                let mut dists: Vec<f64> = base
-                    .iter()
-                    .map(|b| {
-                        let u = (*b - apex).normalize();
-                        ((p - apex) - u * (p - apex).dot(u)).length()
-                    })
-                    .collect();
-                dists.sort_by(f64::total_cmp);
-                assert!(
-                    (dists[0] - d).abs() < 1e-9 && (dists[1] - d).abs() < 1e-9,
-                    "{d}: {dists:?}"
-                );
-            }
-        }
+        assert!(ridge.len() <= 1, "{d}: one ridge at most, {}", ridge.len());
     }
 }
 
