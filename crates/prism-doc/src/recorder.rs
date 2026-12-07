@@ -283,6 +283,8 @@ pub fn is_silent(c: &Command) -> bool {
         | C::SetJointBound { .. }
         | C::SetJointStopped { .. }
         | C::DeleteJoint { .. }
+        | C::SetFit { .. }
+        | C::SetProfile { .. }
         | C::SetLocked { .. }
         | C::SetPrecision { .. }
         | C::ChangeAxes { .. }

@@ -9,6 +9,7 @@
 use std::collections::BTreeSet;
 
 pub mod assembly;
+pub mod fit;
 pub mod image;
 pub mod material;
 pub mod recorder;
@@ -20,6 +21,7 @@ pub use assembly::{
     Instance, InstanceId, Joint, JointId, JointKind, NESTED, OPENING_OFF, Opening, Placed, ROOT,
     Section, SectionId, SolidOp, TWO_SOLIDS, Tag, TagId, Wheel, WorkPlane, WorkPlaneId,
 };
+pub use fit::{Fit, FitKind, Profile};
 pub use image::{Image, ImageId, Pixels, Texture};
 pub use material::{FaceSide, Material, Principled};
 use prism_math::{DAffine3, DQuat, DVec3, Plane};
@@ -555,6 +557,16 @@ pub enum Command {
         id: JointId,
         stopped: bool,
     },
+    /// Put a tolerance modifier on groups or components (None takes it off).
+    SetFit {
+        instances: BTreeSet<InstanceId>,
+        fit: Option<Fit>,
+    },
+    /// Change a machine or material profile (or add one, `index` past the end).
+    SetProfile {
+        index: usize,
+        profile: Profile,
+    },
     DeleteJoint {
         id: JointId,
     },
@@ -990,6 +1002,9 @@ impl Command {
             Command::SetJointStopped { stopped: true, .. } => "Stop Joint",
             Command::SetJointStopped { .. } => "Unstop Joint",
             Command::DeleteJoint { .. } => "Remove Joint",
+            Command::SetFit { fit: None, .. } => "Remove Tolerance",
+            Command::SetFit { .. } => "Set Tolerance",
+            Command::SetProfile { .. } => "Edit Profile",
             Command::SetLocked { locked: true, .. } => "Lock",
             Command::SetLocked { .. } => "Unlock",
             Command::IntersectWith { .. } => "Intersect Faces",
@@ -1431,6 +1446,8 @@ impl Command {
             Command::SetJointBound { id, max, value } => asm.set_joint_bound(*id, *max, *value),
             Command::SetJointStopped { id, stopped } => asm.set_joint_stopped(*id, *stopped),
             Command::DeleteJoint { id } => asm.delete_joint(*id),
+            Command::SetFit { instances, fit } => asm.set_fit(instances, *fit),
+            Command::SetProfile { index, profile } => asm.set_profile(*index, profile.clone()),
             Command::AddSection { origin, normal } => {
                 asm.add_section(*origin, *normal);
             }
@@ -2100,6 +2117,8 @@ impl Command {
             | Command::SetJointBound { .. }
             | Command::SetJointStopped { .. }
             | Command::DeleteJoint { .. }
+            | Command::SetFit { .. }
+            | Command::SetProfile { .. }
             | Command::AddSection { .. }
             | Command::MoveSection { .. }
             | Command::AddWorkPlane { .. }

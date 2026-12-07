@@ -6,6 +6,7 @@ mod bands;
 // The STEP test helpers, shared by two modules.
 #[path = "../common/step.rs"]
 mod common;
+mod compensate;
 
 mod boolean;
 mod booleans_curved;

@@ -476,6 +476,45 @@ fn boxed_group(d: &mut prism_doc::Document, at: DVec3) -> prism_doc::InstanceId 
     id
 }
 
+/// Tolerance modifiers and edited profiles are saved and read back
+/// exactly (schema 24); a file with neither has no `fits.json`.
+#[test]
+fn fits_round_trip() {
+    let mut d = prism_doc::Document::new();
+    let a = boxed_group(&mut d, DVec3::ZERO);
+    let plain = write(
+        &Contents {
+            assembly: d.assembly().clone(),
+            settings: Default::default(),
+        },
+        "test",
+    );
+    assert!(!String::from_utf8_lossy(&plain).contains("fits.json"));
+    d.run(Command::SetFit {
+        instances: [a].into(),
+        fit: Some(prism_doc::Fit {
+            kind: prism_doc::FitKind::Press,
+            profile: 1,
+        }),
+    });
+    let mut p = d.assembly().profiles()[0].clone();
+    p.kerf = 0.0002;
+    d.run(Command::SetProfile {
+        index: 0,
+        profile: p,
+    });
+    let c = Contents {
+        assembly: d.assembly().clone(),
+        settings: Default::default(),
+    };
+    let bytes = write(&c, "test");
+    let back = read(&bytes).expect("reads");
+    assert_eq!(back.assembly, c.assembly);
+    assert_eq!(back.assembly.fit(a).unwrap().profile, 1);
+    assert_eq!(back.assembly.profiles()[0].kerf, 0.0002);
+    assert_eq!(write(&back, "test"), bytes);
+}
+
 /// Joints are saved and read back exactly (schema 19); a file with none
 /// has no `joints.json`.
 #[test]

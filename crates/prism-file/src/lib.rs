@@ -59,8 +59,9 @@ pub use migrate::{Raw, migrate};
 /// Hinge and Slide joints (`joints.json`). Schema 20: wheels (`wheel` in
 /// `groups.json`). Schema 21: hidden edges and faces (geometry layout 10), and groups shown
 /// in spite of a hidden tag (`shown_anyway` in `groups.json`). Schema 22:
-/// glue. Schema 23: Ball and Fixed joints.
-pub const SCHEMA: u32 = 23;
+/// glue. Schema 23: Ball and Fixed joints. Schema 24: tolerance modifiers
+/// and profiles (`fits.json`).
+pub const SCHEMA: u32 = 24;
 /// The `format` field of every manifest.
 pub const FORMAT: &str = "prism";
 /// The file extension.
@@ -75,6 +76,7 @@ const SECTIONS: &str = "sections.json";
 const DIMENSIONS: &str = "dimensions.json";
 const PLANES: &str = "planes.json";
 const JOINTS: &str = "joints.json";
+const FITS: &str = "fits.json";
 
 /// The document's construction planes (schema 14).
 #[derive(Serialize, Deserialize)]
@@ -163,6 +165,16 @@ struct JointV1 {
     /// affine's 12 numbers, column by column.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     zero: Option<[f64; 12]>,
+}
+
+/// Tolerance modifiers and the document's own profiles (schema 24).
+#[derive(Serialize, Deserialize)]
+struct FitsV1 {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    fits: Vec<(u32, prism_doc::Fit)>,
+    /// None: the starting three.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    profiles: Option<Vec<prism_doc::Profile>>,
 }
 
 /// The document's materials (schema 8).
@@ -522,6 +534,18 @@ pub fn write(c: &Contents, app: &str) -> Vec<u8> {
         };
         files.push((JOINTS.to_owned(), pretty(&m)));
     }
+    if !asm.fits().is_empty() || asm.own_profiles().is_some() {
+        manifest.entries.push(Entry {
+            path: FITS.to_owned(),
+            kind: "fits".to_owned(),
+            version: 1,
+        });
+        let m = FitsV1 {
+            fits: asm.fits().iter().map(|(i, f)| (i.0, *f)).collect(),
+            profiles: asm.own_profiles().cloned(),
+        };
+        files.push((FITS.to_owned(), pretty(&m)));
+    }
     for image in asm.images().values() {
         let path = image_path(image);
         manifest.entries.push(Entry {
@@ -788,6 +812,17 @@ pub fn read(bytes: &[u8]) -> Result<Contents, FileError> {
                 })
                 .collect(),
             m.next,
+        );
+    }
+    if let Some(json) = raw.files.get(FITS) {
+        let m: FitsV1 =
+            serde_json::from_slice(json).map_err(|e| FileError::Damaged(format!("{FITS}: {e}")))?;
+        assembly = assembly.with_fits(
+            m.fits
+                .into_iter()
+                .map(|(i, f)| (InstanceId(i), f))
+                .collect(),
+            m.profiles,
         );
     }
     // The document's tolerance: the file's own, or (none saved: the

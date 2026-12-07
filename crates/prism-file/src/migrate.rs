@@ -96,6 +96,8 @@ pub fn migrate(mut raw: Raw) -> Result<Raw, FileError> {
             21 => raw,
             // Schema 23 adds Ball and Fixed joints (two more kinds).
             22 => raw,
+            // Schema 24 adds tolerance modifiers (`fits.json`, optional).
+            23 => raw,
             s => return Err(FileError::Damaged(format!("no migration from schema {s}"))),
         };
         schema += 1;

@@ -379,6 +379,12 @@ pub struct Assembly {
     joints: BTreeMap<JointId, Joint>,
     #[serde(default)]
     next_joint: u32,
+    /// Tolerance modifiers on groups and components (Fit & Mechanisms
+    /// part 4), and the document's profiles (None: the starting three).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    fits: BTreeMap<InstanceId, crate::fit::Fit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    profiles: Option<Vec<crate::fit::Profile>>,
     /// The document's tolerance (DECISIONS #42): one fixed distance, given
     /// to every definition's model.
     #[serde(default)]
@@ -451,6 +457,8 @@ impl Assembly {
             dim_anchors: BTreeMap::new(),
             joints: BTreeMap::new(),
             next_joint: 0,
+            fits: BTreeMap::new(),
+            profiles: None,
             tol,
             glued: BTreeMap::new(),
             openings: BTreeMap::new(),
@@ -586,6 +594,8 @@ impl Assembly {
             dim_anchors: BTreeMap::new(),
             joints: BTreeMap::new(),
             next_joint: 0,
+            fits: BTreeMap::new(),
+            profiles: None,
             tol,
             glued: BTreeMap::new(),
             openings: BTreeMap::new(),
@@ -1210,6 +1220,119 @@ impl Assembly {
         let (_, ib) = self.find_instance(j.b)?;
         let w = self.def_world(ctx)?;
         Some(w * ib.transform * j.zero?.inverse() * ia.transform.inverse() * w.inverse())
+    }
+
+    // ---------- tolerances (Fit & Mechanisms part 4) ----------
+
+    /// The document's machine and material profiles.
+    pub fn profiles(&self) -> Vec<crate::fit::Profile> {
+        self.profiles
+            .clone()
+            .unwrap_or_else(crate::fit::starting_profiles)
+    }
+
+    /// Whether the profiles are the starting three, unchanged (for files).
+    pub fn own_profiles(&self) -> Option<&Vec<crate::fit::Profile>> {
+        self.profiles.as_ref()
+    }
+
+    /// Change profile `k` (or add one at the end, `k` past the last).
+    pub fn set_profile(&mut self, k: usize, p: crate::fit::Profile) {
+        let mut all = self.profiles();
+        if k < all.len() {
+            all[k] = p;
+        } else {
+            all.push(p);
+        }
+        self.profiles = Some(all);
+    }
+
+    pub fn fits(&self) -> &BTreeMap<InstanceId, crate::fit::Fit> {
+        &self.fits
+    }
+
+    pub fn fit(&self, i: InstanceId) -> Option<crate::fit::Fit> {
+        self.fits.get(&i).copied()
+    }
+
+    /// Put a modifier on instances, or take theirs off (None).
+    pub fn set_fit(&mut self, instances: &BTreeSet<InstanceId>, fit: Option<crate::fit::Fit>) {
+        for i in instances {
+            if self.find_instance(*i).is_none() {
+                continue;
+            }
+            match fit {
+                Some(f) => self.fits.insert(*i, f),
+                None => self.fits.remove(i),
+            };
+        }
+    }
+
+    /// Set the modifiers and profiles from a file.
+    pub fn with_fits(
+        mut self,
+        fits: BTreeMap<InstanceId, crate::fit::Fit>,
+        profiles: Option<Vec<crate::fit::Profile>>,
+    ) -> Self {
+        self.fits = fits;
+        self.profiles = profiles;
+        self
+    }
+
+    /// The copy made on export (PLAN 1.15): each group or component with a
+    /// modifier grown, shrunk or scaled by its profile's amount, its own
+    /// geometry only (groups inside it are left as drawn). A component
+    /// with a modifier gets a copy of its own. Also says which parts
+    /// could not be changed (not closed solids), by instance.
+    pub fn compensated(&self) -> (Assembly, Vec<InstanceId>) {
+        let mut out = self.clone();
+        let mut failed = Vec::new();
+        let profiles = self.profiles();
+        for (i, fit) in &self.fits {
+            let Some((parent, inst)) = self.find_instance(*i) else {
+                continue;
+            };
+            let Some(p) = profiles.get(fit.profile) else {
+                continue;
+            };
+            let (d, k) = fit.amounts(p);
+            let Some(model) = self.def(inst.def).map(|d| d.model.clone()) else {
+                continue;
+            };
+            let mut m = match prism_ops::compensate::offset_body(&model, d) {
+                Ok(m) => m,
+                Err(_) => {
+                    failed.push(*i);
+                    continue;
+                }
+            };
+            if k != 1.0 {
+                let pts: Vec<DVec3> = m.vertices().map(|(_, p)| p).collect();
+                if let Some((lo, hi)) = pts
+                    .iter()
+                    .map(|p| (*p, *p))
+                    .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+                {
+                    let c = (lo + hi) / 2.0;
+                    let s = DAffine3::from_translation(c)
+                        * DAffine3::from_scale(DVec3::splat(k))
+                        * DAffine3::from_translation(-c);
+                    prism_ops::transform::affine(&mut m, &s);
+                }
+            }
+            let Some(def) = out.copy_def(inst.def) else {
+                continue;
+            };
+            if let Some(d) = out.def_mut_live(def) {
+                d.model = m;
+            }
+            if let Some(d) = out.def_mut_live(parent)
+                && let Some(x) = d.instances.get_mut(i)
+            {
+                x.def = def;
+            }
+        }
+        (out, failed)
     }
 
     /// A definition's coordinates in the world (for the joints' own,
@@ -2166,6 +2289,7 @@ impl Assembly {
         self.glued.retain(|i, _| alive.contains(i));
         self.joints
             .retain(|_, j| alive.contains(&j.a) && alive.contains(&j.b));
+        self.fits.retain(|i, _| alive.contains(i));
     }
 
     /// Make Group: the selection (and the selected groups) in `ctx` move

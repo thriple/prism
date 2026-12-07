@@ -16,6 +16,7 @@ pub mod bridge;
 mod budget;
 pub mod cage;
 pub mod check;
+pub mod compensate;
 pub mod convert;
 pub mod crossing;
 pub mod curves;
