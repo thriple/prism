@@ -1202,6 +1202,16 @@ impl Assembly {
         Some(m.transform_vector3(j.axis_dir).normalize_or(j.axis_dir))
     }
 
+    /// A joint's second part's motion since its zero, against its first
+    /// part as it is now, in the world: where the joint has moved it.
+    pub fn joint_motion(&self, id: JointId) -> Option<DAffine3> {
+        let j = self.joints.get(&id)?;
+        let (ctx, ia) = self.find_instance(j.a)?;
+        let (_, ib) = self.find_instance(j.b)?;
+        let w = self.def_world(ctx)?;
+        Some(w * ib.transform * j.zero?.inverse() * ia.transform.inverse() * w.inverse())
+    }
+
     /// A definition's coordinates in the world (for the joints' own,
     /// which are in the world).
     pub fn def_world_of(&self, def: DefId) -> Option<DAffine3> {

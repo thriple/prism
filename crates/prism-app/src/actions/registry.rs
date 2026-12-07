@@ -299,6 +299,7 @@ fn run_of(id: &str, proto_run: &str) -> Run {
         || id.starts_with("dim.")
         || id.starts_with("cplane.")
         || id.starts_with("joint.")
+        || id == "mech.sweep"
         || id == "win.nexttab"
         || id == "win.prevtab"
     {

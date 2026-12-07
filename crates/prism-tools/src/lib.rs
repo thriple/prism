@@ -3,6 +3,7 @@
 //! drives them from a stream of input events. Pure: no window, GPU or clock.
 
 pub mod guides;
+pub mod motion;
 pub mod scenes;
 pub mod select;
 pub mod session;

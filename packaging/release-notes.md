@@ -1,3 +1,5 @@
+**New: Sweep Motion Range** (Tools > Mechanisms). Select a joint, or one of its parts, and it runs through its whole range, showing where the parts first run into each other each way and how close they come, with buttons to go to each spot. Esc stops it. Joint limits now hold over several turns, counted from where the joint was made.
+
 **New: Ball and Fixed joints.** Ball turns a part any way about a point, with an optional cone limiting its tilt; Fixed locks two parts so they move together. Joined parts now move as a chain: turning a door on its hinge takes the handle fixed to it, and moving a chassis takes its wheels. A stopped joint now really holds its part still.
 
 **Changed: Fillet / Chamfer, after the owner's review.** Four or more chamfers meeting at a tip (a pyramid's point) now end pointed instead of cut flat; three at a box corner keep their flat triangle. A round of part of an edge (one piece of a line split by a line drawn on a face) stops where that piece stops, in a flat cap, and the drawn line stays.

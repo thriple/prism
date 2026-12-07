@@ -68,6 +68,7 @@ mod smart;
 mod solids;
 mod steps;
 mod surfacing;
+mod sweeping;
 mod texpos;
 mod texting;
 mod timelapse;
@@ -115,6 +116,9 @@ pub use shapes::{CIRCLE, DEFAULT_SIDES, POLYGON, polygon_points};
 pub use shelling::{JOB_RUNNING, JOB_STOPPED, SHELL, ShellPanel, ShellSet};
 pub use smart::BUDGET_MS as SMART_BUDGET_MS;
 pub use solids::{SolidOf, SolidRow};
+pub use sweeping::{
+    SWEEP_FIXED, SWEEP_NO_JOINT, SWEEP_NO_RANGE, SWEEP_STOPPED, SWEEPING, SweepIsland,
+};
 pub use texpos::{NOT_TEXTURED, TEXTURE};
 pub use texting::{MAX_TEXT, TEXT_TOOL, TextKind, TextPanel, TextSet, TextSettings, frame_on};
 pub use timelapse::{
@@ -671,6 +675,9 @@ pub struct Session {
     /// A long edit made a piece at a time, a step each frame, shown as it
     /// goes; Esc stops it (owner, 2026-11-26).
     job: Option<shelling::JobRun>,
+    /// Sweep Motion Range, running, and what the last one found.
+    sweep: Option<sweeping::SweepRun>,
+    sweep_done: Option<sweeping::SweepDone>,
     /// Make a long edit all at once (replaying a recording made before
     /// edits could be made a piece at a time).
     sync_jobs: bool,
@@ -1048,6 +1055,8 @@ impl Session {
             round_handle: None,
             shell_handle: None,
             job: None,
+            sweep: None,
+            sweep_done: None,
             sync_jobs: false,
             view_steps: true,
             loft_selection: true,
@@ -1292,7 +1301,7 @@ impl Session {
     }
     /// Whether the camera is still easing (keep drawing frames).
     pub fn animating(&self) -> bool {
-        self.motion.is_some() || !self.effects.is_empty() || self.job.is_some()
+        self.motion.is_some() || !self.effects.is_empty() || self.job.is_some() || self.sweeping()
     }
     /// When a hovered point will wake, so the app can wake the session then.
     pub fn next_wake(&self) -> Option<f64> {
@@ -1736,7 +1745,10 @@ impl Session {
             self.notice = None;
             self.overlay_dirty = true;
         }
-        if self.job_input(&e.input, &mut resp) || self.round_commit_input(&e.input, &mut resp) {
+        if self.job_input(&e.input, &mut resp)
+            || self.round_commit_input(&e.input, &mut resp)
+            || self.sweep_input(&e.input, &mut resp)
+        {
             return resp;
         }
         match &e.input {
@@ -2455,6 +2467,7 @@ impl Session {
             "dim.delete" => self.dim_delete(),
             "cplane.active" | "cplane.delete" => self.work_plane_action(id),
             "joint.stop" | "joint.unstop" | "joint.delete" => self.joint_action(id),
+            "mech.sweep" => self.sweep_start(),
             "flip.x" => self.flip(0),
             "flip.y" => self.flip(1),
             "flip.z" => self.flip(2),

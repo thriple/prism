@@ -1,6 +1,6 @@
 # Brief 63: Fit & Mechanisms, the rest (parts 2 to 5)
 
-Status: **approved** (2026-12-07). Answers: all as the defaults. Part 2 built 2026-12-07 (NOTES). Part 1 (Hinge and Slide) is built (brief 53). This brief covers the rest of PLAN 1.15, in four parts, each a release. Kept simple: each part does one thing, with defaults below for every open choice.
+Status: **approved** (2026-12-07). Answers: all as the defaults. Parts 2 and 3 built 2026-12-07 (NOTES). Part 1 (Hinge and Slide) is built (brief 53). This brief covers the rest of PLAN 1.15, in four parts, each a release. Kept simple: each part does one thing, with defaults below for every open choice.
 
 Read first: PLAN 1.15; brief 53 (how joints, their gizmo and the island work); `crates/prism-doc/src/assembly.rs` (`Joint`, `JointKind`); `crates/prism-tools/src/session/joints.rs`; `crates/prism-ops/src/boolean.rs` (Intersect, used for collisions).
 

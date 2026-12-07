@@ -752,3 +752,191 @@ fn a_hinges_limit_holds_over_many_turns_and_a_stopped_joint_holds_still() {
         "stopped"
     );
 }
+
+// ---------- Sweep Motion Range (Fit & Mechanisms part 3) ----------
+
+impl Driver {
+    /// Frames until the sweep is done (at most `n`).
+    fn sweep_frames(&mut self, n: usize) {
+        for _ in 0..n {
+            let running = self
+                .s
+                .joint_island()
+                .and_then(|i| i.sweep)
+                .is_some_and(|s| s.running);
+            if !running {
+                return;
+            }
+            self.send(Input::Time);
+        }
+    }
+
+    fn sweep_lines(&self) -> Vec<String> {
+        self.s
+            .joint_island()
+            .and_then(|i| i.sweep)
+            .map(|s| s.lines)
+            .unwrap_or_default()
+    }
+}
+
+/// A frame (box at the origin) and a door (box beside it) hinged about z
+/// at the door's back corner (2, 1): turning it the − way, its far corner
+/// swings round and meets the frame's side at x = 1 at exactly −90°.
+fn door() -> (Document, InstanceId, InstanceId, prism_doc::JointId) {
+    let (mut doc, a, b) = two_boxes_doc();
+    doc.run(Command::AddJoint {
+        kind: JointKind::Hinge,
+        a,
+        b,
+        origin: DVec3::new(2.0, 1.0, 0.0),
+        dir: DVec3::Z,
+    });
+    let id = *doc.assembly().joints().0.keys().next().expect("one");
+    (doc, a, b, id)
+}
+
+#[test]
+fn sweeping_a_door_finds_where_it_hits_the_frame_and_goes_there() {
+    let (doc, _, b, id) = door();
+    let mut d = Driver::new(session_on(doc));
+    d.tool(SELECT);
+    d.click(DVec3::new(2.5, 0.5, 0.5));
+    d.action("mech.sweep");
+    d.sweep_frames(1000);
+    let lines = d.sweep_lines();
+    assert_eq!(
+        lines,
+        [
+            "Turning +: clear to 180°",
+            "Turning −: hits at -90°",
+            // A half turn the + way, it sits beside the frame's corner,
+            // touching along that edge (found first).
+            "Touches at 180°",
+        ],
+        "{lines:?}"
+    );
+    // Nothing moved yet.
+    assert!(d.s.document().assembly().joint_value(id).unwrap().abs() < 1e-12);
+    // Go to the hit: one undo step, the door shut against the frame.
+    let go = d.s.joint_island().unwrap().sweep.unwrap().go_to;
+    assert_eq!(go, ["Hit −", "Closest"]);
+    d.s.sweep_go_to(0);
+    // To the tolerance: a hundredth of a millimetre at the door's far
+    // corner, √2 from the hinge.
+    let tol = d.s.document().assembly().tol().dist;
+    let v = d.s.document().assembly().joint_value(id).unwrap();
+    assert!(
+        (v + 90f64.to_radians()).abs() * 2f64.sqrt() < 2.0 * tol,
+        "{}",
+        v.to_degrees()
+    );
+    let corner = placed(&d, b, DVec3::new(1.0, 0.0, 0.0));
+    assert!(
+        (corner - DVec3::new(1.0, 0.0, 0.0)).length() < 2.0 * tol,
+        "{corner:?}"
+    );
+    d.action("edit.undo");
+    assert!(d.s.document().assembly().joint_value(id).unwrap().abs() < 1e-9);
+}
+
+#[test]
+fn a_pistons_smallest_gap_is_the_gap_drawn() {
+    let (mut doc, a, b) = two_boxes_doc();
+    doc.run(Command::AddJoint {
+        kind: JointKind::Slide,
+        a,
+        b,
+        origin: DVec3::new(2.0, 0.5, 0.5),
+        dir: DVec3::X,
+    });
+    let id = *doc.assembly().joints().0.keys().next().expect("one");
+    for (max, v) in [(false, -0.75), (true, 0.5)] {
+        doc.run(Command::SetJointBound {
+            id,
+            max,
+            value: Some(v),
+        });
+    }
+    let mut d = Driver::new(session_on(doc));
+    d.tool(SELECT);
+    d.click(DVec3::new(2.5, 0.5, 0.5));
+    d.action("mech.sweep");
+    d.sweep_frames(1000);
+    // Pulled 0.75 back towards the housing, 1 apart: 0.25 left.
+    let lines = d.sweep_lines();
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(lines[0].starts_with("Sliding +: clear to"), "{lines:?}");
+    assert!(lines[1].starts_with("Sliding −: clear to"), "{lines:?}");
+    assert!(
+        lines[2].starts_with("Smallest gap")
+            && (lines[2].contains("250") || lines[2].contains("0.25")),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn escape_stops_a_sweep_and_changes_nothing() {
+    let (doc, _, b, _) = door();
+    let mut d = Driver::new(session_on(doc));
+    d.tool(SELECT);
+    d.click(DVec3::new(2.5, 0.5, 0.5));
+    let before = placed(&d, b, DVec3::ZERO);
+    let rev = d.s.document().revision();
+    d.action("mech.sweep");
+    d.send(Input::Time);
+    d.send(Input::Time);
+    d.send(Input::Key {
+        key: prism_tools::Key::Escape,
+    });
+    assert_eq!(Some(d.s.hint()), Some(prism_tools::session::SWEEP_STOPPED));
+    assert!(d.s.joint_island().and_then(|i| i.sweep).is_none());
+    assert_eq!(d.s.document().revision(), rev);
+    assert_eq!(placed(&d, b, DVec3::ZERO), before);
+}
+
+#[test]
+fn a_fixed_joint_or_none_is_not_swept() {
+    let (mut doc, a, b) = two_boxes_doc();
+    doc.run(Command::AddJoint {
+        kind: JointKind::Fixed,
+        a,
+        b,
+        origin: DVec3::new(1.5, 0.5, 0.5),
+        dir: DVec3::Z,
+    });
+    let mut d = Driver::new(session_on(doc));
+    d.action("mech.sweep");
+    assert_eq!(Some(d.s.hint()), Some(prism_tools::session::SWEEP_NO_JOINT));
+    d.tool(SELECT);
+    d.alt_click(DVec3::new(1.5, 0.5, 0.5));
+    d.action("mech.sweep");
+    assert_eq!(Some(d.s.hint()), Some(prism_tools::session::SWEEP_FIXED));
+}
+
+#[test]
+fn a_ball_is_swept_round_its_cone() {
+    let (mut doc, a, b) = two_boxes_doc();
+    // The ball halfway between the boxes, its stem along x towards b:
+    // tilted up to 20° any way, b stays clear of a.
+    doc.run(Command::AddJoint {
+        kind: JointKind::Ball,
+        a,
+        b,
+        origin: DVec3::new(1.5, 0.5, 0.5),
+        dir: DVec3::X,
+    });
+    let id = *doc.assembly().joints().0.keys().next().expect("one");
+    doc.run(Command::SetJointBound {
+        id,
+        max: true,
+        value: Some(20f64.to_radians()),
+    });
+    let mut d = Driver::new(session_on(doc));
+    d.tool(SELECT);
+    d.click(DVec3::new(2.5, 0.5, 0.5));
+    d.action("mech.sweep");
+    d.sweep_frames(5000);
+    let lines = d.sweep_lines();
+    assert_eq!(lines[0], "Clear every way to 20°", "{lines:?}");
+}

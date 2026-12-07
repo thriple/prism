@@ -5806,3 +5806,16 @@ The owner found the 89 cases too many and many alike, so step 5's review was mad
 - **Owner requests, 2026-12-07, for Drawing & Edit Polish (PLAN row updated):**
   - More 45° hints from the inference engine or guides, only for the Line tool, for example off an edge that has been woken.
   - Move's quick rotate grips: hovering a selected group or component with Move shows small plus marks on the face under the cursor (SketchUp draws four, spread over the face). Hovering one shows the protractor at that face's centre, lying in the face, to turn the object about its centre, with Rotate's usual snapping, inference and typed angle. Screenshots are in the owner's message of 2026-12-07.
+
+## Fit & Mechanisms part 3: Sweep Motion Range (brief 63, 2026-12-07)
+
+- **Joints know where they are.** Each joint keeps its zero: the second part's pose in the first's frame when it was made (`Joint::zero`, saved in `joints.json`; an older file's joints take their pose on opening as zero). `Assembly::joint_value` gives a Hinge's angle, a Slide's distance and a Ball's tilt from that zero. Rotate and Move now limit the total, not each turn alone (the leftover from part 2). A joint's axis goes with its *first* part (a Ball's stem turns with it).
+- **Limits are the second part's motion against the first.** Turning the first part turns the joint the other way: the frame turned +90° is the door turned −90°. Two part 1 tests turned the first part against a `max`; they now use `min`, with a comment.
+- **Sweep Motion Range** (Tools > Mechanisms, `mech.sweep`): on the selected joint, or the one joint of the selected part. The second part, with what it carries, runs from the joint's zero: a Hinge 1° at a time to each bound, or half a turn each way with none (a steering hinge: where its stops go); a Slide in 100 steps to each bound it has (refused with none); a Ball 1° at a time to its cone (a quarter turn with none) in 24 directions. Six steps a frame, shown as it goes, Esc stops and changes nothing. It's checked against everything else in the open group that is shown, loose geometry included.
+- **Collision** (`prism_tools::motion`): the gap is the nearest two triangles. Where it is within the tolerance, Intersect decides: a shared volume is a collision, faces that only touch are not. A part that is not a closed solid collides wherever it touches. The first hit is narrowed to the tolerance between the last clear step and the first hit.
+- **The island** lists each way's first hit (or how far it got clear) and the smallest gap ("Touches at …" when 0), with Go To buttons that pose the part there in one undo step.
+- **Left over:**
+  - The gap is brute force over triangle pairs, with boxes to skip far ones. Fine for boxes and doors; a detailed wheel against a body will be slow (Performance & Scale: a tree of boxes).
+  - No MCP tool for the sweep yet.
+  - Tolerance modifiers' clearances (part 4) are not in the gap yet. PLAN 1.15 wants them included once part 4 exists.
+  - Ball limits are checked by walking the turn (256 steps, then narrowed), not in closed form.

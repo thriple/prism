@@ -59,6 +59,8 @@ pub struct JointIsland {
     pub kind: JointKind,
     pub min: Option<String>,
     pub max: Option<String>,
+    /// Sweep Motion Range, running or done, for this joint (part 3).
+    pub sweep: Option<super::SweepIsland>,
 }
 
 /// A value typed into the island.
@@ -685,6 +687,7 @@ impl Session {
             kind: j.kind,
             min: j.min.map(|v| self.joint_bound_text(j.kind, v)),
             max: j.max.map(|v| self.joint_bound_text(j.kind, v)),
+            sweep: self.sweep_island(id),
         })
     }
 

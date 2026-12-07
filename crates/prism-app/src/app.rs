@@ -619,6 +619,7 @@ impl App {
                     crate::chrome::PanelOp::Deform(k) => s.deform_input(k),
                     crate::chrome::PanelOp::JointBound(op) => s.joint_island_input(op),
                     crate::chrome::PanelOp::JointRemove => s.joint_remove_selected(),
+                    crate::chrome::PanelOp::SweepGoTo(k) => s.sweep_go_to(k),
                     crate::chrome::PanelOp::Hole(op) => s.hole_input(op),
                     crate::chrome::PanelOp::Align { plane, col, row } => {
                         s.align_cell(plane, col, row)

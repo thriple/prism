@@ -45,6 +45,23 @@ pub(super) fn show(
             let inner = Frame::new()
                 .inner_margin(Margin::symmetric(size::PANEL_PAD as i8, pad))
                 .show(ui, |ui| {
+                    // Sweep Motion Range's findings, with Go To buttons
+                    // (Fit & Mechanisms part 3).
+                    if let Some(sw) = &j.sweep {
+                        for line in &sw.lines {
+                            ui.label(egui::RichText::new(line).color(color::INK));
+                        }
+                        if !sw.go_to.is_empty() {
+                            ui.horizontal(|ui| {
+                                for (k, label) in sw.go_to.iter().enumerate() {
+                                    let text = format!("Go to {}", label.to_lowercase());
+                                    if ui.add(SoftButton::new(&text).small()).clicked() {
+                                        ops.push(PanelOp::SweepGoTo(k));
+                                    }
+                                }
+                            });
+                        }
+                    }
                     ui.horizontal(|ui| {
                         for (max, value) in [(false, &j.min), (true, &j.max)] {
                             if let Some(committed) = value {
@@ -144,6 +161,11 @@ mod tests {
                 kind: JointKind::Slide,
                 min: None,
                 max: Some("0.600 m".to_owned()),
+                sweep: Some(prism_tools::session::SweepIsland {
+                    running: false,
+                    lines: vec!["Sliding +: clear to 0.600 m".to_owned()],
+                    go_to: vec!["Closest".to_owned()],
+                }),
             }),
             ..Default::default()
         };

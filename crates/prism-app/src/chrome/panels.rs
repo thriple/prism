@@ -73,6 +73,8 @@ pub enum PanelOp {
     /// The joint island: a bound as typed, or Remove Joint.
     JointBound(prism_tools::session::JointIslandSet),
     JointRemove,
+    /// A Go To button of Sweep Motion Range's findings.
+    SweepGoTo(usize),
     /// The Primitives window: a kind, or a size as typed.
     Prim(prism_tools::session::PrimSet),
     /// The Align window: a cell of its grid in a plane.
