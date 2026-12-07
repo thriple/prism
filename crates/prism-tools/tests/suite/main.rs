@@ -5,6 +5,7 @@
 mod approx;
 mod curved;
 mod fillet_session;
+mod fit_helper;
 mod fits;
 mod joints;
 mod new_loop;

@@ -2,6 +2,8 @@
 
 **New: more tolerance modifiers.** Select faces (inside a group) and give them a Clearance or Press fit: only those faces move on export, so a slot can be widened without touching the rest of the part. Two more kinds for whole parts: Kerf (the outline goes out half the cutter's width larger, so a laser or saw cut leaves the part at its drawn size) and Dog-bone (each inside corner gets a round relief the size of the router bit, so a square corner fits all the way in). Model Health now lists parts with walls or slots thinner than their machine can make (each profile has a Minimum feature).
 
+**New: Fit Helper and Check Fit** (Tools > Fabrication, View). The Fit Helper lists what your parts get wrong for their machine: a peg in a hole or a tab in a slot with no clearance, parts touching or too tight, overlaps, holes smaller than the bit and inside corners sharper than it. One click puts the right fix on the right side: the clearance goes on the hole or the slot. Check Fit colours each face by its gap to the nearest part: red touching or overlapping, amber too tight, green in range.
+
 **Fixed: small round holes and notches.** Cutting a round hole or notch a few millimetres across with a boolean could leave the result open; it is now a closed solid at any size.
 
 **New: Sweep Motion Range** (Tools > Mechanisms). Select a joint, or one of its parts, and it runs through its whole range, showing where the parts first run into each other each way and how close they come, with buttons to go to each spot. Esc stops it. Joint limits now hold over several turns, counted from where the joint was made.

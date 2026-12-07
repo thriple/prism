@@ -5850,3 +5850,15 @@ The owner found the 89 cases too many and many alike, so step 5's review was mad
   - Thin-feature overlap uses the faces' boxes, so an L-shaped face can be flagged against a face it does not really face.
   - Round holes smaller than the bit are part 5's Fit Helper, not this check.
 
+## Fit & Mechanisms part 5: Fit Helper and Check Fit (brief 63, 2026-12-07)
+
+- **Fit Helper** (Tools > Fabrication > Fit Helper, a side card; `prism_tools::fitting` finds, `session/fit_helper.rs` fixes). It checks the selected groups and components, or every part at the open level when none is selected, against the profile of the selection (the Tolerance window's). Rows: peg in a hole, tab in a slot, touching with no gap, tighter than the profile's clearance, overlapping, a round hole smaller than the bit, inside corners sharper than the bit (the last two only when the profile has a tool size). Clicking a row selects its parts.
+- **Fixes, one click, one undo step:** a peg in a hole puts Clearance on the hole's wall faces; a tab in a slot on the slot's two walls; touching or too tight on the second part's facing faces; sharp corners put Dog-bone on the part. Overlaps and holes under the bit have no fix (they need a redraw). A fixed row says "Fixed".
+- **How pairs are found:** flat faces facing each other (opposite normals, gap from minus the tolerance to five clearances, boxes overlapping) and coaxial cylinders, one round in and one round out. Overlap comes from a boolean Intersect. My default for "which side gets the clearance" when neither is a hole or slot: the second part found.
+- **Check Fit** (View, toggled, ticked while on): faces coloured by their gap to the nearest other part, on a painted copy of the scene (`Assembly::painted_copy`); the document is not changed. Red overlapping or touching, amber tighter than the clearance, green within five clearances. Colours show even when View Settings has materials off.
+- The Tolerance window's data was only gathered while some other side card was open (`Panels::any_open` missed it); fixed with the Fit Helper's.
+- **Left over:**
+  - The Fit Helper looks at each part's own geometry, not groups nested inside it.
+  - Check Fit colours the drawn geometry, not the compensated copy, so a fixed peg still shows red until exported. It checks every part, not only the selection.
+  - Findings are cached per document revision, selection and profile; a large assembly is checked pairwise by boxes first, then by faces.
+

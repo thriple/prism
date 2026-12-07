@@ -560,6 +560,11 @@ impl App {
                     shell: s.shell_panel(),
                     wheel: s.wheel_panel(),
                     fit: s.fit_panel(),
+                    fit_helper: if chrome.panels.fit_helper {
+                        s.fit_helper_panel()
+                    } else {
+                        Default::default()
+                    },
                     loft: s.loft_panel(),
                     text: s.text_panel(),
                     array: s.array_panel(),
@@ -614,6 +619,7 @@ impl App {
                     crate::chrome::PanelOp::Wheel(op) => s.wheel_input(op),
                     crate::chrome::PanelOp::WheelText(f, text) => s.wheel_text(f, &text),
                     crate::chrome::PanelOp::Fit(op) => s.fit_input(op),
+                    crate::chrome::PanelOp::FitHelper(op) => s.fit_helper_input(op),
                     crate::chrome::PanelOp::FitText(f, text) => s.fit_text(f, &text),
                     crate::chrome::PanelOp::Text(op) => s.text_input(op),
                     crate::chrome::PanelOp::Array(op) => s.array_input(op),
@@ -664,6 +670,7 @@ impl App {
                 .set_smart_budget(chrome.prefs.smart_budget_ms);
             chrome.set_on("view.smart", chrome.prefs.smart_guides);
             chrome.set_on("edit.glue", viewport.session.glue_on());
+            chrome.set_on("fit.check", viewport.session.check_fit_on());
             viewport.session.set_effects(chrome.prefs.effects);
             viewport
                 .session

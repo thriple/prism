@@ -54,6 +54,13 @@ pub fn is_solid(m: &Model) -> bool {
             .all(|(id, _)| ef.get(&id).is_some_and(|f| f.len() == 2))
 }
 
+/// Whether `p` is inside the closed solid `m` (Check Fit, Fit &
+/// Mechanisms part 5). None if the ray test was unsure.
+pub fn inside(m: &Model, p: DVec3) -> Option<bool> {
+    let faces = shell_faces(m);
+    shell::winding(&faces, p, &m.tol()).map(|w| w >= 1)
+}
+
 /// `a` op `b`, both solids in one frame. The result may be empty
 /// (Intersect of solids that do not meet).
 pub fn boolean(a: &Model, b: &Model, op: Op) -> Result<Model, &'static str> {

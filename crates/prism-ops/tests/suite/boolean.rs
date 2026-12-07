@@ -159,7 +159,7 @@ fn small_round_holes_and_notches_are_closed_solids() {
     for k in [0.003, 0.001] {
         let a = block(0.0, 0.0, 0.0, 4.0 * k, 4.0 * k, 2.0 * k);
         for x in [2.0, 4.0] {
-            let b = rod(x * k, 2.0 * k, 1.0 * k, -1.0 * k, 3.0 * k);
+            let b = rod(x * k, 2.0 * k, k, -k, 3.0 * k);
             let s = boolean(&a, &b, Op::Subtract).unwrap();
             let want = (32.0 - PI * 2.0 / if x == 4.0 { 2.0 } else { 1.0 }) * k * k * k;
             let got = solid_volume(&s);

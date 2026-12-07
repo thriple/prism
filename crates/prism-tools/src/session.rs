@@ -44,6 +44,7 @@ mod duplicate;
 mod edit;
 mod effects;
 mod features;
+mod fit_helper;
 mod fitting;
 mod follow;
 mod glueing;
@@ -97,6 +98,7 @@ pub use drafting::{DRAFT_FIRST, DRAFT_TOOL, DraftPanel, DraftSet};
 pub use draw::{FREEHAND, RRECT, freehand_curve, rrect_corners, simplify};
 pub use edit::{ERASE, MOVE, PUSH, ROTATE, SCALE};
 use edit::{EditOp, is_edit};
+pub use fit_helper::{FitHelperOp, FitHelperPanel, FitHelperRow};
 pub use fitting::{FIT_FACE, FIT_PICK, FitOp, FitPanel, ProfileField};
 pub use follow::FOLLOW;
 pub use groups::{
@@ -349,6 +351,10 @@ pub enum Input {
     /// A change from the Tolerance window (Fit & Mechanisms part 4).
     Tolerance {
         op: FitOp,
+    },
+    /// A change from the Fit Helper window (Fit & Mechanisms part 5).
+    FitHelper {
+        op: FitHelperOp,
     },
     /// A change from the Timelapse window (brief 60).
     Timelapse {
@@ -686,6 +692,10 @@ pub struct Session {
     sweep_done: Option<sweeping::SweepDone>,
     /// The Tolerance window's profile while nothing selected has a modifier.
     fit_profile: usize,
+    /// Check Fit colours the faces (Fit & Mechanisms part 5), and the
+    /// Fit Helper's findings, worked out once per change.
+    check_fit: bool,
+    fit_cache: fit_helper::FitCache,
     /// Make a long edit all at once (replaying a recording made before
     /// edits could be made a piece at a time).
     sync_jobs: bool,
@@ -1066,6 +1076,8 @@ impl Session {
             sweep: None,
             sweep_done: None,
             fit_profile: 0,
+            check_fit: false,
+            fit_cache: Default::default(),
             sync_jobs: false,
             view_steps: true,
             loft_selection: true,
@@ -1849,6 +1861,7 @@ impl Session {
             }
             Input::WheelDesigner { op } => self.wheel_set(op),
             Input::Tolerance { op } => self.fit_set(op),
+            Input::FitHelper { op } => self.fit_helper_set(*op),
             Input::Deform { kind } => self.deform_kind_set(*kind),
             Input::AltTap => self.toggle_loop(),
             Input::ShiftUp => {
@@ -2318,7 +2331,8 @@ impl Session {
         use prism_view::style::FaceDraw;
         self.scene.faces_hide = self.style.faces == FaceDraw::Solid;
         self.scene.faces_pick = self.style.faces != FaceDraw::None;
-        self.scene.materials_shown = self.style.materials;
+        // Check Fit's colours are materials: shown whatever the face style.
+        self.scene.materials_shown = self.style.materials || self.check_fit;
         self.scene.textures_shown = self.style.textures;
     }
 
@@ -2479,6 +2493,7 @@ impl Session {
             "cplane.active" | "cplane.delete" => self.work_plane_action(id),
             "joint.stop" | "joint.unstop" | "joint.delete" => self.joint_action(id),
             "mech.sweep" => self.sweep_start(),
+            "fit.check" => self.set_check_fit(!self.check_fit),
             "flip.x" => self.flip(0),
             "flip.y" => self.flip(1),
             "flip.z" => self.flip(2),

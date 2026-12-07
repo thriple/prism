@@ -1412,6 +1412,50 @@ impl Assembly {
         (out, failed)
     }
 
+    /// A copy for Check Fit (Fit & Mechanisms part 5): `materials` added,
+    /// and each `(instance, face)` painted with the one at its index, on
+    /// both sides. Each instance named gets a copy of its own definition,
+    /// so other copies of a component stay as they are.
+    pub fn painted_copy(
+        &self,
+        faces: &BTreeMap<(InstanceId, FaceId), usize>,
+        materials: &[crate::Material],
+    ) -> Assembly {
+        let mut out = self.clone();
+        let ids: Vec<MaterialId> = materials
+            .iter()
+            .map(|m| out.add_material(m.clone()))
+            .collect();
+        let mut by_part: BTreeMap<InstanceId, Vec<(FaceId, MaterialId)>> = BTreeMap::new();
+        for ((i, f), k) in faces {
+            if let Some(m) = ids.get(*k) {
+                by_part.entry(*i).or_default().push((*f, *m));
+            }
+        }
+        for (i, paint) in by_part {
+            let Some((parent, inst)) = self.find_instance(i) else {
+                continue;
+            };
+            let Some(def) = out.copy_def(inst.def) else {
+                continue;
+            };
+            if let Some(d) = out.def_mut_live(def) {
+                for (f, m) in paint {
+                    d.model.edit_face(f, |face| {
+                        face.paint.front = Some(m);
+                        face.paint.back = Some(m);
+                    });
+                }
+            }
+            if let Some(d) = out.def_mut_live(parent)
+                && let Some(x) = d.instances.get_mut(&i)
+            {
+                x.def = def;
+            }
+        }
+        out
+    }
+
     /// A definition's coordinates in the world (for the joints' own,
     /// which are in the world).
     pub fn def_world_of(&self, def: DefId) -> Option<DAffine3> {

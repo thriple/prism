@@ -180,7 +180,10 @@ impl Session {
         // View > Show Compensated: parts with a tolerance modifier as
         // they will be exported. Not while a group is open: what is
         // edited is the drawn geometry.
-        let asm = if self.view.compensated
+        // Check Fit: the drawn parts' faces coloured by their gap.
+        let asm = if self.check_fit {
+            self.check_fit_copy(self.doc.assembly())
+        } else if self.view.compensated
             && self.ctx.is_empty()
             && (!self.doc.assembly().fits().is_empty()
                 || !self.doc.assembly().face_fits().is_empty())

@@ -61,14 +61,14 @@ impl Body {
     }
 }
 
-fn bounds(points: impl Iterator<Item = DVec3>) -> Option<(DVec3, DVec3)> {
+pub(crate) fn bounds(points: impl Iterator<Item = DVec3>) -> Option<(DVec3, DVec3)> {
     points.fold(None, |b, p| {
         Some(b.map_or((p, p), |(lo, hi): (DVec3, DVec3)| (lo.min(p), hi.max(p))))
     })
 }
 
 /// How far apart two boxes are (0 if they meet).
-fn box_gap(alo: DVec3, ahi: DVec3, blo: DVec3, bhi: DVec3) -> f64 {
+pub(crate) fn box_gap(alo: DVec3, ahi: DVec3, blo: DVec3, bhi: DVec3) -> f64 {
     let d = (blo - ahi).max(alo - bhi).max(DVec3::ZERO);
     d.length()
 }
@@ -133,7 +133,7 @@ fn body_gap(a: &Body, b: &Body, mut best: f64) -> f64 {
 
 /// The distance between two triangles: 0 if one crosses the other, else
 /// the nearest of a corner to the other's face and an edge to an edge.
-fn tri_gap(a: &[DVec3; 3], b: &[DVec3; 3]) -> f64 {
+pub(crate) fn tri_gap(a: &[DVec3; 3], b: &[DVec3; 3]) -> f64 {
     let edges = |t: &[DVec3; 3]| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])];
     for (p, q) in edges(a) {
         if seg_hits_tri(p, q, b) {
