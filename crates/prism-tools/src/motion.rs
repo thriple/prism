@@ -29,7 +29,9 @@ impl Body {
         let tris: Vec<[DVec3; 3]> = scene
             .mesh
             .indices
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|t| [p[t[0] as usize], p[t[1] as usize], p[t[2] as usize]])
             .collect();
         let (lo, hi) = bounds(tris.iter().flatten().copied())?;
