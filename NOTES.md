@@ -5803,3 +5803,6 @@ The owner found the 89 cases too many and many alike, so step 5's review was mad
 - **Stopped now holds a joint** (`Joint::clamp` and `clamp_turn` give 0). Brief 53 described it, but nothing enforced it.
 - **GLB:** a Ball is `"kind": "ball"` (axis = stem, `max` = cone, radians), a Fixed `"fixed"`. A part with several joints keeps the first as `joint`, as before, and lists all in `joints` (before, only the last was kept).
 - **Left over:** a Hinge or Ball's limit is checked against each Rotate on its own, not the part's total turn from the joint's zero (as in part 1): two turns of 60° pass a 90° limit. Worth fixing with Sweep (part 3), which needs the pose anyway.
+- **Owner requests, 2026-12-07, for Drawing & Edit Polish (PLAN row updated):**
+  - More 45° hints from the inference engine or guides, only for the Line tool, for example off an edge that has been woken.
+  - Move's quick rotate grips: hovering a selected group or component with Move shows small plus marks on the face under the cursor (SketchUp draws four, spread over the face). Hovering one shows the protractor at that face's centre, lying in the face, to turn the object about its centre, with Rotate's usual snapping, inference and typed angle. Screenshots are in the owner's message of 2026-12-07.
