@@ -1,6 +1,6 @@
 # Brief 63: Fit & Mechanisms, the rest (parts 2 to 5)
 
-Status: **approved** (2026-12-07). Answers: 1, 2, 3 and 5 as the defaults; 4 asked back (axles), see below. Part 1 (Hinge and Slide) is built (brief 53). This brief covers the rest of PLAN 1.15, in four parts, each a release. Kept simple: each part does one thing, with defaults below for every open choice.
+Status: **approved** (2026-12-07). Answers: all as the defaults. Part 1 (Hinge and Slide) is built (brief 53). This brief covers the rest of PLAN 1.15, in four parts, each a release. Kept simple: each part does one thing, with defaults below for every open choice.
 
 Read first: PLAN 1.15; brief 53 (how joints, their gizmo and the island work); `crates/prism-doc/src/assembly.rs` (`Joint`, `JointKind`); `crates/prism-tools/src/session/joints.rs`; `crates/prism-ops/src/boolean.rs` (Intersect, used for collisions).
 
@@ -16,6 +16,7 @@ Read first: PLAN 1.15; brief 53 (how joints, their gizmo and the island work); `
 - Select a joint (or one of its parts), then **Tools > Sweep Motion Range**. The part runs through the joint's whole range (a Hinge's or Ball's limits, a Slide's range; a joint with no limit: one full turn, or is refused for a Slide), shown as it goes, a piece at a time with Esc to stop (DECISIONS #48).
 - It reports the first position where the parts collide (their solids overlap: Intersect gives a volume) and the smallest gap over the whole sweep, both in the island, with "Go to" buttons that pose the part there.
 - Steps: 1° for turns, 1/100 of the range for slides, then narrowed down to the tolerance where a collision starts.
+- A Hinge with no limit is swept both ways from its zero, and the first collision each way is reported (a steering hinge: where its limits should go).
 - Only the joint's two parts are checked against each other, and against anything else in the same open group.
 
 ## Part 4: Tolerance modifier and profiles
@@ -34,7 +35,7 @@ Read first: PLAN 1.15; brief 53 (how joints, their gizmo and the island work); `
 1. **Order:** parts 2, 3, 4, 5 as listed (mechanisms first, for the Beverly vehicles)? *Default: yes.*
 2. **Ball twist limit:** leave out? *Default: left out.*
 3. **Fixed joint vs a group:** Fixed keeps two parts separate (each its own component, each exported as its own node) but moving together. Is that wanted, or is grouping them enough? *Default: build it; it keeps parts apart for export and Sweep.*
-4. **Sweep with no limit on a Hinge:** one full turn? *Default: yes.* Owner asked about axles (a wheel's built-in axle is a Hinge with no limit). One turn is an axle's whole range: every pose repeats after 360°.
+4. **Sweep with no limit on a Hinge:** one full turn? *Default: yes.* Owner asked about axles (a wheel's built-in axle is a Hinge with no limit). One turn is an axle's whole range: every pose repeats after 360°. A wheel's built-in axle is not swept (owner: its rolling is obvious). The useful case is a wheel on a steering Hinge the user makes: Sweep finds where the wheel first hits, each way, which is where its steering limits go.
 5. **Profiles:** the three starting presets above? *Default: yes.*
 
 ## Tests (each part)
