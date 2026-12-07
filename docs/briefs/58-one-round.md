@@ -74,6 +74,8 @@ Each step is a release; the old path stays as the fallback until step 5.
    - every test that checked a shape the owner has since called wrong (such as the apex dome), rewritten to the owner's verdict, not kept passing;
    - a list of every case that goes from exact to fitted, or gets slower. Targets: under a frame while dragging, under 1 s to make each of the 89.
    
+   *Changed 2026-12-07 (owner: "89 sounds like too many"):* reviewed instead on 15 cases, one of each kind (`docs/briefs/58-samples/review/`, verdicts in its README). Right: 1-4, 7, 9-11, 13-15. To fix: #5 and #6 (chamfered tips pointed), #8 (the L-block's chamfers by what is picked), #12 (a round stops where its picked edges stop). DECISIONS #46 and #49 changed to match.
+
    ~~Then the `round_*` fallbacks and the kernel blend call go.~~ Changed (DECISIONS #50): the new round is tried first, the older methods stay behind it.
 
 Each step updates DECISIONS #44 (the order of geometry rules) where the round changes.
