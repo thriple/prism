@@ -780,11 +780,11 @@ fn rolled(
 const RUN_ON: f64 = 45.0;
 
 /// `edges` (one open run) with the corner line followed past each end
-/// while it carries on: the next edge turns less than [`RUN_ON`] degrees
-/// and lies between faces beside the run's two (the same faces, or ones
-/// across an edge at that point), so the round runs out to where the
-/// corner really ends (brief 58 rule 4; owner's case 37). Unchanged if
-/// `edges` is not one open run.
+/// while it carries on between the same two faces (an edge only split by
+/// a point) and turns less than [`RUN_ON`] degrees. Where a line drawn on
+/// a face parts the corner, the round stops there and ends in a flat cap
+/// (owner, 2026-12-07, review #12: only what is picked is rounded;
+/// DECISIONS #49 as changed). Unchanged if `edges` is not one open run.
 fn carried_on(model: &Model, edges: &BTreeSet<EdgeId>) -> BTreeSet<EdgeId> {
     let mut out = edges.clone();
     let Some((points, pieces, false)) = crate::follow::chain(model, edges) else {
@@ -808,15 +808,7 @@ fn carried_on(model: &Model, edges: &BTreeSet<EdgeId>) -> BTreeSet<EdgeId> {
             .normalize_or_zero();
         (t != DVec3::ZERO).then_some(if x.a == v { t } else { -t })
     };
-    let beside = |f: FaceId, g: FaceId, at: VertexId| {
-        f == g
-            || model.edges().any(|(id, x)| {
-                x.has(at)
-                    && ef
-                        .get(&id)
-                        .is_some_and(|fs| fs.contains(&f) && fs.contains(&g))
-            })
-    };
+    let beside = |f: FaceId, g: FaceId, _at: VertexId| f == g;
     let limit = RUN_ON.to_radians().cos();
     let tol = model.tol();
     for (mut v, mut from) in [
@@ -2730,19 +2722,38 @@ mod tests {
     }
 
     #[test]
-    fn a_round_carries_on_along_its_corner_past_a_line() {
+    fn a_round_of_part_of_a_corner_stops_at_the_line() {
         // A line down the front face from the middle of the top edge parts
-        // that edge in two: rounding one half rounds the whole corner
-        // (brief 58 rule 4), past the line, which is shortened.
+        // that edge in two: rounding one half rounds only that half, which
+        // ends at the line in a flat cap (owner, 2026-12-07, review #12).
         let mut m = cube();
         crate::add_segment(&mut m, v(0.5, 0.0, 1.0), v(0.5, 0.0, 0.0));
         let e = edge(&m, v(0.0, 0.0, 1.0), v(0.5, 0.0, 1.0));
         let r = 0.1;
-        for (chamfer, want) in [(false, (1.0 - PI / 4.0) * r * r), (true, r * r / 2.0)] {
-            let (w, _) = rolled(&m, &[e].into(), r, chamfer).expect("rounded");
+        for (fillet, want) in [(true, (1.0 - PI / 4.0) * r * r), (false, r * r / 2.0)] {
+            let mut w = m.clone();
+            crate::rounds::round_edges(&mut w, &[e].into(), r, fillet).expect("rounded");
             clean(&w);
             let got = volume(&m) - volume(&w);
-            assert!((got - want).abs() < 1e-3 * want, "{chamfer}: {got} {want}");
+            let want = want * 0.5;
+            assert!((got - want).abs() < 1e-3 * want, "{fillet}: {got} {want}");
+            // The other half of the top edge is still there, sharp.
+            assert!(
+                crate::vertex_at(&w, v(1.0, 0.0, 1.0)).is_some(),
+                "{fillet}: the far corner"
+            );
+            // The line down the front is kept, from the ground up.
+            assert!(
+                w.edges().any(|(_, x)| {
+                    let (a, b) = (w.vertex(x.a), w.vertex(x.b));
+                    (a.x - 0.5).abs() < 1e-9
+                        && (b.x - 0.5).abs() < 1e-9
+                        && a.y.abs() < 1e-9
+                        && b.y.abs() < 1e-9
+                        && a.z.min(b.z).abs() < 1e-9
+                }),
+                "{fillet}: the line"
+            );
         }
     }
 

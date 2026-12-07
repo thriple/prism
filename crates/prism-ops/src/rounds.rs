@@ -193,7 +193,28 @@ fn round_edges_budgeted(
         Some(Err(why)) => Some(why),
         None => None,
     };
-    let as_is = round_as_is_noted(model, edges, size, fillet);
+    // Lines drawn on a face where a picked edge stops partway along the
+    // corner (review #12): some methods behind the kernel take them off;
+    // they are drawn back as far as they still lie on the faces.
+    let parting = parting_lines(model, edges);
+    let mut as_is = round_as_is_noted(model, edges, size, fillet);
+    if as_is.is_ok() && !parting.is_empty() {
+        let had: Vec<(DVec3, DVec3)> = parting
+            .iter()
+            .copied()
+            .filter(|(a, b)| {
+                !model.edges().any(|(_, e)| {
+                    let (p, q) = (model.vertex(e.a), model.vertex(e.b));
+                    (tol_same(model, p, *a) && tol_same(model, q, *b))
+                        || (tol_same(model, p, *b) && tol_same(model, q, *a))
+                })
+            })
+            .collect();
+        draw_back(model, &had, false);
+        if let Ok((faces, _)) = &mut as_is {
+            faces.retain(|f| model.face(*f).is_some());
+        }
+    }
     match (as_is, prepared) {
         (Err(why), Some(better)) if why == crate::bridge::APPROXIMATE || why == OPEN => Err(better),
         (r, _) => r,
@@ -940,7 +961,180 @@ fn round_chamfer_tip(
     {
         return None;
     }
+    // Four or more chamfers end pointed (owner, 2026-12-07, review #5 and
+    // #6): the strips carry on past the facets until they meet. Three at
+    // a corner keep their one flat facet (#3).
+    if edges.len() >= 4 {
+        let strips: Vec<(DVec3, DVec3)> = done
+            .faces()
+            .filter_map(|(_, f)| f.plane())
+            .filter(|pl| {
+                meets.iter().filter(|m| pl.contains(**m, &tol)).count() >= 2
+                    && !caps.iter().any(|(_, n)| tol.parallel(*n, pl.normal))
+            })
+            .map(|pl| (pl.origin, pl.normal))
+            .collect();
+        let sides: Vec<(DVec3, DVec3)> = on_face
+            .iter()
+            .filter_map(|f| model.face(*f).and_then(|x| x.plane()))
+            .map(|pl| (pl.origin, pl.normal))
+            .collect();
+        done = pointed(&done, &strips, &sides, &caps, &meets, &tol)?;
+    }
     put_in(model, &faces, &done)
+}
+
+/// `done` with its tip pointed: cut just under the chamfers' meeting
+/// points, and closed again by the solid under every strip plane and the
+/// tip's own faces (`sides`; each plane a point on it and its outward
+/// normal), so each strip runs on up to where the strips meet. The lines
+/// left between a strip and its part of the point are erased.
+fn pointed(
+    done: &Model,
+    strips: &[(DVec3, DVec3)],
+    sides: &[(DVec3, DVec3)],
+    caps: &[(DVec3, DVec3)],
+    meets: &[DVec3],
+    tol: &prism_math::Tol,
+) -> Option<Model> {
+    if strips.len() < 3 {
+        return None;
+    }
+    // The floor: a plane just under the meeting points, square to the
+    // facets' mean normal (toward the tip).
+    let up = caps
+        .iter()
+        .fold(DVec3::ZERO, |s, (_, n)| s + *n)
+        .normalize_or_zero();
+    if up == DVec3::ZERO {
+        return None;
+    }
+    let low = meets.iter().map(|m| up.dot(*m)).fold(f64::MAX, f64::min);
+    let floor = up * (low - 100.0 * tol.dist);
+    let mut planes: Vec<(DVec3, DVec3)> = strips.to_vec();
+    planes.extend_from_slice(sides);
+    planes.push((floor, -up));
+    // The point's corners: where three planes meet, inside all the others.
+    let mut corners: Vec<DVec3> = Vec::new();
+    let n = planes.len();
+    for i in 0..n {
+        for j in i + 1..n {
+            for k in j + 1..n {
+                let [a, b, c] = [planes[i].1, planes[j].1, planes[k].1];
+                let det = a.dot(b.cross(c));
+                if det.abs() < 1e-9 {
+                    continue;
+                }
+                let [p, q, r] = [a.dot(planes[i].0), b.dot(planes[j].0), c.dot(planes[k].0)];
+                let x = (b.cross(c) * p + c.cross(a) * q + a.cross(b) * r) / det;
+                if planes.iter().all(|(o, m)| m.dot(x - *o) <= tol.dist)
+                    && !corners.iter().any(|y| tol.same_point(*y, x))
+                {
+                    corners.push(x);
+                }
+            }
+        }
+    }
+    // Its faces, but the floor's: each plane's corners in order round it.
+    let mut faces: Vec<Vec<DVec3>> = Vec::new();
+    for (o, m) in &planes[..n - 1] {
+        let on: Vec<DVec3> = corners
+            .iter()
+            .copied()
+            .filter(|x| m.dot(*x - *o).abs() <= tol.dist)
+            .collect();
+        if on.len() < 3 {
+            continue;
+        }
+        let c = on.iter().fold(DVec3::ZERO, |s, p| s + *p) / on.len() as f64;
+        let fr = prism_math::Plane::new(c, *m).frame();
+        let mut ring = on;
+        ring.sort_by(|p, q| {
+            let ang = |x: &DVec3| (*x - c).dot(fr.v).atan2((*x - c).dot(fr.u));
+            ang(p).total_cmp(&ang(q))
+        });
+        faces.push(ring);
+    }
+    // The tip cut off at the floor, by a block standing on it.
+    let reach = corners
+        .iter()
+        .chain(meets)
+        .map(|x| x.distance(floor))
+        .fold(0.0, f64::max);
+    let half = 4.0 * reach;
+    let block = {
+        let fr = prism_math::Plane::new(floor, up).frame();
+        let mut m = Model::new();
+        m.set_tol(*tol);
+        let at = |x: f64, y: f64| floor + fr.u * x + fr.v * y;
+        crate::add_polygon(
+            &mut m,
+            &[
+                at(-half, -half),
+                at(half, -half),
+                at(half, half),
+                at(-half, half),
+            ],
+        );
+        let f = m.faces().next()?.0;
+        let dir = m.face(f)?.plane()?.normal.dot(up);
+        crate::push_pull(&mut m, f, half * dir.signum(), false);
+        crate::boolean::is_solid(&m).then_some(m)?
+    };
+    let mut out = crate::boolean::boolean(done, &block, crate::boolean::Op::Subtract).ok()?;
+    // Off with the cut's face on the floor, on with the point (whose
+    // edges close the floor's loop again: that face goes too).
+    let on_floor = |m: &Model| -> Vec<FaceId> {
+        m.faces()
+            .filter(|(_, f)| {
+                f.plane()
+                    .is_some_and(|pl| tol.parallel(pl.normal, up) && pl.contains(floor, tol))
+            })
+            .map(|(id, _)| id)
+            .collect()
+    };
+    if on_floor(&out).len() != 1 {
+        return None;
+    }
+    for ring in &faces {
+        crate::add_polygon(&mut out, ring);
+    }
+    for f in on_floor(&out) {
+        out.remove_face(f);
+    }
+    crate::health::orient(&mut out, None);
+    // The lines left between faces of one plane.
+    let ef = out.edge_faces();
+    let seams: BTreeSet<EdgeId> = out
+        .edges()
+        .filter(|(id, _)| {
+            ef.get(id).is_some_and(|fs| match fs[..] {
+                [f, g] => match (
+                    out.face(f).and_then(|x| x.plane()),
+                    out.face(g).and_then(|x| x.plane()),
+                ) {
+                    (Some(a), Some(b)) => {
+                        tol.parallel(a.normal, b.normal)
+                            && a.normal.dot(b.normal) > 0.0
+                            && a.contains(b.origin, tol)
+                    }
+                    _ => false,
+                },
+                _ => false,
+            })
+        })
+        .map(|(id, _)| id)
+        .collect();
+    if !seams.is_empty() {
+        crate::remove(
+            &mut out,
+            &crate::select::Selection {
+                edges: seams,
+                ..Default::default()
+            },
+        );
+    }
+    (crate::boolean::is_solid(&out) && crate::check::problems(&out).is_empty()).then_some(out)
 }
 
 /// The facets that close a tip of chamfers (brief 58 step 3): planes
@@ -1511,6 +1705,10 @@ fn round_once(
                 || why == TWO_SOLIDS =>
         {
             let why = if why == TWO_SOLIDS { OPEN } else { why };
+            // Not past the line where the picked edges stop (review #12).
+            if stops_mid_corner(model, edges) {
+                return Err(why);
+            }
             round_through_lines(model, edges, size, fillet).ok_or(why)
         }
         done => done,
@@ -2838,6 +3036,12 @@ fn round_plain(
             return Err(TWO_SOLIDS);
         }
     }
+    // A picked edge that stops where the corner carries on past a line
+    // drawn on a face: the kernel would round the whole corner; the round
+    // must stop there in a flat cap (owner, 2026-12-07, review #12).
+    if stops_mid_corner(model, edges) {
+        return Err(prism_kernel::solid::NOT_ROUNDED);
+    }
     let r = region(model, &faces)?;
     // The kernel's round, counted: far longer with a freeform face in the
     // solid (seconds, not milliseconds), and its own step count misses
@@ -2862,6 +3066,93 @@ fn round_plain(
     }
     *model = work;
     Ok(out)
+}
+
+fn tol_same(model: &Model, a: DVec3, b: DVec3) -> bool {
+    model.tol().same_point(a, b)
+}
+
+/// The lines between two faces of one plane (drawn on a face) that meet
+/// an end of `edges` where the corner carries on past it, by their ends.
+fn parting_lines(model: &Model, edges: &BTreeSet<EdgeId>) -> Vec<(DVec3, DVec3)> {
+    if !stops_mid_corner(model, edges) {
+        return Vec::new();
+    }
+    let tol = model.tol();
+    let ef = model.edge_faces();
+    let ends: BTreeSet<VertexId> = edges
+        .iter()
+        .filter_map(|e| model.edge(*e))
+        .flat_map(|x| [x.a, x.b])
+        .collect();
+    model
+        .edges()
+        .filter(|(id, x)| {
+            !edges.contains(id)
+                && (ends.contains(&x.a) || ends.contains(&x.b))
+                && ef.get(id).is_some_and(|fs| match fs[..] {
+                    [f, g] => match (
+                        model.face(f).and_then(|x| x.plane()),
+                        model.face(g).and_then(|x| x.plane()),
+                    ) {
+                        (Some(a), Some(b)) => {
+                            tol.parallel(a.normal, b.normal)
+                                && a.normal.dot(b.normal) > 0.0
+                                && a.contains(b.origin, &tol)
+                        }
+                        _ => false,
+                    },
+                    _ => false,
+                })
+        })
+        .map(|(_, x)| (model.vertex(x.a), model.vertex(x.b)))
+        .collect()
+}
+
+/// Whether an end of `edges` is a point where the corner line carries on
+/// in line past it, between faces in the same planes as the picked edge's
+/// but not the same faces (a line drawn on a face parts the corner there).
+fn stops_mid_corner(model: &Model, edges: &BTreeSet<EdgeId>) -> bool {
+    let tol = model.tol();
+    let ef = model.edge_faces();
+    let planes = |e: EdgeId| -> Option<[prism_math::Plane; 2]> {
+        match ef.get(&e)?[..] {
+            [f, g] => Some([*model.face(f)?.plane()?, *model.face(g)?.plane()?]),
+            _ => None,
+        }
+    };
+    let same = |a: &prism_math::Plane, b: &prism_math::Plane| {
+        tol.parallel(a.normal, b.normal)
+            && a.normal.dot(b.normal) > 0.0
+            && a.contains(b.origin, &tol)
+    };
+    edges.iter().any(|e| {
+        let (Some(x), Some([p1, p2])) = (model.edge(*e), planes(*e)) else {
+            return false;
+        };
+        if x.curve.is_curved() {
+            return false;
+        }
+        let faces = ef.get(e).cloned().unwrap_or_default();
+        [x.a, x.b].into_iter().any(|v| {
+            let d = (model.vertex(x.other(v)) - model.vertex(v)).normalize_or_zero();
+            model.edges().any(|(id, y)| {
+                let t = (model.vertex(y.other(v)) - model.vertex(v)).normalize_or_zero();
+                id != *e
+                    && !edges.contains(&id)
+                    && y.has(v)
+                    && !y.curve.is_curved()
+                    && tol.parallel(t, d)
+                    && t.dot(d) < 0.0
+                    && ef
+                        .get(&id)
+                        .is_some_and(|fs| fs.iter().any(|f| !faces.contains(f)))
+                    && planes(id).is_some_and(|[q1, q2]| {
+                        (same(&p1, &q1) && same(&p2, &q2)) || (same(&p1, &q2) && same(&p2, &q1))
+                    })
+            })
+        })
+    })
 }
 
 /// Join, on the faces at the ends of `edges` (of the solid `faces`), each

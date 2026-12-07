@@ -21,3 +21,10 @@ Made by `cargo test --release -p prism-render --test round_pictures review -- --
 | 13 | A block whose front bends 30° at the round's end (like #8) | How the round ends at the bend | Right (13 and 14 are the same situation) |
 | 14 | The same, bending 60° (like #37's upper end) | How the round ends at the bend (13 and 14 come out the same way: the round runs out through the bent face) | Right |
 | 15 | A low block's top edge running into a taller block | The round stops cleanly against the wall | Right |
+
+## Fixed after the review (2026-12-07)
+
+- **#5, #6:** four or more chamfers at a tip now end pointed: one point on the even pyramid, a short ridge on the lopsided one. Three at a corner (#3) keep the flat triangle.
+- **#8:** with only the two inside top edges picked (sheet `08b`), the inside corner stays sharp and the two chamfers meet on the diagonal. The tool already did this; nothing changed.
+- **#12:** the round stops where the picked edge stops, in a flat cap, and the line drawn down the face stays.
+

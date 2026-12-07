@@ -613,6 +613,22 @@ fn review() {
     let inner = look(v(1.0, 1.0, 1.0), 2.2, 45.0, 35.0);
     review_case(g, &l, &le, 0.2, true, "07-l-block-fillet", inner);
     review_case(g, &l, &le, 0.1, false, "08-l-block-chamfer", inner);
+    // Without the inside upright edge: the two inside top edges meet on a
+    // diagonal (owner, 2026-12-07).
+    let two: BTreeSet<EdgeId> = [
+        edge(&l, v(1.0, 1.0, 1.0), v(1.0, 3.0, 1.0)),
+        edge(&l, v(1.0, 1.0, 1.0), v(3.0, 1.0, 1.0)),
+    ]
+    .into();
+    review_case(
+        g,
+        &l,
+        &two,
+        0.1,
+        false,
+        "08b-l-block-chamfer-tops-only",
+        inner,
+    );
 
     // 9-10. The cove and bullnose: a chain along the top through its
     // turns (#85 fillet, #86 chamfer).
@@ -670,10 +686,7 @@ fn review() {
 
     // 13-14. A round's end where the corner bends: 30 degrees runs on
     // (#8), 60 degrees stops against the face (#37's upper end).
-    for (deg, name) in [
-        (30.0, "13-corner-turns-30"),
-        (60.0, "14-corner-turns-60"),
-    ] {
+    for (deg, name) in [(30.0, "13-corner-turns-30"), (60.0, "14-corner-turns-60")] {
         let (m, e) = bent_front(deg);
         let bend = look(v(2.0, 0.0, 1.0), 2.2, -80.0, 35.0);
         review_case(g, &m, &[e].into(), 0.2, true, name, bend);
