@@ -408,6 +408,23 @@ pub fn guide(tool: &str) -> Option<Guide> {
                 "Esc at any point starts over. Undo removes the joint.",
             ],
         ),
+        s::BALL_TOOL => g(
+            "Join two parts so one turns any way about a point.",
+            &[
+                "Click the first part, then the second.",
+                "Click a sphere, a hole's rim or a point to set the centre.",
+                "Drag the handle on the gizmo's ring to limit how far it tilts; drag it back to clear the limit. Rotate on either part turns it about the centre.",
+                "Esc at any point starts over. Undo removes the joint.",
+            ],
+        ),
+        s::FIXED_TOOL => g(
+            "Lock two parts together, each kept its own part.",
+            &[
+                "Click the first part, then the second.",
+                "Moving, rotating or scaling either one moves the other with it.",
+                "Esc starts over. Undo removes the joint.",
+            ],
+        ),
         _ => return None,
     })
 }

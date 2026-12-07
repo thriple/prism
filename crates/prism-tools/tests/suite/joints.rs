@@ -7,7 +7,7 @@ use std::f64::consts::FRAC_PI_6;
 use prism_doc::{Command, Document, InstanceId, JointKind};
 use prism_math::{DVec2, DVec3};
 use prism_ops::Selection;
-use prism_tools::session::{HINGE_TOOL, MOVE, ROTATE, SELECT, SLIDE_TOOL};
+use prism_tools::session::{BALL_TOOL, FIXED_TOOL, HINGE_TOOL, MOVE, ROTATE, SELECT, SLIDE_TOOL};
 use prism_tools::{Button, Event, Input, Session};
 use prism_view::Camera;
 
@@ -539,4 +539,159 @@ fn removing_from_the_island_deletes_the_joint_in_context() {
     let mut s = session_on(doc);
     s.joint_remove_selected();
     assert!(s.document().assembly().joints().0.is_empty());
+}
+
+// ---------- Ball and Fixed joints (Fit & Mechanisms part 2) ----------
+
+/// Where instance `i` puts its own point `p` in the world.
+fn placed(d: &Driver, i: InstanceId, p: DVec3) -> DVec3 {
+    let (_, inst) = d.s.document().assembly().find_instance(i).expect("there");
+    inst.transform.transform_point3(p)
+}
+
+#[test]
+fn clicking_two_parts_makes_a_fixed_joint() {
+    let (s, a, b) = two_boxes();
+    let mut d = Driver::new(s);
+    d.tool(FIXED_TOOL);
+    d.click(DVec3::new(0.5, 0.5, 0.5));
+    d.click(DVec3::new(2.5, 0.5, 0.5));
+    let (joints, _) = d.s.document().assembly().joints();
+    assert_eq!(joints.len(), 1);
+    let j = joints.values().next().unwrap();
+    assert_eq!((j.kind, j.a, j.b), (JointKind::Fixed, a, b));
+    assert!((j.axis_origin - DVec3::new(1.5, 0.5, 0.5)).length() < 1e-6);
+}
+
+#[test]
+fn clicking_two_parts_then_a_point_makes_a_ball_with_its_stem_towards_the_second() {
+    let (s, a, b) = two_boxes();
+    let mut d = Driver::new(s);
+    d.tool(BALL_TOOL);
+    d.click(DVec3::new(0.5, 0.5, 0.5));
+    d.click(DVec3::new(2.5, 0.5, 0.5));
+    d.click(DVec3::new(1.0, 0.0, 1.0)); // a's top front right corner
+    let (joints, _) = d.s.document().assembly().joints();
+    assert_eq!(joints.len(), 1);
+    let j = joints.values().next().unwrap();
+    assert_eq!((j.kind, j.a, j.b), (JointKind::Ball, a, b));
+    assert!(
+        (j.axis_origin - DVec3::new(1.0, 0.0, 1.0)).length() < 1e-6,
+        "{j:?}"
+    );
+    let towards = (DVec3::new(2.5, 0.5, 0.5) - j.axis_origin).normalize();
+    assert!((j.axis_dir - towards).length() < 1e-6, "{j:?}");
+}
+
+#[test]
+fn rotating_a_ball_jointed_part_turns_about_its_centre_and_stops_at_the_cone() {
+    let (mut doc, a, b) = two_boxes_doc();
+    let centre = DVec3::new(2.0, 0.5, 0.5);
+    doc.run(Command::AddJoint {
+        kind: JointKind::Ball,
+        a,
+        b,
+        origin: centre,
+        dir: DVec3::X,
+    });
+    let id = *doc.assembly().joints().0.keys().next().expect("one");
+    doc.run(Command::SetJointBound {
+        id,
+        max: true,
+        value: Some(30f64.to_radians()),
+    });
+
+    let mut d = Driver::new(session_on(doc));
+    d.tool(SELECT);
+    d.click(top_of(DVec3::new(2.0, 0.0, 0.0)));
+    d.tool(ROTATE);
+    d.click(top_of(DVec3::new(2.0, 0.0, 0.0))); // the top: turns about z
+    d.click(DVec3::new(3.0, 0.5, 1.0));
+    d.hover(DVec3::new(2.0, 1.5, 1.0));
+    d.typed("90"); // past the 30 degree cone
+
+    let far = placed(&d, b, DVec3::new(1.0, 0.5, 0.5)); // b's own far middle
+    let (s30, c30) = (30f64.to_radians().sin(), 30f64.to_radians().cos());
+    assert!(
+        (far - (centre + DVec3::new(c30, s30, 0.0))).length() < 1e-6,
+        "turned 30 degrees about the centre: {far:?}"
+    );
+    // a stays where it was.
+    assert!((placed(&d, a, DVec3::ZERO) - DVec3::ZERO).length() < 1e-9);
+}
+
+#[test]
+fn moving_one_part_of_a_fixed_pair_moves_both() {
+    let (mut doc, a, b) = two_boxes_doc();
+    doc.run(Command::AddJoint {
+        kind: JointKind::Fixed,
+        a,
+        b,
+        origin: DVec3::new(1.5, 0.5, 0.5),
+        dir: DVec3::Z,
+    });
+    let mut d = Driver::new(session_on(doc));
+    d.tool(SELECT);
+    d.click(DVec3::new(0.5, 0.5, 0.5));
+    d.tool(MOVE);
+    d.click(DVec3::new(0.5, 0.5, 0.5));
+    d.hover(DVec3::new(0.5, 0.5, 2.0));
+    d.typed("1");
+    let up = placed(&d, a, DVec3::ZERO);
+    assert!(up.length() > 0.5, "a moved: {up:?}");
+    assert!((placed(&d, b, DVec3::ZERO) - (DVec3::new(2.0, 0.0, 0.0) + up)).length() < 1e-9);
+    let j =
+        d.s.document()
+            .assembly()
+            .joints()
+            .0
+            .values()
+            .next()
+            .unwrap();
+    assert!(
+        (j.axis_origin - (DVec3::new(1.5, 0.5, 0.5) + up)).length() < 1e-9,
+        "the clasp too"
+    );
+}
+
+#[test]
+fn a_hinged_door_carries_what_is_fixed_to_it_and_leaves_the_frame() {
+    let mut doc = Document::new();
+    let frame = boxed_group(&mut doc, DVec3::new(0.0, 0.0, 0.0));
+    let door = boxed_group(&mut doc, DVec3::new(2.0, 0.0, 0.0));
+    let handle = boxed_group(&mut doc, DVec3::new(4.0, 0.0, 0.0));
+    doc.run(Command::AddJoint {
+        kind: JointKind::Hinge,
+        a: frame,
+        b: door,
+        origin: DVec3::new(2.0, 0.0, 0.0),
+        dir: DVec3::Z,
+    });
+    doc.run(Command::AddJoint {
+        kind: JointKind::Fixed,
+        a: door,
+        b: handle,
+        origin: DVec3::new(3.5, 0.5, 0.5),
+        dir: DVec3::Z,
+    });
+    let mut d = Driver::new(session_on(doc));
+    d.tool(SELECT);
+    d.click(DVec3::new(2.5, 0.5, 0.5));
+    d.tool(ROTATE);
+    d.click(DVec3::new(2.5, 0.5, 0.5));
+    d.click(DVec3::new(3.0, 0.0, 0.0));
+    d.hover(DVec3::new(2.0, 1.0, 0.0));
+    d.typed("90");
+
+    assert!((placed(&d, door, DVec3::X) - DVec3::new(2.0, 1.0, 0.0)).length() < 1e-6);
+    // The handle, 2 to 3 along x from the hinge, is now 2 to 3 along y.
+    assert!(
+        (placed(&d, handle, DVec3::ZERO) - DVec3::new(2.0, 2.0, 0.0)).length() < 1e-6,
+        "{:?}",
+        placed(&d, handle, DVec3::ZERO)
+    );
+    assert!(
+        placed(&d, frame, DVec3::ZERO).length() < 1e-9,
+        "the frame stays"
+    );
 }

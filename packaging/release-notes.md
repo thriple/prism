@@ -1,3 +1,5 @@
+**New: Ball and Fixed joints.** Ball turns a part any way about a point, with an optional cone limiting its tilt; Fixed locks two parts so they move together. Joined parts now move as a chain: turning a door on its hinge takes the handle fixed to it, and moving a chassis takes its wheels. A stopped joint now really holds its part still.
+
 **Changed: Fillet / Chamfer, after the owner's review.** Four or more chamfers meeting at a tip (a pyramid's point) now end pointed instead of cut flat; three at a box corner keep their flat triangle. A round of part of an edge (one piece of a line split by a line drawn on a face) stops where that piece stops, in a flat cap, and the drawn line stays.
 
 **Faster: Fillet / Chamfer.** A round is worked out once: the preview, the check and Enter share it, so Enter after the preview is instant (a bent tube's twelve edges took about 21 s and now take no time once the preview shows). Enter before the preview is ready no longer freezes the window: it says "Rounding", the view can still be moved, and Esc stops it.

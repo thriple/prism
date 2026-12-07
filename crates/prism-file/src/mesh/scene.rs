@@ -235,7 +235,7 @@ impl Builder<'_> {
         k
     }
 
-    /// Hinge and Slide joints (Fit & Mechanisms part 1), each on its first
+    /// Joints (Fit & Mechanisms parts 1 and 2), each on its first
     /// part's node, naming the other part's node: the axis in the file's
     /// frame and unit, in the world, and the limits (radians for a hinge,
     /// the file's unit for a slide), laid out like the Khronos physics
@@ -250,6 +250,9 @@ impl Builder<'_> {
             let (kind, k) = match j.kind {
                 prism_doc::JointKind::Hinge => ("hinge", 1.0),
                 prism_doc::JointKind::Slide => ("slide", 1.0 / unit),
+                // A ball's axis is its stem; its `max` is its cone.
+                prism_doc::JointKind::Ball => ("ball", 1.0),
+                prism_doc::JointKind::Fixed => ("fixed", 1.0),
             };
             let o = r * j.axis_origin / unit;
             let d = r * j.axis_dir;
@@ -269,8 +272,21 @@ impl Builder<'_> {
             if j.stopped {
                 joint["stopped"] = json!(true);
             }
+            // A part with several joints (a chassis with four wheels)
+            // keeps the first as `joint`, as before, and lists them all
+            // in `joints`.
             if let Some(e) = self.scene.nodes[a].extras.as_mut() {
-                e["prism"]["joint"] = joint;
+                let p = &mut e["prism"];
+                if p["joint"].is_null() {
+                    p["joint"] = joint;
+                } else {
+                    if p["joints"].is_null() {
+                        p["joints"] = json!([p["joint"].clone()]);
+                    }
+                    if let Some(all) = p["joints"].as_array_mut() {
+                        all.push(joint);
+                    }
+                }
             }
         }
     }

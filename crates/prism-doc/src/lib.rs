@@ -536,7 +536,7 @@ pub enum Command {
         a: Option<Anchor>,
         b: Option<Anchor>,
     },
-    /// A new Hinge or Slide joint (Fit & Mechanisms part 1) between two
+    /// A new joint (Fit & Mechanisms parts 1 and 2) between two
     /// different instances of the open context, about a world-space axis.
     AddJoint {
         kind: JointKind,
@@ -977,7 +977,15 @@ impl Command {
                 kind: JointKind::Hinge,
                 ..
             } => "Hinge",
-            Command::AddJoint { .. } => "Slide",
+            Command::AddJoint {
+                kind: JointKind::Slide,
+                ..
+            } => "Slide",
+            Command::AddJoint {
+                kind: JointKind::Ball,
+                ..
+            } => "Ball Joint",
+            Command::AddJoint { .. } => "Fixed Joint",
             Command::SetJointBound { .. } => "Set Joint Limit",
             Command::SetJointStopped { stopped: true, .. } => "Stop Joint",
             Command::SetJointStopped { .. } => "Unstop Joint",

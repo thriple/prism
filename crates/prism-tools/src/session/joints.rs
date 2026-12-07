@@ -1,10 +1,13 @@
-//! Hinge and Slide joints (Fit & Mechanisms part 1): the Hinge and Slide
-//! tools.
+//! Joints (Fit & Mechanisms parts 1 and 2): the Hinge, Slide, Ball and
+//! Fixed tools.
 //!
 //! - Click the first part, click the second, then click to set the axis:
 //!   an edge's own direction, a hole or cylinder's axis, or a flat face's
 //!   normal, wherever the cursor is (the usual inference, not limited to
 //!   the two parts just picked). Esc at any point starts over.
+//! - A Ball joint's third click is its centre instead: a sphere's or an
+//!   arc's centre, or the point the cursor snaps to. A Fixed joint has no
+//!   third click: the second part makes it.
 //! - A joint changes no geometry; it is a document object of its own
 //!   (`prism_doc::Joint`), the same way a Section Plane or Dimension is.
 
@@ -24,9 +27,11 @@ use super::{Owner, Session};
 
 pub const HINGE_TOOL: &str = "tool.hinge";
 pub const SLIDE_TOOL: &str = "tool.slide";
+pub const BALL_TOOL: &str = "tool.ball";
+pub const FIXED_TOOL: &str = "tool.fixed";
 
 pub(super) fn is_joint_tool(t: &str) -> bool {
-    t == HINGE_TOOL || t == SLIDE_TOOL
+    matches!(t, HINGE_TOOL | SLIDE_TOOL | BALL_TOOL | FIXED_TOOL)
 }
 
 /// The Hinge/Slide tool's clicks so far.
@@ -91,6 +96,8 @@ impl Session {
         match self.tool.as_str() {
             HINGE_TOOL => Some(JointKind::Hinge),
             SLIDE_TOOL => Some(JointKind::Slide),
+            BALL_TOOL => Some(JointKind::Ball),
+            FIXED_TOOL => Some(JointKind::Fixed),
             _ => None,
         }
     }
@@ -139,6 +146,32 @@ impl Session {
         None
     }
 
+    /// A Ball joint's centre under the cursor: a sphere's centre, an arc's
+    /// centre, else the point the inference lands on.
+    fn joint_ball_centre(&self) -> Option<DVec3> {
+        let i = self.inference.as_ref()?;
+        if let Some(f) = i.face
+            && let Some(face) = self.scene.face(f)
+            && let Some(c) = &face.curved
+            && let Surface::Sphere(sp) = &c.surface
+        {
+            return Some(sp.centre);
+        }
+        if let Some(e) = i.edge
+            && let Some(edge) = self.scene.edge(e)
+            && let Curve::Arc { centre, .. } = edge.curve
+        {
+            return Some(centre);
+        }
+        Some(i.point)
+    }
+
+    /// The middle of a part's box, in the world.
+    fn joint_part_centre(&self, id: InstanceId) -> Option<DVec3> {
+        let c = self.group_box(id)?;
+        Some(c.iter().copied().sum::<DVec3>() / 8.0)
+    }
+
     pub(super) fn joint_press(&mut self, s: DVec2) {
         let Some(kind) = self.joint_kind() else {
             return;
@@ -160,11 +193,41 @@ impl Session {
                 if b == a {
                     return;
                 }
+                if kind == JointKind::Fixed {
+                    // No axis: the clasp is drawn between the two parts.
+                    let (Some(pa), Some(pb)) =
+                        (self.joint_part_centre(a), self.joint_part_centre(b))
+                    else {
+                        return;
+                    };
+                    self.joint_op = None;
+                    self.set_selection(Default::default());
+                    self.set_groups(Default::default());
+                    self.run(Command::AddJoint {
+                        kind,
+                        a,
+                        b,
+                        origin: (pa + pb) / 2.0,
+                        dir: DVec3::Z,
+                    });
+                    self.overlay_dirty = true;
+                    self.refresh();
+                    return;
+                }
                 self.set_groups([a, b].into());
                 self.joint_op = Some(JointOp { a, b: Some(b) });
             }
             Some(JointOp { a, b: Some(b) }) => {
-                let Some((origin, dir)) = self.joint_axis_candidate() else {
+                let candidate = if kind == JointKind::Ball {
+                    // The stem: from the centre towards the second part.
+                    self.joint_ball_centre().map(|c| {
+                        let towards = self.joint_part_centre(b).map_or(DVec3::Z, |p| p - c);
+                        (c, towards.normalize_or(DVec3::Z))
+                    })
+                } else {
+                    self.joint_axis_candidate()
+                };
+                let Some((origin, dir)) = candidate else {
                     return;
                 };
                 self.joint_op = None;
@@ -196,17 +259,20 @@ impl Session {
         if !is_joint_tool(&self.tool) {
             return None;
         }
-        let what = if self.tool == HINGE_TOOL {
-            "Hinge"
-        } else {
-            "Slide"
-        };
         Some(match self.joint_op {
-            None => match what {
-                "Hinge" => "Click the first part to hinge",
-                _ => "Click the first part to slide",
+            None => match self.tool.as_str() {
+                HINGE_TOOL => "Click the first part to hinge",
+                SLIDE_TOOL => "Click the first part to slide",
+                BALL_TOOL => "Click the first part to join with a ball",
+                _ => "Click the first part to fix",
             },
+            Some(JointOp { b: None, .. }) if self.tool == FIXED_TOOL => {
+                "Click the second part to fix to it · Esc starts over"
+            }
             Some(JointOp { b: None, .. }) => "Click the second part · Esc starts over",
+            Some(_) if self.tool == BALL_TOOL => {
+                "Click a sphere, a hole's rim or a point to set the centre · Esc starts over"
+            }
             Some(_) => {
                 "Click an edge, a hole or cylinder's axis, or a face to set the axis · Esc starts over"
             }
@@ -219,6 +285,18 @@ impl Session {
         let Some(JointOp { b: Some(_), .. }) = self.joint_op else {
             return;
         };
+        if self.tool == BALL_TOOL {
+            if let Some(c) = self.joint_ball_centre() {
+                let fb = &self.style.feedback;
+                o.marks.push(prism_view::overlay::Mark {
+                    at: c,
+                    shape: prism_view::overlay::Shape::Ring,
+                    color: fb.rubber_band,
+                    size: fb.woken_size,
+                });
+            }
+            return;
+        }
         let Some((origin, dir)) = self.joint_axis_candidate() else {
             return;
         };
@@ -237,22 +315,52 @@ impl Session {
         });
     }
 
-    /// The joint naming the one part this Rotate or Move would act on, if
-    /// the selection is exactly that one whole part and nothing else: the
-    /// axis it turns or slides about, and the id to clamp to.
-    pub(super) fn joint_for_edit(&self, selection: &Selection) -> Option<(JointId, Joint)> {
+    /// The joint this Rotate (`turn`) or Move would act through, if the
+    /// selection is exactly one whole part and nothing else, and that part
+    /// has exactly one joint of the kind for it (a Hinge or Ball for
+    /// Rotate, a Slide for Move): the axis it turns or slides about, and
+    /// the id to clamp to. A part with two such joints (a chassis with
+    /// four wheels) moves freely, carrying everything joined to it.
+    pub(super) fn joint_for_edit(
+        &self,
+        selection: &Selection,
+        turn: bool,
+    ) -> Option<(JointId, Joint)> {
         if self.groups.len() != 1 || !selection.is_empty() {
             return None;
         }
         let i = *self.groups.iter().next()?;
-        self.doc.assembly().joint_of(i).map(|(id, j)| (id, *j))
+        let mut found = self.doc.assembly().joints().0.iter().filter(|(_, j)| {
+            (j.a == i || j.b == i)
+                && match j.kind {
+                    JointKind::Hinge | JointKind::Ball => turn,
+                    JointKind::Slide => !turn,
+                    JointKind::Fixed => false,
+                }
+        });
+        let (id, j) = found.next()?;
+        found.next().is_none().then_some((*id, *j))
     }
 
-    /// `angle` brought inside `id`'s limit, unchanged if `id` is None or
+    /// `angle` (about `axis`, unit) brought inside `id`'s limit: a
+    /// Hinge's bounds or a Ball's cone. Unchanged if `id` is None or
     /// gone.
-    pub(super) fn joint_clamp_angle(&self, id: Option<JointId>, angle: f64) -> f64 {
-        id.and_then(|id| self.doc.assembly().joint(id))
-            .map_or(angle, |j| j.clamp(angle))
+    pub(super) fn joint_clamp_angle(&self, id: Option<JointId>, axis: DVec3, angle: f64) -> f64 {
+        match id.and_then(|id| self.doc.assembly().joint(id)) {
+            None => angle,
+            Some(j) if j.kind == JointKind::Ball => j.clamp_turn(axis, angle),
+            Some(j) => j.clamp(angle),
+        }
+    }
+
+    /// The parts a Move, Rotate or Scale of the selected parts takes with
+    /// it (Fit & Mechanisms part 2): all joined to them, except across
+    /// `through`, the joint the motion is about.
+    pub(super) fn joint_carried(
+        &self,
+        through: Option<JointId>,
+    ) -> std::collections::BTreeSet<InstanceId> {
+        self.doc.assembly().carried(&self.groups, through)
     }
 
     /// `delta` kept along `id`'s own axis and brought inside its range,
@@ -277,7 +385,7 @@ impl Session {
     fn joint_bound_value(j: &Joint, max: bool, reach: f64) -> f64 {
         let set = if max { j.max } else { j.min };
         let default = match j.kind {
-            JointKind::Hinge => DEFAULT_ANGLE,
+            JointKind::Hinge | JointKind::Ball | JointKind::Fixed => DEFAULT_ANGLE,
             JointKind::Slide => reach * DEFAULT_SLIDE,
         };
         set.unwrap_or(if max { default } else { -default })
@@ -286,12 +394,24 @@ impl Session {
     /// A point at value `v` (an angle for a Hinge, a distance for a
     /// Slide) along the gizmo.
     fn joint_point_at(j: &Joint, v: f64, reach: f64) -> DVec3 {
+        let (u, w) = prism_infer::plane_frame(j.axis_dir);
         match j.kind {
             JointKind::Slide => j.axis_origin + j.axis_dir * v,
-            JointKind::Hinge => {
-                let (u, w) = prism_infer::plane_frame(j.axis_dir);
+            JointKind::Hinge | JointKind::Fixed => {
                 j.axis_origin + (u * v.cos() + w * v.sin()) * reach
             }
+            // On the cone, tilted `v` from the stem towards `u`.
+            JointKind::Ball => j.axis_origin + (j.axis_dir * v.cos() + u * v.sin()) * reach,
+        }
+    }
+
+    /// Which of a joint's bounds have a handle: both for a Hinge or Slide,
+    /// the cone (`max`) for a Ball, none for a Fixed joint.
+    fn joint_handles(kind: JointKind) -> &'static [bool] {
+        match kind {
+            JointKind::Hinge | JointKind::Slide => &[true, false],
+            JointKind::Ball => &[true],
+            JointKind::Fixed => &[],
         }
     }
 
@@ -311,7 +431,7 @@ impl Session {
         let reach = self.joint_reach();
         let mut best: Option<(f64, JointId, bool)> = None;
         for (id, j) in self.doc.assembly().joints().0 {
-            for max in [true, false] {
+            for &max in Self::joint_handles(j.kind) {
                 let p = self.joint_handle_point(*id, j, max, reach);
                 let Some((q, _)) = view.to_screen(p) else {
                     continue;
@@ -333,6 +453,20 @@ impl Session {
         let mut best: Option<(f64, JointId)> = None;
         for (id, j) in self.doc.assembly().joints().0 {
             let d = match j.kind {
+                JointKind::Fixed => view.to_screen(j.axis_origin).map(|(q, _)| q.distance(s)),
+                JointKind::Ball => {
+                    let ring = Self::joint_ring(j, reach);
+                    let stem = screen_segment_dist(
+                        view,
+                        s,
+                        j.axis_origin,
+                        j.axis_origin + j.axis_dir * reach,
+                    );
+                    ring.windows(2)
+                        .filter_map(|p| screen_segment_dist(view, s, p[0], p[1]))
+                        .chain(stem)
+                        .reduce(f64::min)
+                }
                 JointKind::Slide => screen_segment_dist(
                     view,
                     s,
@@ -386,11 +520,18 @@ impl Session {
         let (o, d) = view.ray(s);
         let t = match j.kind {
             JointKind::Slide => line_param(o, d, j.axis_origin, j.axis_dir),
-            JointKind::Hinge => plane_point(view, s, j.axis_origin, j.axis_dir).map(|p| {
-                let (u, w) = prism_infer::plane_frame(j.axis_dir);
-                let r = p - j.axis_origin;
-                r.dot(w).atan2(r.dot(u))
-            }),
+            JointKind::Hinge | JointKind::Fixed => plane_point(view, s, j.axis_origin, j.axis_dir)
+                .map(|p| {
+                    let (u, w) = prism_infer::plane_frame(j.axis_dir);
+                    let r = p - j.axis_origin;
+                    r.dot(w).atan2(r.dot(u))
+                }),
+            // The cone's angle: how far the point on the ray nearest the
+            // centre is from the stem.
+            JointKind::Ball => {
+                let r = o + d * (j.axis_origin - o).dot(d) - j.axis_origin;
+                (r.length() > 0.0).then(|| r.angle_between(j.axis_dir))
+            }
         };
         if let Some(t) = t {
             self.joint_drag = Some(JointDrag { t, ..op });
@@ -421,8 +562,8 @@ impl Session {
         };
         let kind = j.kind;
         let value = match kind {
-            JointKind::Hinge => text.trim().trim_end_matches('°').parse::<f64>().ok(),
             JointKind::Slide => self.number.length(text),
+            _ => text.trim().trim_end_matches('°').parse::<f64>().ok(),
         };
         let Some(value) = value else {
             return false;
@@ -431,10 +572,10 @@ impl Session {
         self.run(Command::SetJointBound {
             id: op.id,
             max: op.max,
-            value: Some(if matches!(kind, JointKind::Hinge) {
-                value.to_radians()
-            } else {
+            value: Some(if matches!(kind, JointKind::Slide) {
                 value
+            } else {
+                value.to_radians()
             }),
         });
         true
@@ -491,8 +632,8 @@ impl Session {
     /// length units for a Slide.
     fn joint_bound_text(&self, kind: JointKind, v: f64) -> String {
         match kind {
-            JointKind::Hinge => format!("{}", (v.to_degrees() * 1000.0).round() / 1000.0),
             JointKind::Slide => self.number.show(v),
+            _ => format!("{}", (v.to_degrees() * 1000.0).round() / 1000.0),
         }
     }
 
@@ -531,13 +672,13 @@ impl Session {
             JointIslandSet::Max(t) => (true, t),
         };
         let value = match j.kind {
-            JointKind::Hinge => text
+            JointKind::Slide => self.number.length(&text),
+            _ => text
                 .trim()
                 .trim_end_matches('°')
                 .parse::<f64>()
                 .ok()
                 .map(f64::to_radians),
-            JointKind::Slide => self.number.length(&text),
         };
         let Some(value) = value else {
             return;
@@ -595,16 +736,66 @@ impl Session {
         true
     }
 
+    /// A Ball joint's cone, drawn as the ring where it meets the gizmo's
+    /// reach: at its limit, or at the default tilt to drag out from.
+    fn joint_ring(j: &Joint, reach: f64) -> Vec<DVec3> {
+        let tilt = j.max.unwrap_or(DEFAULT_ANGLE);
+        let (u, w) = prism_infer::plane_frame(j.axis_dir);
+        const N: usize = 48;
+        (0..=N)
+            .map(|k| {
+                let a = k as f64 / N as f64 * TAU;
+                j.axis_origin
+                    + (j.axis_dir * tilt.cos() + (u * a.cos() + w * a.sin()) * tilt.sin()) * reach
+            })
+            .collect()
+    }
+
     /// Every joint's gizmo: a Hinge's circle (a filled arc between its
-    /// bounds) or a Slide's rail (a bar between them), with a handle at
-    /// each bound, solid where it is set.
+    /// bounds), a Slide's rail (a bar between them), a Ball's stem and
+    /// the ring of its cone, a Fixed joint's clasp, with a handle at each
+    /// bound, solid where it is set.
     pub(super) fn joints_overlay(&self, o: &mut Overlay) {
         let reach = self.joint_reach();
         let fb = &self.style.feedback;
         for (id, j) in self.doc.assembly().joints().0 {
             let hot = self.joint_sel == Some(*id);
             let color = if hot { self.style.selected } else { fb.guide };
+            let width = if hot { 2.0 } else { 1.0 };
             match j.kind {
+                JointKind::Fixed => {
+                    o.marks.push(prism_view::overlay::Mark {
+                        at: j.axis_origin,
+                        shape: prism_view::overlay::Shape::Square,
+                        color,
+                        size: fb.woken_size,
+                    });
+                }
+                JointKind::Ball => {
+                    o.lines.push(Line {
+                        a: j.axis_origin,
+                        b: j.axis_origin + j.axis_dir * reach,
+                        color,
+                        width,
+                        dash: [0.0, 0.0],
+                    });
+                    let ring = Self::joint_ring(j, reach);
+                    for p in ring.windows(2) {
+                        o.lines.push(Line {
+                            a: p[0],
+                            b: p[1],
+                            color: if j.max.is_some() { color } else { fb.woken },
+                            width,
+                            dash: [0.0, 0.0],
+                        });
+                    }
+                    o.marks.push(prism_view::overlay::Mark {
+                        at: j.axis_origin,
+                        shape: prism_view::overlay::Shape::Circle,
+                        color,
+                        size: fb.woken_size,
+                    });
+                }
                 JointKind::Slide => {
                     o.lines.push(Line {
                         a: j.axis_origin - j.axis_dir * reach,
@@ -629,7 +820,7 @@ impl Session {
                     }
                 }
             }
-            for max in [true, false] {
+            for &max in Self::joint_handles(j.kind) {
                 let set = if max { j.max } else { j.min };
                 let p = self.joint_handle_point(*id, j, max, reach);
                 o.marks.push(prism_view::overlay::Mark {

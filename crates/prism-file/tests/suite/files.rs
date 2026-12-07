@@ -528,6 +528,52 @@ fn joints_round_trip() {
         dir: DVec3::X,
     });
     assert_eq!(d2.assembly().joints().0.len(), 2);
+    // Ball and Fixed (schema 23), a Ball's cone kept exactly.
+    for kind in [prism_doc::JointKind::Ball, prism_doc::JointKind::Fixed] {
+        d2.run(Command::AddJoint {
+            kind,
+            a,
+            b,
+            origin: DVec3::new(0.25, 0.5, 0.75),
+            dir: DVec3::new(0.0, 0.6, 0.8),
+        });
+    }
+    let ball = *d2.assembly().joints().0.keys().nth(2).unwrap();
+    d2.run(Command::SetJointBound {
+        id: ball,
+        max: true,
+        value: Some(0.7),
+    });
+    let c = Contents {
+        assembly: d2.assembly().clone(),
+        settings: Default::default(),
+    };
+    let back = read(&write(&c, "test")).expect("reads");
+    assert_eq!(back.assembly, c.assembly);
+    assert_eq!(back.assembly.joint(ball).unwrap().max, Some(0.7));
+    // GLB carries them for game engines, like a Hinge or Slide.
+    let opts = prism_file::mesh::ExportOptions {
+        unit: prism_math::LengthUnit::Metres,
+        ..prism_file::mesh::ExportOptions::for_format(prism_file::mesh::Format::Glb)
+    };
+    let s = prism_file::mesh::structured(&back.assembly, &opts, "Joints", true);
+    // All four are on the first part's node: the first as `joint`, all
+    // of them in `joints`.
+    let p = s
+        .nodes
+        .iter()
+        .filter_map(|n| n.extras.as_ref())
+        .map(|e| &e["prism"])
+        .find(|p| !p["joints"].is_null())
+        .expect("a node with its joints");
+    assert_eq!(p["joint"]["kind"], "hinge");
+    let kinds: Vec<&str> = p["joints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|j| j["kind"].as_str())
+        .collect();
+    assert_eq!(kinds, ["hinge", "slide", "ball", "fixed"]);
 }
 
 /// Curved faces are saved and read back exactly (Exact Curves 4a).

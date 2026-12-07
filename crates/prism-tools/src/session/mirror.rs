@@ -56,7 +56,7 @@ impl Session {
         });
         let groups = !self.groups.is_empty();
         let command = if groups {
-            self.with_groups(loose, change, !in_place)
+            self.with_groups(loose, change, !in_place, None)
         } else {
             loose
         };

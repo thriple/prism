@@ -660,7 +660,7 @@ impl Session {
         if shift {
             self.smart_clear();
         }
-        let a = a.map(|v| self.joint_clamp_angle(joint, v));
+        let a = a.map(|v| self.joint_clamp_angle(joint, n, v));
         if let Some(EditOp::Rotate { u1, angle, .. } | EditOp::Protractor { u1, angle, .. }) =
             &mut self.edit
         {
@@ -845,6 +845,7 @@ impl Session {
                 verts,
                 delta,
                 copy,
+                joint,
                 ..
             } => {
                 let geometry = (!selection.is_empty()).then(|| {
@@ -861,7 +862,7 @@ impl Session {
                         }
                     }
                 });
-                self.with_groups(geometry, Change::Translate { by: *delta }, *copy)
+                self.with_groups(geometry, Change::Translate { by: *delta }, *copy, *joint)
             }
             EditOp::Rotate {
                 centre,
@@ -871,6 +872,7 @@ impl Session {
                 verts,
                 copy,
                 u0,
+                joint,
                 ..
             } => {
                 u0.as_ref()?;
@@ -899,7 +901,7 @@ impl Session {
                     axis: *normal,
                     angle: *angle,
                 };
-                self.with_groups(geometry, change, *copy)
+                self.with_groups(geometry, change, *copy, *joint)
             }
             EditOp::Scale { anchor, k, .. } if self.cage_active() => {
                 self.cage_command(prism_ops::transform::scaling(*anchor, *k))
@@ -916,7 +918,7 @@ impl Session {
                     centre: *anchor,
                     factor: *k,
                 };
-                self.with_groups(geometry, change, false)
+                self.with_groups(geometry, change, false, None)
             }
             _ => None,
         }
@@ -1196,7 +1198,7 @@ impl Session {
         // A Slide joint on the one part selected keeps the drag along its
         // own axis (Fit & Mechanisms part 1). Not while copying.
         let joint = (!self.ctrl_copy)
-            .then(|| self.joint_for_edit(&selection))
+            .then(|| self.joint_for_edit(&selection, false))
             .flatten()
             .map(|(id, _)| id);
         self.edit = Some(EditOp::Move {
@@ -1232,7 +1234,7 @@ impl Session {
                 // (Fit & Mechanisms part 1). Not while copying: the copy
                 // is not the joint's own part.
                 let joint = (!self.ctrl_copy)
-                    .then(|| self.joint_for_edit(&selection))
+                    .then(|| self.joint_for_edit(&selection, true))
                     .flatten();
                 // A wheel turns about its own axle, a hinge with no limit
                 // (brief 57 part 5).
@@ -1240,6 +1242,11 @@ impl Session {
                     .then(|| self.wheel_axle(&selection))
                     .flatten();
                 let (centre, normal) = match (&joint, axle) {
+                    // A Ball turns about its centre, any way: the usual
+                    // plane, through the centre (Fit & Mechanisms part 2).
+                    (Some((_, j)), _) if j.kind == prism_doc::JointKind::Ball => {
+                        (j.axis_origin, self.protractor_normal())
+                    }
                     (Some((_, j)), _) => (j.axis_origin, j.axis_dir),
                     (None, Some(a)) => a,
                     (None, None) => (i.point, self.protractor_normal()),
@@ -1445,12 +1452,15 @@ impl Session {
                 self.finish_edit();
             }
             EditOp::Rotate {
-                u0: Some(_), joint, ..
+                u0: Some(_),
+                joint,
+                normal,
+                ..
             } => {
                 let Ok(deg) = text.trim().trim_end_matches('°').parse::<f64>() else {
                     return true;
                 };
-                let a = self.joint_clamp_angle(joint, deg.to_radians());
+                let a = self.joint_clamp_angle(joint, normal, deg.to_radians());
                 if let Some(EditOp::Rotate { angle, .. }) = &mut self.edit {
                     *angle = a;
                 }
@@ -1565,11 +1575,16 @@ impl Session {
                         *delta =
                             self.joint_clamp_delta(*joint, delta.normalize_or_zero() * v.abs());
                     }
-                    EditOp::Rotate { angle, joint, .. } => {
+                    EditOp::Rotate {
+                        angle,
+                        joint,
+                        normal,
+                        ..
+                    } => {
                         let Ok(deg) = t.trim_end_matches('°').parse::<f64>() else {
                             return true;
                         };
-                        *angle = self.joint_clamp_angle(*joint, deg.to_radians());
+                        *angle = self.joint_clamp_angle(*joint, *normal, deg.to_radians());
                     }
                     EditOp::Scale { k, grip, .. } => {
                         let Ok(f) = t.trim_end_matches(['x', '×']).parse::<f64>() else {

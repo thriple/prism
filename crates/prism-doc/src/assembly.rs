@@ -113,6 +113,13 @@ pub enum JointKind {
     Hinge,
     /// Move along the axis. A limit, if any, is in model units.
     Slide,
+    /// Turn about a point, any way (Fit & Mechanisms part 2). The axis is
+    /// the part's stem, from the centre towards it; a limit, if any, is
+    /// `max` only: the most the stem may tilt (a cone), in radians.
+    Ball,
+    /// The two parts locked together: moving one moves the other. No axis
+    /// to speak of (its origin is where the gizmo is drawn) and no limit.
+    Fixed,
 }
 
 /// A joint between two instances: an axis in the world, an independent
@@ -152,10 +159,42 @@ impl Joint {
         self.min.is_none_or(|lo| value >= lo) && self.max.is_none_or(|hi| value <= hi)
     }
 
-    /// `value` brought inside this joint's bounds, nearest side.
+    /// `value` brought inside this joint's bounds, nearest side. A
+    /// stopped joint does not move at all.
     pub fn clamp(&self, value: f64) -> f64 {
+        if self.stopped {
+            return 0.0;
+        }
         let value = self.min.map_or(value, |lo| value.max(lo));
         self.max.map_or(value, |hi| value.min(hi))
+    }
+}
+
+impl Joint {
+    /// A Ball joint's turn of `angle` about `axis` (unit), brought inside
+    /// its cone: the stem tilts `t` where cos t = cos a + (1 - cos a) c²,
+    /// c being the stem's share along the turn's axis, so the largest
+    /// turn that keeps t within the cone has cos a = (cos max - c²) /
+    /// (1 - c²). A turn about the stem itself only twists it (no twist
+    /// limit, brief 63). A stopped joint does not move.
+    pub fn clamp_turn(&self, axis: DVec3, angle: f64) -> f64 {
+        if self.stopped {
+            return 0.0;
+        }
+        let Some(cone) = self.max else {
+            return angle;
+        };
+        let c2 = axis.dot(self.axis_dir).powi(2);
+        let k = 1.0 - c2;
+        if k <= 1e-12 {
+            return angle;
+        }
+        let cos = (cone.cos() - c2) / k;
+        if cos <= -1.0 {
+            return angle;
+        }
+        let most = cos.min(1.0).acos();
+        angle.clamp(-most, most)
     }
 }
 
@@ -1041,6 +1080,35 @@ impl Assembly {
             .map(|(id, j)| (*id, j))
     }
 
+    /// The parts that move with `moving`: everything joined to them, part
+    /// to part, except across `through` (the joint the motion is about, so
+    /// its other side stays put). A tree of joints moves its branch; a
+    /// closed loop has no free side and moves as one. Includes `moving`.
+    pub fn carried(
+        &self,
+        moving: &BTreeSet<InstanceId>,
+        through: Option<JointId>,
+    ) -> BTreeSet<InstanceId> {
+        let mut out = moving.clone();
+        loop {
+            let before = out.len();
+            for (id, j) in &self.joints {
+                if Some(*id) == through {
+                    continue;
+                }
+                if out.contains(&j.a) {
+                    out.insert(j.b);
+                }
+                if out.contains(&j.b) {
+                    out.insert(j.a);
+                }
+            }
+            if out.len() == before {
+                return out;
+            }
+        }
+    }
+
     /// Set the joints from a file. One with an unusable axis, naming the
     /// same instance for both parts, or with a backwards limit (`max` less
     /// than `min`) is dropped.
@@ -1116,6 +1184,14 @@ impl Assembly {
             return;
         };
         let value = Joint::usable_bound(value);
+        // A Ball's one limit is its cone (`max`, how far it tilts either
+        // way, at most a half turn); a Fixed joint has none.
+        let (max, value) = match j.kind {
+            JointKind::Fixed => return,
+            JointKind::Ball if !max => return,
+            JointKind::Ball => (true, value.map(|v| v.abs().min(std::f64::consts::PI))),
+            _ => (max, value),
+        };
         if max {
             j.max = value;
         } else {
@@ -2766,6 +2842,42 @@ impl Assembly {
                 }
             }
         }
+        // A joint whose two parts both moved goes with them (its axis is
+        // in the world; `m` is in `ctx`'s own coordinates).
+        let Some(w) = self.def_world(ctx) else {
+            return;
+        };
+        let m = w * *m * w.inverse();
+        for j in self.joints.values_mut() {
+            if instances.contains(&j.a) && instances.contains(&j.b) {
+                j.axis_origin = m.transform_point3(j.axis_origin);
+                j.axis_dir = m.transform_vector3(j.axis_dir).normalize_or(j.axis_dir);
+            }
+        }
+    }
+
+    /// Where a definition's coordinates sit in the world, through the
+    /// first instance of it at each level (a group has only one).
+    fn def_world(&self, def: DefId) -> Option<DAffine3> {
+        if def == ROOT {
+            return Some(DAffine3::IDENTITY);
+        }
+        let mut chain = Vec::new();
+        let mut at = def;
+        while at != ROOT {
+            let (parent, inst) = self.defs.iter().find_map(|(pid, p)| {
+                p.instances
+                    .values()
+                    .find(|i| i.def == at)
+                    .map(|i| (*pid, *i))
+            })?;
+            chain.push(inst.transform);
+            at = parent;
+            if chain.len() > self.defs.len() {
+                return None;
+            }
+        }
+        Some(chain.iter().rev().fold(DAffine3::IDENTITY, |w, t| w * *t))
     }
 
     /// Copies of instances in `ctx`, each `steps[k]` from the original.

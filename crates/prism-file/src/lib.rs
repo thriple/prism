@@ -58,8 +58,9 @@ pub use migrate::{Raw, migrate};
 /// live shell. Schema 18: a live shell's rim styles (`rims`). Schema 19:
 /// Hinge and Slide joints (`joints.json`). Schema 20: wheels (`wheel` in
 /// `groups.json`). Schema 21: hidden edges and faces (geometry layout 10), and groups shown
-/// in spite of a hidden tag (`shown_anyway` in `groups.json`).
-pub const SCHEMA: u32 = 22;
+/// in spite of a hidden tag (`shown_anyway` in `groups.json`). Schema 22:
+/// glue. Schema 23: Ball and Fixed joints.
+pub const SCHEMA: u32 = 23;
 /// The `format` field of every manifest.
 pub const FORMAT: &str = "prism";
 /// The file extension.
@@ -137,7 +138,7 @@ struct SectionV1 {
     normal: [f64; 3],
 }
 
-/// The document's Hinge and Slide joints (schema 19).
+/// The document's joints (schema 19; Ball and Fixed, schema 23).
 #[derive(Serialize, Deserialize)]
 struct JointsV1 {
     next: u32,

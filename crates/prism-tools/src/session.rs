@@ -102,7 +102,7 @@ pub use groups::{
 pub use health::{HealthRow, precision_text};
 pub use holing::{HOLE_TOOL, HolePanel, HoleSet, HoleSettings};
 pub use inspector::{Field, FieldKind, Inspector, Section};
-pub use joints::{HINGE_TOOL, JointIsland, JointIslandSet, SLIDE_TOOL};
+pub use joints::{BALL_TOOL, FIXED_TOOL, HINGE_TOOL, JointIsland, JointIslandSet, SLIDE_TOOL};
 pub use lofting::{LOFT, LoftOp, LoftPanel};
 pub use materials::{MaterialOp, MaterialRow, NOT_A_SIZE, PaintWith, TextureRow};
 pub use mirror::{MIRROR_NOTHING, MIRROR_TOOL};
@@ -141,7 +141,7 @@ pub const ZOOM: &str = "cam.zoom";
 pub const CLOSED_GROUP: &str =
     "That is inside a group: double-click it with Select (Space) to open it, then use this tool";
 
-pub const TOOLS: [&str; 55] = [
+pub const TOOLS: [&str; 57] = [
     SELECT,
     LINE,
     RECT,
@@ -215,6 +215,9 @@ pub const TOOLS: [&str; 55] = [
     // Fit & Mechanisms part 1 (brief 53): Hinge and Slide joints.
     joints::HINGE_TOOL,
     joints::SLIDE_TOOL,
+    // Fit & Mechanisms part 2 (brief 63): Ball and Fixed joints.
+    joints::BALL_TOOL,
+    joints::FIXED_TOOL,
 ];
 
 fn is_nav(t: &str) -> bool {

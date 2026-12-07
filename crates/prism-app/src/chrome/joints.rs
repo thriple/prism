@@ -48,7 +48,13 @@ pub(super) fn show(
                     ui.horizontal(|ui| {
                         for (max, value) in [(false, &j.min), (true, &j.max)] {
                             if let Some(committed) = value {
-                                bound_field(ui, p, ops, max, committed);
+                                // A Ball's one bound is its cone.
+                                let label = match (j.kind, max) {
+                                    (prism_doc::JointKind::Ball, _) => "Cone",
+                                    (_, true) => "Max",
+                                    _ => "Min",
+                                };
+                                bound_field(ui, p, ops, max, label, committed);
                             }
                         }
                         if ui.add(SoftButton::new("Remove Joint").small()).clicked() {
@@ -68,8 +74,15 @@ pub(super) fn show(
         });
 }
 
-fn bound_field(ui: &mut Ui, p: &mut Panels, ops: &mut Vec<PanelOp>, max: bool, committed: &str) {
-    ui.label(egui::RichText::new(if max { "Max" } else { "Min" }).color(color::INK));
+fn bound_field(
+    ui: &mut Ui,
+    p: &mut Panels,
+    ops: &mut Vec<PanelOp>,
+    max: bool,
+    label: &str,
+    committed: &str,
+) {
+    ui.label(egui::RichText::new(label).color(color::INK));
     let mut text = p
         .joint_typing
         .clone()

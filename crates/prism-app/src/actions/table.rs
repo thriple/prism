@@ -1965,6 +1965,8 @@ pub const MENUBAR: &[(&str, &[Item])] = &[
                 &[
                     Item::Action("tool.hinge"),
                     Item::Action("tool.slide"),
+                    Item::Action("tool.ball"),
+                    Item::Action("tool.fixed"),
                     Item::Separator,
                     Item::Action("joint.stop"),
                     Item::Action("joint.unstop"),
@@ -2443,6 +2445,8 @@ pub const DOCK: &[(&str, &[&str])] = &[
             "fit.helper",
             "tool.hinge",
             "tool.slide",
+            "tool.ball",
+            "tool.fixed",
         ],
     ),
 ];
@@ -2711,6 +2715,14 @@ pub const ICONS: &[(&str, &str)] = &[
     (
         "tool.slide",
         "<rect x=\"3\" y=\"9\" width=\"18\" height=\"6\" rx=\"1\"/><rect x=\"5\" y=\"10.5\" width=\"6\" height=\"3\" rx=\".8\" fill=\"t\" fill-opacity=\".25\" stroke=\"t\"/><path d=\"M14 12h4M16.5 10.5L18 12l-1.5 1.5\" stroke=\"t\"/>",
+    ),
+    (
+        "tool.ball",
+        "<path d=\"M12 4v6\"/><circle cx=\"12\" cy=\"14\" r=\"4\" fill=\"t\" fill-opacity=\".25\" stroke=\"t\"/><path d=\"M6 20h12\"/>",
+    ),
+    (
+        "tool.fixed",
+        "<path d=\"M3 8h7v8H3zM14 8h7v8h-7z\"/><rect x=\"9\" y=\"10\" width=\"6\" height=\"4\" rx=\"1\" fill=\"t\" fill-opacity=\".25\" stroke=\"t\"/>",
     ),
     (
         "tool.hole",

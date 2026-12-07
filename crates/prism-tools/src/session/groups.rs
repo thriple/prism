@@ -1449,6 +1449,7 @@ impl Session {
         geometry: Option<Command>,
         change: Change,
         copy: bool,
+        through: Option<prism_doc::JointId>,
     ) -> Option<Command> {
         let groups = (!self.groups.is_empty()).then(|| {
             if copy {
@@ -1458,8 +1459,10 @@ impl Session {
                     count: 1,
                 }
             } else {
+                // Joined parts come along, except across the joint the
+                // motion is about (Fit & Mechanisms part 2).
                 Command::Place {
-                    instances: self.groups.clone(),
+                    instances: self.joint_carried(through),
                     change,
                 }
             }

@@ -161,7 +161,11 @@ impl Host for AppHost<'_> {
                 let kind = match args.get("kind").and_then(Value::as_str) {
                     Some("hinge") => prism_doc::JointKind::Hinge,
                     Some("slide") => prism_doc::JointKind::Slide,
-                    _ => return Err("kind is \"hinge\" or \"slide\"".into()),
+                    Some("ball") => prism_doc::JointKind::Ball,
+                    Some("fixed") => prism_doc::JointKind::Fixed,
+                    _ => {
+                        return Err("kind is \"hinge\", \"slide\", \"ball\" or \"fixed\"".into());
+                    }
                 };
                 let a = args.get("a").and_then(Value::as_u64);
                 let b = args.get("b").and_then(Value::as_u64);
@@ -653,6 +657,8 @@ impl AppHost<'_> {
                     "kind": match j.kind {
                         prism_doc::JointKind::Hinge => "hinge",
                         prism_doc::JointKind::Slide => "slide",
+                        prism_doc::JointKind::Ball => "ball",
+                        prism_doc::JointKind::Fixed => "fixed",
                     },
                     "a": j.a.0,
                     "b": j.b.0,

@@ -248,3 +248,157 @@ fn changing_the_models_axes_moves_a_joints_axis_too() {
     assert!((j.axis_origin - v(0.0, 0.0, 0.0)).length() < 1e-9);
     assert!((j.axis_dir - v(0.0, 1.0, 0.0)).length() < 1e-9);
 }
+
+// ---------- Ball and Fixed joints (Fit & Mechanisms part 2) ----------
+
+fn joint_doc(kind: JointKind) -> (Document, InstanceId, InstanceId, prism_doc::JointId) {
+    let mut d = Document::new();
+    let a = boxed_group(&mut d, v(0.0, 0.0, 0.0));
+    let b = boxed_group(&mut d, v(2.0, 0.0, 0.0));
+    assert!(d.run(Command::AddJoint {
+        kind,
+        a,
+        b,
+        origin: v(1.5, 0.5, 0.5),
+        dir: v(1.0, 0.0, 0.0),
+    }));
+    let id = *d.assembly().joints().0.keys().next().expect("one");
+    (d, a, b, id)
+}
+
+#[test]
+fn a_ball_or_fixed_joint_undoes_and_redoes_exactly() {
+    for kind in [JointKind::Ball, JointKind::Fixed] {
+        let (mut d, a, b, id) = joint_doc(kind);
+        let j = *d.assembly().joint(id).unwrap();
+        assert_eq!((j.kind, j.a, j.b), (kind, a, b));
+        assert!(d.undo());
+        assert!(d.assembly().joints().0.is_empty());
+        assert!(d.redo());
+        assert_eq!(*d.assembly().joint(id).unwrap(), j);
+    }
+}
+
+#[test]
+fn a_balls_one_limit_is_its_cone_and_a_fixed_joint_has_none() {
+    let (mut d, _, _, id) = joint_doc(JointKind::Ball);
+    d.run(Command::SetJointBound {
+        id,
+        max: false,
+        value: Some(0.3),
+    });
+    assert_eq!(d.assembly().joint(id).unwrap().min, None, "no min");
+    d.run(Command::SetJointBound {
+        id,
+        max: true,
+        value: Some(-0.5),
+    });
+    assert_eq!(
+        d.assembly().joint(id).unwrap().max,
+        Some(0.5),
+        "a cone has no side"
+    );
+
+    let (mut d, _, _, id) = joint_doc(JointKind::Fixed);
+    d.run(Command::SetJointBound {
+        id,
+        max: true,
+        value: Some(0.5),
+    });
+    assert_eq!(d.assembly().joint(id).unwrap().max, None);
+}
+
+#[test]
+fn a_balls_turn_stops_at_its_cone() {
+    let (mut d, _, _, id) = joint_doc(JointKind::Ball);
+    d.run(Command::SetJointBound {
+        id,
+        max: true,
+        value: Some(30f64.to_radians()),
+    });
+    let j = *d.assembly().joint(id).unwrap();
+    // Square to the stem: the turn is the tilt.
+    let a = j.clamp_turn(v(0.0, 0.0, 1.0), 80f64.to_radians());
+    assert!((a - 30f64.to_radians()).abs() < 1e-9, "{}", a.to_degrees());
+    assert!((j.clamp_turn(v(0.0, 0.0, 1.0), -0.2) + 0.2).abs() < 1e-12);
+    // About the stem itself: only a twist, never limited.
+    assert_eq!(j.clamp_turn(v(1.0, 0.0, 0.0), 3.0), 3.0);
+    // At 45 degrees to the stem: a bigger turn gives the same 30 degree
+    // tilt. Check by turning the stem.
+    let axis = v(1.0, 0.0, 1.0).normalize();
+    let a = j.clamp_turn(axis, 170f64.to_radians());
+    let stem = prism_math::DQuat::from_axis_angle(axis, a) * j.axis_dir;
+    assert!((stem.angle_between(j.axis_dir) - 30f64.to_radians()).abs() < 1e-9);
+    assert!(a > 30f64.to_radians());
+}
+
+#[test]
+fn a_stopped_joint_does_not_move() {
+    let (mut d, _, _, id) = joint_doc(JointKind::Hinge);
+    d.run(Command::SetJointStopped { id, stopped: true });
+    let j = *d.assembly().joint(id).unwrap();
+    assert_eq!(j.clamp(1.0), 0.0);
+    assert_eq!(j.clamp_turn(v(0.0, 0.0, 1.0), 1.0), 0.0);
+}
+
+#[test]
+fn moving_both_parts_moves_their_joint_and_one_part_leaves_it() {
+    let (mut d, a, b, id) = joint_doc(JointKind::Ball);
+    d.run(Command::Place {
+        instances: [a, b].into(),
+        change: prism_doc::Change::Translate {
+            by: v(0.0, 3.0, 0.0),
+        },
+    });
+    assert!((d.assembly().joint(id).unwrap().axis_origin - v(1.5, 3.5, 0.5)).length() < 1e-9);
+    d.run(Command::Place {
+        instances: [b].into(),
+        change: prism_doc::Change::Rotate {
+            centre: v(1.5, 3.5, 0.5),
+            axis: v(0.0, 0.0, 1.0),
+            angle: 0.5,
+        },
+    });
+    let j = d.assembly().joint(id).unwrap();
+    assert!((j.axis_origin - v(1.5, 3.5, 0.5)).length() < 1e-9);
+    assert!(
+        (j.axis_dir - v(1.0, 0.0, 0.0)).length() < 1e-9,
+        "the stem stays"
+    );
+}
+
+#[test]
+fn a_chain_carries_its_branch_but_not_across_the_joint_moved_about() {
+    let mut d = Document::new();
+    let chassis = boxed_group(&mut d, v(0.0, 0.0, 0.0));
+    let arm = boxed_group(&mut d, v(2.0, 0.0, 0.0));
+    let wheel = boxed_group(&mut d, v(4.0, 0.0, 0.0));
+    let other = boxed_group(&mut d, v(6.0, 0.0, 0.0));
+    let add = |d: &mut Document, kind, a, b| {
+        d.run(Command::AddJoint {
+            kind,
+            a,
+            b,
+            origin: v(0.0, 0.0, 0.0),
+            dir: v(0.0, 0.0, 1.0),
+        });
+        *d.assembly().joints().0.keys().next_back().unwrap()
+    };
+    let hinge = add(&mut d, JointKind::Hinge, chassis, arm);
+    add(&mut d, JointKind::Hinge, arm, wheel);
+    let asm = d.assembly();
+    // The arm turned on its hinge takes the wheel, not the chassis.
+    assert_eq!(asm.carried(&[arm].into(), Some(hinge)), [arm, wheel].into());
+    // Moved freely, the whole tree comes; a part joined to nothing stays.
+    assert_eq!(
+        asm.carried(&[wheel].into(), None),
+        [chassis, arm, wheel].into()
+    );
+    assert!(!asm.carried(&[chassis].into(), None).contains(&other));
+    // A closed loop has no free side: it all moves.
+    add(&mut d, JointKind::Fixed, wheel, chassis);
+    assert_eq!(
+        d.assembly().carried(&[arm].into(), Some(hinge)),
+        [chassis, arm, wheel].into()
+    );
+}

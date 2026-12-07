@@ -340,17 +340,17 @@ pub fn tools() -> Value {
         {
             "name": "list_joints",
             "title": "List joints",
-            "description": "The document's Hinge and Slide joints: id, kind, the two parts' instance ids (a, b), axis origin and dir ([x, y, z]), min and max (radians for a Hinge, metres for a Slide; null where unset), and whether it is stopped (held at its current pose).",
+            "description": "The document's joints (hinge, slide, ball, fixed): id, kind, the two parts' instance ids (a, b), axis origin and dir ([x, y, z]; a ball's centre and its stem, a fixed joint's gizmo point), min and max (radians for a Hinge, metres for a Slide, max only for a Ball: its cone, radians; null where unset), and whether it is stopped (held at its current pose).",
             "inputSchema": none,
         },
         {
             "name": "add_joint",
             "title": "Add a joint",
-            "description": "Add a Hinge or Slide joint between parts `a` and `b` (instance ids, from get_model or get_selection), about the line through `origin` [x, y, z] (metres) along `dir` [x, y, z]. No limit is set; a limit is dragged on the joint's own gizmo in the viewport, the same as a person would. Refused if a and b are the same part, either is outside the open group, or dir has no length. One undo step (run_action edit.undo). Returns its id.",
+            "description": "Add a joint between parts `a` and `b` (instance ids, from get_model or get_selection), about the line through `origin` [x, y, z] (metres) along `dir` [x, y, z]: a hinge turns about it, a slide moves along it, a ball turns about `origin` with `dir` its stem, a fixed joint locks the two together (`origin` is where its gizmo is drawn). No limit is set; a limit is dragged on the joint's own gizmo in the viewport, the same as a person would. Refused if a and b are the same part, either is outside the open group, or dir has no length. One undo step (run_action edit.undo). Returns its id.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "kind": {"type": "string", "enum": ["hinge", "slide"]},
+                    "kind": {"type": "string", "enum": ["hinge", "slide", "ball", "fixed"]},
                     "a": {"type": "integer"},
                     "b": {"type": "integer"},
                     "origin": {"type": "array", "items": {"type": "number"}},
