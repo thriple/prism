@@ -813,11 +813,12 @@ impl Scene {
         if let Some(rev) = f.surface.revolution() {
             let k = loops[0][0].1;
             let theta0 = rev.param(first).0 - k.x / c.radius;
+            let at = turned_texture(&rev, f);
             self.mesh.uvs.extend(
                 all_pts
                     .iter()
                     .zip(&flat_pts)
-                    .map(|(p, q)| rev.texture_at(theta0 + q.x / c.radius, rev.param(*p).1)),
+                    .map(|(p, q)| at(theta0 + q.x / c.radius, rev.param(*p).1)),
             );
         } else {
             self.mesh
@@ -879,7 +880,8 @@ impl Scene {
         let rev = f.surface.revolution().expect("a turned surface");
         let flat =
             |k: usize| -> Vec<DVec2> { model.param_loop(f, k).into_iter().map(|x| x.1).collect() };
-        let uvs = t.params.iter().map(|q| rev.texture_at(q.x, q.y)).collect();
+        let at = turned_texture(&rev, f);
+        let uvs = t.params.iter().map(|q| at(q.x, q.y)).collect();
         let flats = (flat(0), (1..=f.holes.len()).map(flat).collect());
         self.add_grid(model, id, f, t, (rev.origin, rev.u, rev.v), flats, uvs);
     }
@@ -1412,4 +1414,25 @@ impl Scene {
                 || (textures && self.textures.get(&m).is_some_and(|t| t.clear))
         })
     }
+}
+/// A turned face's texture place at (θ, s), counted from the frame its
+/// texture travels with (View & Materials Polish part 5): turning the face
+/// about its own axis turns its texture, and sliding it along the axis
+/// slides the texture.
+fn turned_texture<'a>(
+    rev: &'a prism_geom::Revolution,
+    f: &prism_topo::Face,
+) -> impl Fn(f64, f64) -> DVec2 + 'a {
+    let (turn, slide) = match f.paint.uv {
+        Some(m) => {
+            let u = m.u - rev.axis * m.u.dot(rev.axis);
+            let slide = match rev.profile {
+                prism_geom::Profile::Line { .. } => (m.origin - rev.origin).dot(rev.axis),
+                prism_geom::Profile::Circle { .. } => 0.0,
+            };
+            (u.dot(rev.v).atan2(u.dot(rev.u)), slide)
+        }
+        None => (0.0, 0.0),
+    };
+    move |theta, s| rev.texture_at(theta - turn, s - slide)
 }

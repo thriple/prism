@@ -151,3 +151,52 @@ fn see_through_faces_hide_nothing_from_picking() {
     s.textures_shown = false;
     assert!(s.occluded(eye, behind));
 }
+
+/// Each corner of the painted curved faces, with its texture place.
+fn curved_uvs(m: &Model) -> Vec<(DVec3, DVec2)> {
+    let s = Scene::build(m);
+    s.faces
+        .iter()
+        .filter(|f| f.curved.is_some())
+        .flat_map(|f| s.mesh.indices[f.tris.start as usize..f.tris.end as usize].to_vec())
+        .map(|i| (s.mesh.positions[i as usize], s.mesh.uvs[i as usize]))
+        .collect()
+}
+
+/// View & Materials Polish part 5: a painted cylinder turned about its
+/// own axis takes its texture round with it, and one slid along its axis
+/// takes it along.
+#[test]
+fn a_cylinder_turned_on_its_axis_turns_its_texture() {
+    let mut m = cylinder();
+    let sides: Vec<_> = m
+        .faces()
+        .filter(|(_, f)| f.is_curved())
+        .map(|(id, _)| id)
+        .collect();
+    for side in sides {
+        m.edit_face(side, |f| f.paint.front = Some(MaterialId(0)));
+    }
+    let before = curved_uvs(&m);
+    let all: BTreeSet<_> = m.vertices().map(|(id, _)| id).collect();
+    let angle = 0.7;
+    prism_ops::transform::rotate(&mut m, &all, DVec3::ZERO, DVec3::Z, angle);
+    prism_ops::transform::translate(&mut m, &all, DVec3::Z * 0.25);
+    let after = curved_uvs(&m);
+    let turn = |p: DVec3| {
+        let (s, c) = angle.sin_cos();
+        DVec3::new(p.x * c - p.y * s, p.x * s + p.y * c, p.z + 0.25)
+    };
+    let mut checked = 0;
+    for (p, uv) in &before {
+        let q = turn(*p);
+        let Some((_, uv2)) = after.iter().find(|(x, _)| x.distance(q) < 1e-9) else {
+            continue;
+        };
+        let turns = (uv2.x - uv.x) / (2.0 * PI);
+        assert!((turns - turns.round()).abs() < 1e-9, "{uv} became {uv2}");
+        assert!((uv2.y - uv.y).abs() < 1e-9, "{uv} became {uv2}");
+        checked += 1;
+    }
+    assert!(checked > 50, "only {checked} corners matched");
+}

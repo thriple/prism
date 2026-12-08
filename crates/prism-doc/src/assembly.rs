@@ -2144,7 +2144,7 @@ impl Assembly {
                         x.paint.front = x.paint.front.or(group);
                         x.paint.back = x.paint.back.or(group);
                         if x.paint.front.is_some() || x.paint.back.is_some() {
-                            x.paint.uv = x.texture_map();
+                            x.paint.uv = x.texture_frame();
                         }
                     });
                 }

@@ -301,20 +301,21 @@ fn apply_only(model: &mut Model, vs: &BTreeSet<VertexId>, m: &DAffine3) {
     crate::band::rebuild(model, &bands, m);
 }
 
-/// The texture placement of every painted flat face that moves whole
-/// (Basic Materials part 2): it travels with the face.
+/// The texture placement of every painted face that moves whole (Basic
+/// Materials part 2; turned faces from View & Materials Polish part 5):
+/// it travels with the face.
 fn moved_maps(model: &Model, vs: &BTreeSet<VertexId>) -> Vec<(FaceId, prism_topo::UvMap)> {
     model
         .faces()
         .filter(|(_, f)| !f.paint.is_default() && f.loops().flatten().all(|v| vs.contains(v)))
-        .filter_map(|(id, f)| Some((id, f.texture_map()?)))
+        .filter_map(|(id, f)| Some((id, f.texture_frame()?)))
         .collect()
 }
 
 /// Give faces their placements carried by `m`.
 fn follow_maps(model: &mut Model, maps: &[(FaceId, prism_topo::UvMap)], m: &DAffine3) {
     for (id, map) in maps {
-        if model.face(*id).is_some_and(|f| f.plane().is_some()) {
+        if model.face(*id).is_some() {
             let moved = map.transformed(m);
             model.edit_face(*id, |f| f.paint.uv = Some(moved));
         }

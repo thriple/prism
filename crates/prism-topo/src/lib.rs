@@ -272,6 +272,23 @@ impl Face {
         Some(self.paint.uv.unwrap_or_else(|| UvMap::default_for(plane)))
     }
 
+    /// The frame a face's texture travels with when the face moves: a flat
+    /// face's placement, or for a turned face (cylinder, cone, sphere,
+    /// torus) the frame its texture counts round from: the stored one,
+    /// else the surface's own (View & Materials Polish part 5). None for
+    /// other curved faces.
+    pub fn texture_frame(&self) -> Option<UvMap> {
+        if let Some(map) = self.texture_map() {
+            return Some(map);
+        }
+        let rev = self.surface.revolution()?;
+        Some(self.paint.uv.unwrap_or(UvMap {
+            origin: rev.origin,
+            u: rev.u,
+            v: rev.v,
+        }))
+    }
+
     pub fn uses_vertex(&self, v: VertexId) -> bool {
         self.loops().any(|l| l.contains(&v))
     }
