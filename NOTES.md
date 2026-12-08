@@ -5877,7 +5877,7 @@ The owner found the 89 cases too many and many alike, so step 5's review was mad
 
 - **Sums everywhere:** `NumberFormat::length` is now `expression`, so every length typed anywhere (the measurement box, Entity Info, the side cards) takes `+ - * /` and brackets: `1m+20cm`, `2*25.4mm`, `(10+20)/2`.
 - **A bare number is in the document's unit** (File > Document Settings; inches for feet and inches), not always metres. In a sum, a bare number added to a length is in that unit too; one that multiplies or divides is a factor. Documents in metres (the default) see no change. This replaces the note under Inspector & Features that a bare number is metres.
-- **Typed points** (`NumberFormat::point`): `[x, y, z]` is where, `<dx, dy, dz>` is how far from the start, each value a length (so sums and units work), separated as two values are (DECISIONS #5). The Line tool takes both (a first point only as `[...]`), and Move takes both while moving. Coordinates are the ones the tool works in: inside an open group, the group's own.
+- **Typed points** (`NumberFormat::point`): `[x, y, z]` is where, `<dx, dy, dz>` is how far from the start, each value a length (so sums and units work), separated as two values are (DECISIONS #5). The Line tool takes both (a first point only as `[...]`), and Move takes both while moving. Coordinates are the world's (an open group's geometry is worked on in world coordinates), not the group's own axes.
 - **Retyping while a line chains:** typing again before the mouse moves changes the segment just typed (undo and redraw), and the chain goes on from its new end; once the mouse moves, typing draws the next segment, as before. After the line stops, the old retype of the last line still works.
 - **Left over:** Rotate and the Protractor read degrees with their own parser, so no sums there; `[x,y,z]` is not taken by Rectangle, Circle or the other drawing tools yet.
 
@@ -5888,4 +5888,14 @@ The owner found the 89 cases too many and many alike, so step 5's review was mad
 - **Live, one undo step:** each slider change runs at once; a change right after the window's last one (the document's revision unchanged) undoes it first, so a drag, or a run of slider and switch changes, is one undo step.
 - Edit > Soften/Smooth stays the quick toggle (all soft, or all plain); the assistant's `run_action` uses it.
 - The angle and switch are kept for the session, not in the file.
+
+## Drawing & Edit Polish part 4: small tool gaps (brief 64, 2026-12-08)
+
+- **Eraser, fast drag:** between two mouse moves the Eraser checks the line it jumped along every 3 points (`erase_between`), so edges it skipped over go too.
+- **Axes tool, typed values:** `[x,y,z]` places the step's point (origin, red's point, green's point), `<dx,dy,dz>` places red's or green's point from the origin; once the origin is placed, a bare number turns red that many degrees about blue from where red points now and sets the axes at once (blue kept). World coordinates, as everywhere.
+- **Tape Measure, resize:** after measuring from a point to a point (not from an edge), typing a length resizes the whole model about the world origin so that distance becomes the length (`Command::ResizeModel`, `Assembly::resize_model`): one undo step, and the guide point the measurement left is taken out first. Groups keep their turn (the scale goes into their geometry, not their transform); planes, dimensions and joints scale too. Only at the top level: inside an open group it says to close the group. No confirmation dialog (SketchUp asks); undo puts it back, and the status line says so. My default.
+- **Offset of edges:** with edges selected and no faces, the Offset tool offsets them as a chain (`prism_ops::offset::chain`, `Chain::offset`): straight edges, joined end to end in one run, lying in one plane and turning at least once; mitred corners; the new lines are drawn as ordinary lines, one undo step. Arcs are refused for now ("straight edges only"), as are branches and a single straight run (it has no side).
+- **Spline midpoint snap:** already built (brief 59, `a_curve_has_a_midpoint_halfway_along_it`); nothing to do.
+- Geometry rules: DECISIONS #44 gains Offset of edges and Resize Model.
+- **Left over:** Offset of edges does not take arcs yet, and has no double-click repeat; a resize does not scale materials' texture sizes; live features in a resized definition are baked.
 

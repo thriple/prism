@@ -91,7 +91,7 @@ pub use background::{PreviewJob, PreviewResult};
 pub use booleans::SOLID_TOOLS;
 pub use cage::PICK_FIRST;
 pub use clip::{ISECT_FIRST, LOCKED};
-pub use construct::{OFFSET, PROTRACTOR, TAPE};
+pub use construct::{OFFSET, PROTRACTOR, TAPE, TAPE_RESIZE_GROUP, TAPE_RESIZED};
 pub use curve::{CURVE, curve_for};
 pub use deforming::{DEFORM_FIRST, DEFORM_NOTHING};
 pub use deforming::{DEFORM_PICK, DEFORM_TOOL, DeformPanel};
@@ -756,6 +756,11 @@ pub struct Session {
     soften_angle: f64,
     soften_coplanar: bool,
     soften_live: Option<u64>,
+    /// Where the Eraser's drag was at the last move (part 4).
+    erase_last: Option<DVec2>,
+    /// The Tape Measure's last point-to-point distance: a length typed
+    /// next resizes the model to it (part 4).
+    tape_resize: Option<f64>,
     scale_centre: bool,
     shape_radius: Option<f64>,
     /// The circle or polygon just drawn, its radius, and the document's
@@ -1122,6 +1127,8 @@ impl Session {
             soften_angle: softening::DEFAULT_ANGLE,
             soften_coplanar: true,
             soften_live: None,
+            erase_last: None,
+            tape_resize: None,
             scale_centre: false,
             shape_radius: None,
             last_shape: None,
@@ -1942,6 +1949,7 @@ impl Session {
         }
         self.cage_notice = None;
         self.notice = None;
+        self.tape_resize = None;
         if is_nav(id) && !is_nav(&self.tool) {
             self.before_nav = self.tool.clone();
         }
@@ -3408,6 +3416,9 @@ impl Session {
                 None => {}
             }
             self.refresh();
+            return;
+        }
+        if self.axes_enter(&text) || self.tape_resize_enter(&text) {
             return;
         }
         if !text.is_empty() && self.edit_retype(&text) {

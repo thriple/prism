@@ -13329,3 +13329,151 @@ fn move_takes_a_typed_point() {
     d.typed("<0, 0, 2>");
     assert!(prism_ops::vertex_at(d.s.model(), DVec3::new(5.0, 5.0, 2.0)).is_some());
 }
+
+/// A fast Eraser drag that jumps over edges between two mouse moves still
+/// takes them (Drawing & Edit Polish part 4).
+#[test]
+fn a_fast_eraser_drag_takes_the_edges_it_jumps_over() {
+    let mut d = Driver::empty();
+    rect_on_ground(&mut d, 0.0, 0.0, 6.0, 2.0);
+    d.tool(LINE);
+    for x in [2.0, 4.0] {
+        d.click(DVec3::new(x, 0.0, 0.0));
+        d.click(DVec3::new(x, 2.0, 0.0));
+        d.send(Input::Key { key: Key::Escape });
+    }
+    assert_eq!(d.faces(), 3);
+    d.tool(ERASE);
+    let a = d.screen(DVec3::new(1.0, 1.0, 0.0));
+    let b = d.screen(DVec3::new(5.0, 1.0, 0.0));
+    d.send(Input::Move { x: a.x, y: a.y });
+    d.send(Input::Press {
+        button: Button::Left,
+        x: a.x,
+        y: a.y,
+        shift: false,
+        ctrl: false,
+        alt: false,
+    });
+    // One jump, straight over both lines.
+    d.send(Input::Move { x: b.x, y: b.y });
+    d.send(Input::Release {
+        button: Button::Left,
+    });
+    assert_eq!(d.faces(), 1, "both lines erased");
+    valid(&d);
+}
+
+/// Typed values in the Axes tool (Drawing & Edit Polish part 4): points
+/// for each step, or a turn of red in degrees.
+#[test]
+fn the_axes_tool_takes_typed_points_and_a_turn() {
+    let mut d = Driver::empty();
+    let g = grouped_box(&mut d);
+    let t0 = group_transform(&d, g);
+    d.tool(SELECT);
+    d.click(DVec3::new(1.0, 0.0, 1.0));
+    act(&mut d, "axes.change");
+    d.typed("[2, 0, 0]");
+    d.typed("<0, 1, 0>");
+    d.typed("[0, 2, 0]");
+    let t = group_transform(&d, g);
+    assert!(
+        t.translation.distance(DVec3::new(2.0, 0.0, 0.0)) < 1e-9,
+        "{t:?}"
+    );
+    assert!(t.matrix3.x_axis.abs_diff_eq(DVec3::Y, 1e-9), "red along y");
+    // Origin typed, then 90: red turns a quarter turn about blue.
+    act(&mut d, "edit.undo");
+    assert_eq!(group_transform(&d, g), t0);
+    d.typed("[1, 1, 0]");
+    d.typed("90");
+    let t = group_transform(&d, g);
+    assert!(
+        t.translation.distance(DVec3::new(1.0, 1.0, 0.0)) < 1e-9,
+        "{t:?}"
+    );
+    assert!(t.matrix3.x_axis.abs_diff_eq(DVec3::Y, 1e-9), "{t:?}");
+    assert!(t.matrix3.z_axis.abs_diff_eq(DVec3::Z, 1e-9), "blue kept");
+}
+
+/// The Tape Measure from a point to a point, then a typed length, resizes
+/// the whole model so that distance is the length (Drawing & Edit Polish
+/// part 4).
+#[test]
+fn a_typed_length_after_measuring_resizes_the_model() {
+    let mut d = Driver::empty();
+    let g = grouped_box(&mut d);
+    rect_on_ground(&mut d, 3.0, 0.0, 5.0, 1.0);
+    let guides = |d: &Driver| d.s.model().guides().count();
+    let g0 = guides(&d);
+    d.tool(TAPE);
+    d.click(DVec3::new(3.0, 0.0, 0.0));
+    d.click(DVec3::new(5.0, 0.0, 0.0));
+    d.typed("3");
+    assert_eq!(d.s.hint(), prism_tools::session::TAPE_RESIZED);
+    // Everything 1.5 times larger about the origin.
+    let m = d.s.model();
+    assert!(prism_ops::vertex_at(m, DVec3::new(4.5, 0.0, 0.0)).is_some());
+    assert!(prism_ops::vertex_at(m, DVec3::new(7.5, 1.5, 0.0)).is_some());
+    assert_eq!(guides(&d), g0, "no guide point left behind");
+    let w = d.s.document().assembly().world_of(&[g]).expect("placed");
+    assert!(
+        (w.matrix3.x_axis - DVec3::X).length() < 1e-9,
+        "the group is not left scaled"
+    );
+    let def = d.s.document().assembly().find_instance(g).unwrap().1.def;
+    let corner =
+        d.s.document()
+            .assembly()
+            .def(def)
+            .unwrap()
+            .model
+            .vertices()
+            .map(|(_, p)| w.transform_point3(p))
+            .fold(
+                DVec3::ZERO,
+                |a, p| if p.length() > a.length() { p } else { a },
+            );
+    assert!(
+        (corner.length() - 1.5 * 12f64.sqrt()).abs() < 1e-9,
+        "{corner}"
+    );
+    act(&mut d, "edit.undo");
+    assert!(prism_ops::vertex_at(d.s.model(), DVec3::new(5.0, 1.0, 0.0)).is_some());
+}
+
+/// Offset of selected edges joined in one run (Drawing & Edit Polish part
+/// 4): an L of two lines, offset into its turn by a typed distance.
+#[test]
+fn offset_takes_a_selected_chain_of_edges() {
+    let mut d = Driver::empty();
+    d.tool(LINE);
+    d.click(DVec3::new(0.0, 0.0, 0.0));
+    d.click(DVec3::new(4.0, 0.0, 0.0));
+    d.click(DVec3::new(4.0, 3.0, 0.0));
+    d.send(Input::Key { key: Key::Escape });
+    d.tool(SELECT);
+    d.click(DVec3::new(2.0, 0.0, 0.0));
+    d.click_px(d.screen(DVec3::new(4.0, 1.5, 0.0)), false, true);
+    d.tool(OFFSET);
+    d.click(DVec3::new(3.0, 0.5, 0.0));
+    d.hover(DVec3::new(2.5, 1.0, 0.0));
+    d.typed("1");
+    let m = d.s.model();
+    assert_eq!(m.edge_count(), 4, "{}", m.edge_count());
+    for p in [(0.0, 1.0), (3.0, 1.0), (3.0, 3.0)] {
+        assert!(
+            prism_ops::vertex_at(m, DVec3::new(p.0, p.1, 0.0)).is_some(),
+            "{p:?}"
+        );
+    }
+    act(&mut d, "edit.undo");
+    assert_eq!(d.s.model().edge_count(), 2, "one undo step");
+    // A single straight edge has no side: refused, with a reason.
+    d.tool(SELECT);
+    d.click(DVec3::new(2.0, 0.0, 0.0));
+    d.tool(OFFSET);
+    d.click(DVec3::new(2.0, 1.0, 0.0));
+    assert_eq!(d.s.hint(), prism_ops::offset::CHAIN_FLAT);
+}

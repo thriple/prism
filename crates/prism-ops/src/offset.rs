@@ -8,12 +8,13 @@
 //! is taken too far in SketchUp). The only limits are what cannot be built:
 //! a corner with no mitre, a spline, an arc that would shrink to nothing.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{PI, TAU};
 
 use prism_geom::{Curve, circle_circle, circle_line};
 use prism_math::predicates::{Inside, point_in_polygon};
 use prism_math::{DVec2, DVec3};
-use prism_topo::{FaceId, Model};
+use prism_topo::{EdgeId, FaceId, Model, VertexId};
 
 use crate::{add_arc, add_segment};
 
@@ -770,4 +771,166 @@ pub fn offset(model: &mut Model, face: FaceId, distance: f64) -> Option<f64> {
         }
     }
     Some(used)
+}
+
+/// A chain of selected edges to offset (Drawing & Edit Polish part 4, as
+/// SketchUp's Offset of edges): its points in order, whether it closes,
+/// and the normal of the plane it lies in.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chain {
+    pub points: Vec<DVec3>,
+    pub closed: bool,
+    pub normal: DVec3,
+}
+
+/// Why a set of edges cannot be offset as a chain.
+pub const CHAIN_ONE_RUN: &str = "Offset takes edges joined end to end in one run";
+pub const CHAIN_STRAIGHT: &str = "Offset of edges takes straight edges only, for now";
+pub const CHAIN_FLAT: &str = "Offset takes edges that lie in one plane and turn at least once";
+
+/// The edges `edges` as one chain: straight, joined end to end without
+/// branching, in one plane that they turn in.
+pub fn chain(model: &Model, edges: &BTreeSet<EdgeId>) -> Result<Chain, &'static str> {
+    let mut ends: BTreeMap<VertexId, Vec<EdgeId>> = BTreeMap::new();
+    for e in edges {
+        let edge = model.edge(*e).ok_or(CHAIN_ONE_RUN)?;
+        if !matches!(edge.curve, prism_geom::Curve::Line) {
+            return Err(CHAIN_STRAIGHT);
+        }
+        ends.entry(edge.a).or_default().push(*e);
+        ends.entry(edge.b).or_default().push(*e);
+    }
+    if edges.len() < 2 {
+        return Err(CHAIN_FLAT);
+    }
+    if ends.values().any(|v| v.len() > 2) {
+        return Err(CHAIN_ONE_RUN);
+    }
+    let first = ends
+        .iter()
+        .find(|(_, v)| v.len() == 1)
+        .or_else(|| ends.iter().next())
+        .map(|(k, _)| *k)
+        .ok_or(CHAIN_ONE_RUN)?;
+    let closed = ends.values().all(|v| v.len() == 2);
+    let mut verts = vec![first];
+    let mut used = BTreeSet::new();
+    let mut at = first;
+    while let Some(e) = ends[&at].iter().find(|e| !used.contains(*e)).copied() {
+        used.insert(e);
+        let edge = model.edge(e).ok_or(CHAIN_ONE_RUN)?;
+        at = if edge.a == at { edge.b } else { edge.a };
+        if at == first {
+            break;
+        }
+        verts.push(at);
+    }
+    if used.len() != edges.len() {
+        return Err(CHAIN_ONE_RUN);
+    }
+    let points: Vec<DVec3> = verts.iter().map(|v| model.vertex(*v)).collect();
+    // The plane: the widest turn along the chain.
+    let tol = model.tol();
+    let mut normal = DVec3::ZERO;
+    for w in points.windows(3) {
+        let n = (w[1] - w[0]).cross(w[2] - w[1]);
+        if n.length() > normal.length() {
+            normal = n;
+        }
+    }
+    if closed && points.len() >= 3 {
+        let k = points.len();
+        for i in [k - 2, k - 1] {
+            let (a, b, c) = (points[i], points[(i + 1) % k], points[(i + 2) % k]);
+            let n = (b - a).cross(c - b);
+            if n.length() > normal.length() {
+                normal = n;
+            }
+        }
+    }
+    let scale = points
+        .windows(2)
+        .map(|w| w[0].distance(w[1]))
+        .fold(0.0, f64::max);
+    if normal.length() <= tol.dist * scale {
+        return Err(CHAIN_FLAT);
+    }
+    let normal = normal.normalize();
+    if points
+        .iter()
+        .any(|p| (*p - points[0]).dot(normal).abs() > tol.dist)
+    {
+        return Err(CHAIN_FLAT);
+    }
+    Ok(Chain {
+        points,
+        closed,
+        normal,
+    })
+}
+
+impl Chain {
+    /// The side of segment `i` that a positive distance goes to (in the
+    /// plane, square to the segment).
+    pub fn side(&self, i: usize) -> DVec3 {
+        let k = self.points.len();
+        let (a, b) = (self.points[i], self.points[(i + 1) % k]);
+        self.normal.cross(b - a).normalize()
+    }
+
+    fn segments(&self) -> usize {
+        if self.closed {
+            self.points.len()
+        } else {
+            self.points.len() - 1
+        }
+    }
+
+    /// The signed distance of `p` (in the plane) from the nearest
+    /// segment, positive on its `side`.
+    pub fn signed_distance(&self, p: DVec3) -> f64 {
+        let k = self.points.len();
+        (0..self.segments())
+            .map(|i| {
+                let (a, b) = (self.points[i], self.points[(i + 1) % k]);
+                let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+                let q = a.lerp(b, t);
+                (p.distance(q), (p - q).dot(self.side(i)))
+            })
+            .min_by(|x, y| x.0.total_cmp(&y.0))
+            .map_or(0.0, |(d, s)| if s < 0.0 { -d } else { d })
+    }
+
+    /// The chain moved `d` to its side, with mitred corners. None where a
+    /// corner turns back on itself.
+    pub fn offset(&self, d: f64) -> Option<Vec<DVec3>> {
+        let k = self.points.len();
+        let n = self.segments();
+        (0..k)
+            .map(|i| {
+                let before = if i > 0 {
+                    Some(i - 1)
+                } else if self.closed {
+                    Some(k - 1)
+                } else {
+                    None
+                };
+                let after = (i < n).then_some(i);
+                let s = match (before, after) {
+                    (Some(a), Some(b)) => {
+                        let (s1, s2) = (self.side(a), self.side(b));
+                        let den = 1.0 + s1.dot(s2);
+                        if den < 1e-9 {
+                            return None;
+                        }
+                        (s1 + s2) / den
+                    }
+                    (Some(a), None) => self.side(a),
+                    (None, Some(b)) => self.side(b),
+                    (None, None) => return None,
+                };
+                Some(self.points[i] + s * d)
+            })
+            .collect()
+    }
 }

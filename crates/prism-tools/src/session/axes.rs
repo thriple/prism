@@ -100,6 +100,60 @@ impl Session {
         }
     }
 
+    /// Typed values (Drawing & Edit Polish part 4): `[x,y,z]` places the
+    /// step's point (the origin, then red's point, then green's), and
+    /// `<dx,dy,dz>` places red's or green's point from the origin. Once the
+    /// origin is placed, a bare number turns red that many degrees about
+    /// blue from where red points now, keeping blue, and sets the axes.
+    /// True if the text was the Axes tool's.
+    pub(super) fn axes_enter(&mut self, text: &str) -> bool {
+        if self.tool != AXES_TOOL {
+            return false;
+        }
+        let nf = self.number;
+        if let Some((p, relative)) = nf.point(text) {
+            let p = DVec3::from_array(p);
+            match self.axes_op {
+                None if !relative => {
+                    self.axes_op = Some(AxesOp {
+                        origin: p,
+                        red: None,
+                        at: p,
+                    });
+                }
+                None => {}
+                Some(mut a) => {
+                    let p = if relative { a.origin + p } else { p };
+                    match a.red {
+                        None if p.distance(a.origin) > self.axes_tiny(p) => {
+                            a.red = Some(p);
+                            a.at = p;
+                            self.axes_op = Some(a);
+                        }
+                        Some(red) if self.commit_axes(a.origin, red, p) => self.axes_op = None,
+                        _ => {}
+                    }
+                }
+            }
+        } else if let Some(a) = self.axes_op
+            && a.red.is_none()
+            && let Ok(deg) = text.trim().trim_end_matches('°').parse::<f64>()
+        {
+            // Where red and blue point now, in the world.
+            let m = self.to_world.matrix3;
+            let (red, blue) = (m.x_axis.normalize(), m.z_axis.normalize());
+            let turned = prism_math::DQuat::from_axis_angle(blue, deg.to_radians()) * red;
+            if self.commit_axes(a.origin, a.origin + turned, a.origin + blue.cross(turned)) {
+                self.axes_op = None;
+            }
+        } else {
+            return false;
+        }
+        self.overlay_dirty = true;
+        self.refresh();
+        true
+    }
+
     /// The open group's new axes from three world points. True if they
     /// were used.
     fn commit_axes(&mut self, origin: DVec3, red: DVec3, green: DVec3) -> bool {
@@ -196,9 +250,11 @@ impl Session {
             "group"
         };
         Some(match self.axes_op.map(|a| a.red.is_some()) {
-            None if what == "model" => "Click the model's new origin",
-            None => "Click the new origin",
-            Some(false) => "Click a point on the red axis · Esc cancels",
+            None if what == "model" => "Click the model's new origin, or type [x, y, z]",
+            None => "Click the new origin, or type [x, y, z]",
+            Some(false) => {
+                "Click a point on the red axis, or type degrees to turn red about blue · Esc cancels"
+            }
             Some(true) => "Click a point that sets green · Esc cancels",
         })
     }

@@ -345,6 +345,11 @@ pub enum Command {
     ChangeModelAxes {
         axes: DAffine3,
     },
+    /// The whole model `factor` times larger about the world origin (the
+    /// Tape Measure's typed length, Drawing & Edit Polish part 4).
+    ResizeModel {
+        factor: f64,
+    },
     /// Move, rotate or scale whole groups.
     Place {
         instances: BTreeSet<InstanceId>,
@@ -943,6 +948,7 @@ impl Command {
             Command::MakeUnique { .. } => "Make Unique",
             Command::ChangeAxes { .. } => "Change Axes",
             Command::ChangeModelAxes { .. } => "Change Model Axes",
+            Command::ResizeModel { .. } => "Resize Model",
             Command::Rename { .. } | Command::RenameTag { .. } => "Rename",
             Command::DeleteComponent { .. } => "Delete Component",
             Command::SetHidden { hidden: true, .. } => "Hide",
@@ -1567,6 +1573,9 @@ impl Command {
             Command::ChangeModelAxes { axes } => {
                 asm.change_model_axes(axes);
             }
+            Command::ResizeModel { factor } => {
+                asm.resize_model(*factor);
+            }
             Command::Rename { def, name } => {
                 asm.rename(*def, name);
             }
@@ -2082,6 +2091,7 @@ impl Command {
             | Command::MakeUnique { .. }
             | Command::ChangeAxes { .. }
             | Command::ChangeModelAxes { .. }
+            | Command::ResizeModel { .. }
             | Command::Rename { .. }
             | Command::DeleteComponent { .. }
             | Command::SetHidden { .. }

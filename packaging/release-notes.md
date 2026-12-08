@@ -1,3 +1,7 @@
+**New: Soften Edges window** (Window > Soften Edges, also in the Edit menu). Select edges or faces and drag the angle slider: edges whose faces meet at less than the angle turn soft, the rest plain. "Soften coplanar" decides edges between flat neighbours.
+
+**New: smaller tool gaps closed.** The Tape Measure resizes the model: measure between two points, type the length it should be. Offset works on selected edges joined in a run (not just faces). The Axes tool takes typed points and a typed turn. A fast Eraser drag no longer skips edges.
+
 **New: smarter typing in the measurement box.** Type sums anywhere a length goes (`1m+20cm`, `2*25.4mm`). A number with no unit is in the document's unit. Type `[x, y, z]` to put a line's point (or Move's start point) at a place, or `<dx, dy, dz>` for how far to go. While drawing lines, type a new length before moving the mouse to change the segment you just typed.
 
 **New: 45° hints for the Line tool.** While drawing a line, wake an edge (hover it a moment) and the line snaps at 45° to it, either way.

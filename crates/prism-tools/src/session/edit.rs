@@ -42,6 +42,8 @@ const SHIFT_STEP: f64 = std::f64::consts::PI / 4.0;
 pub(super) const PROTRACTOR_RADIUS: f64 = 80.0;
 /// A press that moves less than this before release is a click.
 pub(super) const DRAG_MIN: f64 = 6.0;
+/// A fast Eraser drag is checked every this many points between moves.
+const ERASE_STEP: f64 = 3.0;
 
 #[derive(Clone, Debug)]
 pub(super) enum EditOp {
@@ -130,6 +132,14 @@ pub(super) enum EditOp {
         at: DVec3,
         /// Where it was begun, on the plane.
         start: DVec3,
+    },
+    /// Offset of selected edges joined in one run (Drawing & Edit Polish
+    /// part 4): the chain, the cursor's distance from it when clicked, and
+    /// the distance now.
+    OffsetEdges {
+        chain: prism_ops::offset::Chain,
+        d0: f64,
+        d: f64,
     },
     Tape {
         start: DVec3,
@@ -387,6 +397,7 @@ impl Session {
                         self.dirty = true;
                     }
                 }
+                self.erase_between(s, view);
             }
             OFFSET => self.offset_hover(s, view),
             TAPE => self.tape_drag(),
@@ -431,6 +442,36 @@ impl Session {
         if over != self.over_closed_group {
             self.over_closed_group = over;
             self.dirty = true;
+        }
+    }
+
+    /// A fast drag of the Eraser jumps between mouse moves: the edges
+    /// under the line from the last position to this one go too
+    /// (Drawing & Edit Polish part 4).
+    fn erase_between(&mut self, s: DVec2, view: &View) {
+        let prev = self.erase_last.replace(s);
+        if !matches!(self.edit, Some(EditOp::Erase { .. })) {
+            self.erase_last = None;
+            return;
+        }
+        let Some(prev) = prev else { return };
+        let n = (prev.distance(s) / ERASE_STEP).ceil() as usize;
+        let mut found = BTreeSet::new();
+        for k in 1..n {
+            let q = prev.lerp(s, k as f64 / n as f64);
+            if let Some(Hit::Edge(e)) =
+                edge_pick(&self.scene, view, q, self.settings.aperture).map(|p| p.hit)
+            {
+                found.extend(self.work_model().curve_edges(e));
+            }
+        }
+        if let Some(EditOp::Erase { edges, .. }) = &mut self.edit {
+            let before = edges.len();
+            edges.extend(found);
+            if edges.len() != before {
+                self.overlay_dirty = true;
+                self.dirty = true;
+            }
         }
     }
 
@@ -975,6 +1016,7 @@ impl Session {
                     hide,
                     soften,
                 });
+                self.erase_last = Some(s);
                 self.overlay_dirty = true;
             }
             OFFSET => self.offset_press(s, n_clicks),

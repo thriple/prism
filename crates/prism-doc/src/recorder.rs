@@ -290,6 +290,7 @@ pub fn is_silent(c: &Command) -> bool {
         | C::SetPrecision { .. }
         | C::ChangeAxes { .. }
         | C::ChangeModelAxes { .. }
+        | C::ResizeModel { .. }
         | C::MakeGroup { .. }
         | C::MakeComponent { .. }
         | C::MakeUnique { .. }

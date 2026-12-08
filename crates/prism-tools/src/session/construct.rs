@@ -27,6 +27,12 @@ fn square_to(v: DVec3, along: DVec3) -> DVec3 {
     v - along * v.dot(along)
 }
 
+/// Said after a typed length resized the model.
+pub const TAPE_RESIZED: &str =
+    "The model was resized so the measured distance is the typed length · Undo puts it back";
+/// Said when a length is typed after measuring inside an open group.
+pub const TAPE_RESIZE_GROUP: &str = "Close the group to resize the model with the Tape Measure";
+
 impl Session {
     // ---------- guides ----------
 
@@ -101,6 +107,20 @@ impl Session {
     // ---------- Offset ----------
 
     pub(super) fn offset_hover(&mut self, s: DVec2, view: &View) {
+        if let Some(EditOp::OffsetEdges { chain, d0, d }) = &mut self.edit {
+            let Some(p) = plane_point(view, s, chain.points[0], chain.normal) else {
+                return;
+            };
+            let px = view.to_screen(p).map_or(0.0, |(_, z)| view.units_per_px(z));
+            let mut dd = chain.signed_distance(p) - *d0;
+            if dd.abs() < OFFSET_ZERO * px {
+                dd = 0.0;
+            }
+            *d = dd;
+            self.overlay_dirty = true;
+            self.dirty = true;
+            return;
+        }
         let units = self.step_units();
         if let Some(EditOp::Offset {
             face,
@@ -189,7 +209,31 @@ impl Session {
             self.finish_edit();
             return;
         }
+        if let Some(EditOp::OffsetEdges { .. }) = self.edit {
+            self.finish_edit();
+            return;
+        }
         let view = self.view();
+        // Selected edges and no faces: offset the edges as a chain.
+        if self.selection.faces.is_empty() && !self.selection.edges.is_empty() {
+            match offset::chain(self.work_model(), &self.selection.edges) {
+                Err(why) => {
+                    self.notice = Some(why);
+                    self.overlay_dirty = true;
+                    self.dirty = true;
+                }
+                Ok(chain) => {
+                    if let Some(p) = plane_point(&view, s, chain.points[0], chain.normal) {
+                        let d0 = chain.signed_distance(p);
+                        self.notice = None;
+                        self.edit = Some(EditOp::OffsetEdges { chain, d0, d: 0.0 });
+                        self.last_op = None;
+                        self.overlay_dirty = true;
+                    }
+                }
+            }
+            return;
+        }
         let (o, dir) = view.ray(s);
         let face = if self.selection.faces.len() == 1 {
             self.selection.faces.first().copied()
@@ -222,6 +266,22 @@ impl Session {
         });
         self.last_op = None;
         self.overlay_dirty = true;
+    }
+
+    /// The offset chain's new edges, one undo step.
+    fn commit_offset_edges(&mut self, chain: &offset::Chain, d: f64) {
+        let Some(pts) = chain.offset(d) else { return };
+        let k = pts.len();
+        let n = if chain.closed { k } else { k - 1 };
+        let commands = (0..n)
+            .map(|i| Command::Segment {
+                p: pts[i],
+                q: pts[(i + 1) % k],
+            })
+            .collect();
+        if self.run(Command::Batch { commands }) {
+            self.last_offset = Some(d.abs());
+        }
     }
 
     pub(super) fn commit_offset(&mut self, face: prism_topo::FaceId, d: f64) {
@@ -257,6 +317,7 @@ impl Session {
             return;
         }
         let along = (i.kind == Kind::OnEdge).then_some(i.edge_dir).flatten();
+        self.tape_resize = None;
         self.edit = Some(EditOp::Tape {
             start: i.point,
             along,
@@ -337,6 +398,12 @@ impl Session {
     /// Commit an Offset, Tape Measure or Protractor step. Returns false if
     /// `e` is not one of them.
     pub(super) fn finish_construct(&mut self, e: &EditOp) -> bool {
+        if let EditOp::OffsetEdges { chain, d, .. } = e {
+            if d.abs() > self.scene.tol.dist {
+                self.commit_offset_edges(chain, *d);
+            }
+            return true;
+        }
         match *e {
             EditOp::Offset { face, d, .. } => {
                 if d.abs() > self.scene.tol.dist {
@@ -350,6 +417,9 @@ impl Session {
                 if v.length() > self.scene.tol.dist {
                     self.last_tape = Some(v.length());
                 }
+                // Point to point: typing a length next resizes the model.
+                self.tape_resize =
+                    (along.is_none() && v.length() > self.scene.tol.dist).then_some(v.length());
                 if !self.measure_only
                     && let Some(g) = Self::tape_guide(start, end, along)
                     && self.run(Command::AddGuide { guide: g })
@@ -384,6 +454,14 @@ impl Session {
     /// step. None if `e` is not one of them.
     pub(super) fn construct_enter(&mut self, e: &EditOp, text: &str) -> Option<()> {
         let nf = self.number;
+        if let EditOp::OffsetEdges { chain, d, .. } = e {
+            if let Some(v) = nf.length(text) {
+                self.edit = None;
+                let sign = if *d < 0.0 { -1.0 } else { 1.0 };
+                self.commit_offset_edges(chain, sign * v);
+            }
+            return Some(());
+        }
         match *e {
             EditOp::Offset { face, d, .. } => {
                 if let Some(v) = nf.length(text) {
@@ -424,6 +502,49 @@ impl Session {
         Some(())
     }
 
+    /// A length typed right after measuring from a point to a point with
+    /// the Tape Measure resizes the model so that distance is the length,
+    /// as in SketchUp (Drawing & Edit Polish part 4). Only at the top
+    /// level. True if the text was taken.
+    pub(super) fn tape_resize_enter(&mut self, text: &str) -> bool {
+        let Some(measured) = self
+            .tape_resize
+            .filter(|_| self.tool == TAPE && self.edit.is_none())
+        else {
+            return false;
+        };
+        let Some(v) = self.number.length(text).map(f64::abs) else {
+            return false;
+        };
+        if !self.ctx.is_empty() {
+            self.notice = Some(TAPE_RESIZE_GROUP);
+            self.overlay_dirty = true;
+            self.dirty = true;
+            return true;
+        }
+        if v <= self.scene.tol.dist {
+            return true;
+        }
+        // The guide point the measurement left goes first.
+        if matches!(
+            self.last_op,
+            Some(LastOp::Edit(EditOp::Tape { along: None, .. }))
+        ) && self.doc.undo()
+        {
+            self.model_changed();
+        }
+        self.last_op = None;
+        self.tape_resize = None;
+        if self.run(Command::ResizeModel {
+            factor: v / measured,
+        }) {
+            self.notice = Some(TAPE_RESIZED);
+        }
+        self.overlay_dirty = true;
+        self.dirty = true;
+        true
+    }
+
     /// Typing right after a tape guide or protractor guide: make it again
     /// at the new distance or angle. None if the last step was not one.
     pub(super) fn construct_retype(&mut self, e: &EditOp, text: &str) -> Option<()> {
@@ -458,7 +579,9 @@ impl Session {
     pub(super) fn construct_measurement(&self) -> Option<(&'static str, String)> {
         let nf = &self.number;
         Some(match (&self.edit, &self.last_op) {
-            (Some(EditOp::Offset { d, .. }), _) => ("Distance", nf.show(*d)),
+            (Some(EditOp::Offset { d, .. } | EditOp::OffsetEdges { d, .. }), _) => {
+                ("Distance", nf.show(*d))
+            }
             (None, Some(LastOp::Offset { d, .. })) => ("Distance", nf.show(*d)),
             (
                 Some(EditOp::Tape {
@@ -506,7 +629,7 @@ impl Session {
                 "Move to offset (inside shrinks, outside grows) · click to finish · type a distance + Enter · Esc cancels"
             }
             (OFFSET, None) => {
-                "Click a face to offset its outline · double-click repeats the last distance"
+                "Click a face to offset its outline, or select edges joined in one run and click · double-click repeats the last distance"
             }
             (TAPE, Some(_)) if self.measure_only => {
                 "Measuring only (Ctrl makes guides) · click to finish · type a length + Enter"
@@ -540,6 +663,27 @@ impl Session {
                     text: self.number.show(*d),
                     color: fb.pill,
                 });
+            }
+            Some(EditOp::OffsetEdges { chain, d, .. }) => {
+                if let Some(pts) = chain.offset(*d) {
+                    let k = pts.len();
+                    let n = if chain.closed { k } else { k - 1 };
+                    for i in 0..n {
+                        o.lines.push(Line {
+                            a: pts[i],
+                            b: pts[(i + 1) % k],
+                            color: fb.rubber_band,
+                            width: 1.6,
+                            dash: [0.0, 0.0],
+                        });
+                    }
+                    o.labels.push(Label {
+                        at: pts[0],
+                        offset: [14.0, -16.0],
+                        text: self.number.show(*d),
+                        color: fb.pill,
+                    });
+                }
             }
             Some(EditOp::Tape {
                 start, end, along, ..

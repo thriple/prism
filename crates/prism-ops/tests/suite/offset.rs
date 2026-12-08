@@ -349,3 +349,41 @@ fn a_bite_out_of_a_square_offsets_to_a_bigger_bite() {
     });
     ok(&m);
 }
+
+/// Offset of an edge chain (Drawing & Edit Polish part 4): an L of two
+/// lines moves to one side with a mitred corner; one straight run, a
+/// branch or an arc is refused.
+#[test]
+fn an_edge_chain_offsets_with_a_mitred_corner() {
+    let mut m = Model::new();
+    let a = DVec3::new(0.0, 0.0, 0.0);
+    let b = DVec3::new(4.0, 0.0, 0.0);
+    let c = DVec3::new(4.0, 3.0, 0.0);
+    prism_ops::add_segment(&mut m, a, b);
+    prism_ops::add_segment(&mut m, b, c);
+    let all: std::collections::BTreeSet<_> = m.edges().map(|(id, _)| id).collect();
+    let ch = offset::chain(&m, &all).expect("an L");
+    assert!(!ch.closed);
+    // Inside the L's turn is +1 for one of the two orders it may come in.
+    let inside = ch.signed_distance(DVec3::new(3.0, 1.0, 0.0)).signum();
+    let out = ch.offset(inside * 1.0).expect("offset");
+    let want = [
+        DVec3::new(0.0, 1.0, 0.0),
+        DVec3::new(3.0, 1.0, 0.0),
+        DVec3::new(3.0, 3.0, 0.0),
+    ];
+    for w in want {
+        assert!(out.iter().any(|p| p.distance(w) < 1e-12), "{w} in {out:?}");
+    }
+    assert!((ch.signed_distance(DVec3::new(3.0, 1.0, 0.0)).abs() - 1.0).abs() < 1e-12);
+    // One straight run has no side.
+    let mut s = Model::new();
+    prism_ops::add_segment(&mut s, a, b);
+    prism_ops::add_segment(&mut s, b, DVec3::new(8.0, 0.0, 0.0));
+    let all: std::collections::BTreeSet<_> = s.edges().map(|(id, _)| id).collect();
+    assert_eq!(offset::chain(&s, &all), Err(offset::CHAIN_FLAT));
+    // A branch.
+    prism_ops::add_segment(&mut m, b, DVec3::new(4.0, -3.0, 0.0));
+    let all: std::collections::BTreeSet<_> = m.edges().map(|(id, _)| id).collect();
+    assert_eq!(offset::chain(&m, &all), Err(offset::CHAIN_ONE_RUN));
+}

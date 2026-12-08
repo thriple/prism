@@ -3128,6 +3128,50 @@ impl Assembly {
         true
     }
 
+    /// Resize the whole model `k` times larger about the world origin
+    /// (the Tape Measure's typed length, Drawing & Edit Polish part 4):
+    /// every definition's geometry, where each group sits (its turn kept,
+    /// so groups are not left scaled), planes, dimensions and joints (a
+    /// Slide's limits are distances). False for a factor that is not a
+    /// usable size, or 1.
+    pub fn resize_model(&mut self, k: f64) -> bool {
+        if !k.is_finite() || k <= 0.0 || k == 1.0 {
+            return false;
+        }
+        let s = DAffine3::from_scale(DVec3::splat(k));
+        let ids: Vec<DefId> = self.defs.keys().copied().collect();
+        for id in ids {
+            if let Some(d) = self.def_mut(id) {
+                transform::affine(&mut d.model, &s);
+                for inst in d.instances.values_mut() {
+                    inst.transform.translation *= k;
+                }
+            }
+        }
+        for sec in self.sections.values_mut() {
+            sec.origin *= k;
+        }
+        for p in self.work_planes.values_mut() {
+            p.origin *= k;
+        }
+        for d in self.dimensions.values_mut() {
+            d.a *= k;
+            d.b *= k;
+            d.offset *= k;
+        }
+        for j in self.joints.values_mut() {
+            j.axis_origin *= k;
+            if let Some(z) = &mut j.zero {
+                z.translation *= k;
+            }
+            if j.kind == JointKind::Slide {
+                j.min = j.min.map(|v| v * k);
+                j.max = j.max.map(|v| v * k);
+            }
+        }
+        true
+    }
+
     /// Reset Axes (brief 36): the axes for instance `i` that are square
     /// with its parent's again, origin at the low corner of the contents.
     /// A group scaled unevenly keeps its directions (only the origin
