@@ -1,3 +1,5 @@
+**New: smarter typing in the measurement box.** Type sums anywhere a length goes (`1m+20cm`, `2*25.4mm`). A number with no unit is in the document's unit. Type `[x, y, z]` to put a line's point (or Move's start point) at a place, or `<dx, dy, dz>` for how far to go. While drawing lines, type a new length before moving the mouse to change the segment you just typed.
+
 **New: 45° hints for the Line tool.** While drawing a line, wake an edge (hover it a moment) and the line snaps at 45° to it, either way.
 
 **New: rotate grips in Move.** With Move, hover a selected group or component: plus marks appear on the side under the cursor. Hover one and the protractor shows; click it to turn the part about its centre, with Rotate's usual snapping and typed angle.

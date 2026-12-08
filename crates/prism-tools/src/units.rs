@@ -67,8 +67,26 @@ impl NumberFormat {
         Some(whole + num / den)
     }
 
-    /// A length in metres.
+    /// A length in metres: one value with or without a unit (a bare number
+    /// is in the document's unit), or a sum of them (`expression`).
     pub fn length(&self, s: &str) -> Option<f64> {
+        self.expression(s)
+    }
+
+    /// One value, in metres. A bare number is in the document's unit
+    /// (Drawing & Edit Polish part 2; inches for feet and inches).
+    fn plain(&self, s: &str) -> Option<f64> {
+        let v = self.as_typed(s)?;
+        Some(if Self::has_unit(s) {
+            v
+        } else {
+            v * self.units.length.metres()
+        })
+    }
+
+    /// One value, in metres where it has a unit, and as typed where it is
+    /// a bare number.
+    fn as_typed(&self, s: &str) -> Option<f64> {
         // Inches with a fraction keep their space: 2' 6 1/2" or 6 1/2".
         let low = s.trim().to_lowercase();
         if low.contains('/') {
@@ -135,11 +153,17 @@ impl NumberFormat {
         self.number(&s)
     }
 
+    /// Whether a value carries a unit (bare numbers do not).
+    fn has_unit(t: &str) -> bool {
+        t.chars()
+            .any(|c| c.is_alphabetic() || c == '"' || c == '\'' || c == '/')
+    }
+
     /// A length, or a sum, difference, product or quotient of them with
     /// brackets: `2*25.4mm`, `(1m+20cm)/2`. A plain number may multiply or
     /// divide a length; two lengths may not be multiplied.
     pub fn expression(&self, s: &str) -> Option<f64> {
-        if let Some(v) = self.length(s) {
+        if let Some(v) = self.plain(s) {
             return Some(v);
         }
         let mut tokens: Vec<String> = Vec::new();
@@ -169,23 +193,40 @@ impl NumberFormat {
         }
         flush(&mut word, &mut tokens);
         let mut at = 0;
-        let (v, _) = self.sum(&tokens, &mut at)?;
+        let (v, unit) = self.sum(&tokens, &mut at)?;
+        // A bare result is in the document's unit.
+        let v = if unit {
+            v
+        } else {
+            v * self.units.length.metres()
+        };
         (at == tokens.len() && v.is_finite()).then_some(v)
     }
 
-    /// An operand's value, and whether it carried a unit.
+    /// An operand's value, and whether it carried a unit. A bare number is
+    /// kept as typed: it may be a factor.
     fn operand(&self, t: &str) -> Option<(f64, bool)> {
-        let unit = t
-            .chars()
-            .any(|c| c.is_alphabetic() || c == '"' || c == '\'');
-        Some((self.length(t)?, unit))
+        let unit = Self::has_unit(t);
+        let v = if unit {
+            self.plain(t)?
+        } else {
+            self.as_typed(t)?
+        };
+        Some((v, unit))
     }
 
     fn sum(&self, t: &[String], at: &mut usize) -> Option<(f64, bool)> {
         let (mut v, mut unit) = self.product(t, at)?;
         while let Some(op) = t.get(*at).filter(|o| *o == "+" || *o == "-") {
             *at += 1;
-            let (w, u) = self.product(t, at)?;
+            let (mut w, u) = self.product(t, at)?;
+            // A bare number added to a length is in the document's unit.
+            let k = self.units.length.metres();
+            if unit && !u {
+                w *= k;
+            } else if u && !unit {
+                v *= k;
+            }
             v = if op == "+" { v + w } else { v - w };
             unit |= u;
         }
@@ -245,6 +286,24 @@ impl NumberFormat {
             return None;
         }
         Some((a, b))
+    }
+
+    /// A point typed as `[x, y, z]` (where it is) or `<dx, dy, dz>` (how
+    /// far from the start), each value a length. Returns the point and
+    /// whether it is relative.
+    pub fn point(&self, s: &str) -> Option<([f64; 3], bool)> {
+        let s = s.trim();
+        let (inner, relative) = if let Some(t) = s.strip_prefix('[') {
+            (t.strip_suffix(']')?, false)
+        } else {
+            (s.strip_prefix('<')?.strip_suffix('>')?, true)
+        };
+        let v: Vec<f64> = inner
+            .split(|c| self.is_separator(c))
+            .map(|t| self.length(t))
+            .collect::<Option<_>>()?;
+        let [x, y, z] = v[..] else { return None };
+        Some(([x, y, z], relative))
     }
 
     fn fixed(&self, v: f64) -> String {
@@ -371,6 +430,55 @@ mod tests {
 
     fn close(a: Option<f64>, b: f64) -> bool {
         a.is_some_and(|a| (a - b).abs() < 1e-12)
+    }
+
+    /// Drawing & Edit Polish part 2: a bare number is in the document's
+    /// unit, alone, in a sum and as the result of one; a factor stays a
+    /// factor.
+    #[test]
+    fn bare_numbers_are_in_the_documents_unit() {
+        let mm = NumberFormat {
+            units: DisplayUnits {
+                length: LengthUnit::Millimetres,
+                decimals: 1,
+            },
+            ..DOT
+        };
+        assert!(close(mm.length("25"), 0.025));
+        assert!(close(mm.length("25 + 1cm"), 0.035));
+        assert!(close(mm.length("1cm - 5"), 0.005));
+        assert!(close(mm.length("2*25.4mm"), 0.0508));
+        assert!(close(mm.length("(10+20)/2"), 0.015));
+        assert!(close(mm.length("1m"), 1.0));
+        let inches = NumberFormat {
+            units: DisplayUnits {
+                length: LengthUnit::FeetInches,
+                decimals: 2,
+            },
+            ..DOT
+        };
+        assert!(close(inches.length("6"), 6.0 * 0.0254));
+        assert!(close(inches.length("2'6\""), 0.762));
+        // Every length field takes a sum.
+        assert!(close(DOT.length("1+0.5"), 1.5));
+        assert_eq!(DOT.lengths("1+1,2*3"), Some((2.0, Some(6.0))));
+    }
+
+    #[test]
+    fn typed_points() {
+        let mm = NumberFormat {
+            units: DisplayUnits {
+                length: LengthUnit::Millimetres,
+                decimals: 1,
+            },
+            ..DOT
+        };
+        assert_eq!(mm.point("[10, 20, 0]"), Some(([0.01, 0.02, 0.0], false)));
+        assert_eq!(mm.point("<1m;0;-5>"), Some(([1.0, 0.0, -0.005], true)));
+        assert_eq!(mm.point(" [1+1, 0, 0] "), Some(([0.002, 0.0, 0.0], false)));
+        for bad in ["[1,2]", "<1,2,3", "1,2,3", "[1,2,3,4]", "[a,b,c]"] {
+            assert_eq!(mm.point(bad), None, "{bad:?}");
+        }
     }
 
     #[test]

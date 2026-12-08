@@ -745,6 +745,9 @@ pub struct Session {
     /// Move's rotate grips on the face of the selection's box under the
     /// cursor (Drawing & Edit Polish part 1).
     turn_grips: Option<grips::TurnGrips>,
+    /// A line segment was just typed and the mouse has not moved since:
+    /// typing again changes it (Drawing & Edit Polish part 2).
+    line_typed: bool,
     scale_centre: bool,
     shape_radius: Option<f64>,
     /// The circle or polygon just drawn, its radius, and the document's
@@ -1107,6 +1110,7 @@ impl Session {
             follow_perimeter: false,
             scale_grip: None,
             turn_grips: None,
+            line_typed: false,
             scale_centre: false,
             shape_radius: None,
             last_shape: None,
@@ -2816,6 +2820,9 @@ impl Session {
         }
         self.wheel_handle_hover(s);
         let last = self.cursor.replace(s);
+        if last != Some(s) {
+            self.line_typed = false;
+        }
         // The New Loop label follows the cursor.
         let armed = (self.tool == PUSH && self.alt_loop)
             || (matches!(self.tool.as_str(), MOVE | ROTATE) && self.ctrl_copy);
@@ -3176,6 +3183,7 @@ impl Session {
     }
 
     fn line_press(&mut self, s: DVec2) {
+        self.line_typed = false;
         self.update_hover(s);
         let Some(i) = self.inference.clone() else {
             return;
@@ -3365,12 +3373,50 @@ impl Session {
         {
             return;
         }
+        let nf = self.number;
+        // A typed point: `[x,y,z]` where the line goes, `<dx,dy,dz>` how far.
+        if self.tool == LINE
+            && let Some((p, relative)) = nf.point(&text)
+        {
+            let p = DVec3::from_array(p);
+            match self.line_start {
+                Some(start) => {
+                    let end = if relative { start + p } else { p };
+                    if end.distance(start) > self.scene.tol.dist {
+                        self.commit_line(start, end);
+                        self.line_typed = true;
+                    }
+                }
+                // The first point: where it is (relative means nothing yet).
+                None if !relative => {
+                    self.line_typed = false;
+                    self.line_start = Some(p);
+                    self.last_op = None;
+                    self.overlay_dirty = true;
+                }
+                None => {}
+            }
+            self.refresh();
+            return;
+        }
         if !text.is_empty() && self.edit_retype(&text) {
             return;
         }
-        let nf = self.number;
         if let (Some(start), LINE) = (self.line_start, self.tool.as_str()) {
             let Some(v) = nf.length(&text) else { return };
+            // Typed again before the mouse moves: the segment just typed
+            // changes, as in SketchUp (Drawing & Edit Polish part 2).
+            if self.line_typed
+                && let Some(LastOp::Line { from, dir, .. }) = self.last_op.clone()
+            {
+                if self.doc.undo() {
+                    self.model_changed();
+                }
+                self.commit_line(from, from + dir * v);
+                self.line_typed = true;
+                self.refresh();
+                return;
+            }
             let mut dir = self
                 .inference
                 .as_ref()
@@ -3385,6 +3431,7 @@ impl Session {
                 dir = DVec3::X;
             }
             self.commit_line(start, start + dir * v);
+            self.line_typed = true;
             self.refresh();
             return;
         }

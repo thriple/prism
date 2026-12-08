@@ -1,6 +1,6 @@
 # Brief 64: Drawing & Edit Polish
 
-Status: **started** (2026-12-08, owner: "Go ahead with the Drawing & Edit Polish items"). Part 1 is the owner's two requests of 2026-12-07; the defaults below stand until the owner says otherwise. Kept small (owner, 2026-12-06: "keep that chunk simple and easy"). Four parts, each a release.
+Status: **started**; parts 1 and 2 built (2026-12-08, NOTES). Started 2026-12-08 (owner: "Go ahead with the Drawing & Edit Polish items"). Part 1 is the owner's two requests of 2026-12-07; the defaults below stand until the owner says otherwise. Kept small (owner, 2026-12-06: "keep that chunk simple and easy"). Four parts, each a release.
 
 Read first: PLAN row "Drawing & Edit Polish"; `crates/prism-infer/src/lib.rs` (guides, woken points); `crates/prism-tools/src/session/edit.rs` (Move, Rotate, the protractor); `crates/prism-tools/src/session/scalebox.rs` (the box round the selection).
 

@@ -5872,3 +5872,12 @@ The owner found the 89 cases too many and many alike, so step 5's review was mad
 - Geometry rules (DECISIONS #42/#43) unchanged: the grips start the existing Rotate.
 - **Left over:** the grips sit on the world-aligned box, not the group's own axes, so on a turned group they are on its outer box (SketchUp uses the group's own box).
 - **Owner, 2026-12-08:** guides (pick, delete, carry along) dropped from the chunk; a Soften Edges window with an angle slider added as part 3 (brief 64). The Eraser's keys stay as SketchUp's: Ctrl softens, Ctrl+Shift un-softens, Shift hides.
+
+## Drawing & Edit Polish part 2: the measurement box (brief 64, 2026-12-08)
+
+- **Sums everywhere:** `NumberFormat::length` is now `expression`, so every length typed anywhere (the measurement box, Entity Info, the side cards) takes `+ - * /` and brackets: `1m+20cm`, `2*25.4mm`, `(10+20)/2`.
+- **A bare number is in the document's unit** (File > Document Settings; inches for feet and inches), not always metres. In a sum, a bare number added to a length is in that unit too; one that multiplies or divides is a factor. Documents in metres (the default) see no change. This replaces the note under Inspector & Features that a bare number is metres.
+- **Typed points** (`NumberFormat::point`): `[x, y, z]` is where, `<dx, dy, dz>` is how far from the start, each value a length (so sums and units work), separated as two values are (DECISIONS #5). The Line tool takes both (a first point only as `[...]`), and Move takes both while moving. Coordinates are the ones the tool works in: inside an open group, the group's own.
+- **Retyping while a line chains:** typing again before the mouse moves changes the segment just typed (undo and redraw), and the chain goes on from its new end; once the mouse moves, typing draws the next segment, as before. After the line stops, the old retype of the last line still works.
+- **Left over:** Rotate and the Protractor read degrees with their own parser, so no sums there; `[x,y,z]` is not taken by Rectangle, Circle or the other drawing tools yet.
+

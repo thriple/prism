@@ -1442,8 +1442,22 @@ impl Session {
                 self.commit_push(face, sign * v, new_loop);
             }
             EditOp::Move {
-                mut delta, joint, ..
+                mut delta,
+                joint,
+                from,
+                ..
             } => {
+                // A typed point: where the start point goes, or how far.
+                if let Some((p, relative)) = nf.point(text) {
+                    let p = DVec3::from_array(p);
+                    let d = if relative { p } else { p - from };
+                    let d = self.joint_clamp_delta(joint, d);
+                    if let Some(EditOp::Move { delta, .. }) = &mut self.edit {
+                        *delta = d;
+                    }
+                    self.finish_edit();
+                    return true;
+                }
                 let Some(v) = nf.length(text) else {
                     return true;
                 };

@@ -13263,3 +13263,69 @@ fn the_line_tool_offers_45_degrees_from_a_woken_edge() {
         d.send(Input::Key { key: Key::Escape });
     }
 }
+
+/// Drawing & Edit Polish part 2: points typed into the Line tool.
+#[test]
+fn the_line_tool_takes_typed_points() {
+    let mut d = Driver::empty();
+    d.tool(LINE);
+    d.typed("[1, 1, 0]");
+    d.typed("<2, 0, 0>");
+    d.typed("[3, 4, 0]");
+    let m = d.s.model();
+    for p in [(1.0, 1.0), (3.0, 1.0), (3.0, 4.0)] {
+        assert!(
+            prism_ops::vertex_at(m, DVec3::new(p.0, p.1, 0.0)).is_some(),
+            "{p:?}"
+        );
+    }
+    assert_eq!(m.edge_count(), 2);
+}
+
+/// Typing again before the mouse moves changes the segment just typed;
+/// after it moves, typing draws the next one. A bare number is in the
+/// document's unit, and a sum works.
+#[test]
+fn a_typed_segment_is_retyped_until_the_mouse_moves() {
+    let mut d = Driver::empty();
+    d.s.set_units(prism_math::DisplayUnits {
+        length: prism_math::LengthUnit::Millimetres,
+        decimals: 1,
+    });
+    d.tool(LINE);
+    d.click(DVec3::new(0.0, 0.0, 0.0));
+    d.hover(DVec3::new(2.0, 0.0, 0.0));
+    d.typed("2000");
+    d.typed("1000 + 500");
+    let m = d.s.model();
+    assert_eq!(m.edge_count(), 1, "changed, not added");
+    assert!(prism_ops::vertex_at(m, DVec3::new(1.5, 0.0, 0.0)).is_some());
+    assert!(prism_ops::vertex_at(m, DVec3::new(2.0, 0.0, 0.0)).is_none());
+    // The chain goes on from the new end.
+    d.hover(DVec3::new(1.5, 2.0, 0.0));
+    d.typed("1m");
+    let m = d.s.model();
+    assert_eq!(m.edge_count(), 2);
+    assert!(prism_ops::vertex_at(m, DVec3::new(1.5, 1.0, 0.0)).is_some());
+}
+
+/// A point typed while moving: where the start point goes.
+#[test]
+fn move_takes_a_typed_point() {
+    let mut d = Driver::empty();
+    rect_on_ground(&mut d, 0.0, 0.0, 1.0, 1.0);
+    d.tool(SELECT);
+    act(&mut d, "edit.selall");
+    d.tool(MOVE);
+    d.click(DVec3::new(0.0, 0.0, 0.0));
+    d.hover(DVec3::new(2.0, 0.0, 0.0));
+    d.typed("[5, 5, 0]");
+    let m = d.s.model();
+    assert!(prism_ops::vertex_at(m, DVec3::new(5.0, 5.0, 0.0)).is_some());
+    assert!(prism_ops::vertex_at(m, DVec3::new(6.0, 6.0, 0.0)).is_some());
+    // And how far.
+    d.click(DVec3::new(5.0, 5.0, 0.0));
+    d.hover(DVec3::new(6.0, 5.0, 0.0));
+    d.typed("<0, 0, 2>");
+    assert!(prism_ops::vertex_at(d.s.model(), DVec3::new(5.0, 5.0, 2.0)).is_some());
+}
