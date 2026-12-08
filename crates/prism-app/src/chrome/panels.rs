@@ -1103,6 +1103,7 @@ fn view(
                 v.hidden_lines = HIDDEN_LINES[h.min(2)];
             }
             lighting(ui, &mut v);
+            ground_and_sky(ui, &mut v);
         },
     );
     if v != data.view {
@@ -1220,6 +1221,42 @@ fn caption(ui: &mut Ui, text: String) {
 }
 
 /// View Settings' Lighting section (part 2): the sun and shadows.
+/// Ground and sky (PLAN 1.14; View & Materials Polish part 4): the
+/// colours, how much the ground hides, and distance fog.
+fn ground_and_sky(ui: &mut Ui, v: &mut prism_view::ViewStyle) {
+    use prism_ui::widgets::{SoftSlider, SoftToggle};
+    ui.add_space(size::MENU_PAD);
+    ui.label(RichText::new("Ground and sky").color(color::MUTED));
+    ui.horizontal_wrapped(|ui| {
+        for (name, c) in [
+            ("Sky", &mut v.sky_colour),
+            ("Horizon", &mut v.horizon_colour),
+            ("Ground", &mut v.ground_colour),
+        ] {
+            ui.label(name);
+            egui::widgets::color_picker::color_edit_button_srgb(ui, c);
+        }
+    });
+    // Whole percents, written back only when the slider moves.
+    let percent = |ui: &mut Ui, text: &str, value: &mut f32| {
+        caption(ui, format!("{text} {:.0} %", *value * 100.0));
+        let mut x = *value * 100.0;
+        if ui.add(SoftSlider::new(&mut x, 0.0..=100.0, "")).changed() {
+            *value = x.round() / 100.0;
+        }
+    };
+    percent(ui, "Ground opacity", &mut v.ground_opacity);
+    ui.add(SoftToggle::new(
+        &mut v.ground_below,
+        "Show ground from below",
+    ));
+    ui.add(SoftToggle::new(&mut v.fog, "Fog"));
+    if v.fog {
+        percent(ui, "Fog start", &mut v.fog_start);
+        percent(ui, "Fog end", &mut v.fog_end);
+    }
+}
+
 fn lighting(ui: &mut Ui, v: &mut prism_view::ViewStyle) {
     use prism_ui::widgets::{SoftSlider, SoftToggle};
     ui.add_space(size::MENU_PAD);

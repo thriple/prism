@@ -36,6 +36,9 @@ struct Globals {
     shadow_map: vec4<f32>,
     // the view direction xyz; w: 1 for a parallel projection
     look: vec4<f32>,
+    // ground opacity, ground shown from below (1 or 0), fog start and
+    // end along the view (equal when there is no fog)
+    veil: vec4<f32>,
 };
 
 // The direction from a point (relative to the eye) toward the viewer.
@@ -103,13 +106,36 @@ fn sky_color(y: f32) -> vec4<f32> {
     return mix(g.sky_top, g.sky_horizon, t);
 }
 
-@fragment
-fn bg_fs(in: BgOut) -> @location(0) vec4<f32> {
-    let y = in.pos.y;
+fn background(y: f32) -> vec4<f32> {
     if (y < g.viewport.w) {
         return sky_color(y);
     }
     return ground_color(y);
+}
+
+// The ground and fog over a colour at r (relative to the eye), drawn at
+// pixel row y (View & Materials Polish part 4). A point on the far side
+// of the ground from the eye shows through it by the ground's opacity;
+// from below, only when the ground is shown from below. Fog fades toward
+// the background with distance along the view.
+fn veiled(c: vec3<f32>, r: vec3<f32>, y: f32) -> vec3<f32> {
+    var o = c;
+    let eye_z = g.eye_hi.z + g.eye_lo.z;
+    let z = r.z + eye_z;
+    if (g.veil.x > 0.0 && z * eye_z < 0.0 && abs(z) > 1e-5 * abs(eye_z)
+        && (eye_z > 0.0 || g.veil.y > 0.5)) {
+        o = mix(o, ground_color(y).rgb, g.veil.x);
+    }
+    if (g.veil.w > g.veil.z) {
+        let f = smoothstep(g.veil.z, g.veil.w, dot(r, g.look.xyz));
+        o = mix(o, background(y).rgb, f);
+    }
+    return o;
+}
+
+@fragment
+fn bg_fs(in: BgOut) -> @location(0) vec4<f32> {
+    return background(in.pos.y);
 }
 
 // ---------- faces ----------
@@ -253,6 +279,7 @@ fn face_color(in: FaceOut, front: bool) -> vec4<f32> {
     if (in.faded != 0u) {
         c = mix(c, vec3<f32>(1.0, 1.0, 1.0), 0.6);
     }
+    c = veiled(c, in.r, in.pos.y);
     // Alpha is 1 except in X-ray, whose pipeline blends.
     return vec4<f32>(c, base.a);
 }
@@ -630,7 +657,12 @@ fn line_fs(in: LineOut) -> @location(0) vec4<f32> {
     if (d.color.a > 0.0) {
         color = vec4<f32>(d.color.rgb, color.a);
     }
-    return vec4<f32>(color.rgb, color.a * cover * d.mode.y);
+    var rgb = color.rgb;
+    if ((in.flags & NO_TEST) == 0u) {
+        let r = mix(in.ra, in.rb, clamp(along / max(len, 1e-6), 0.0, 1.0));
+        rgb = veiled(rgb, r, in.pos.y);
+    }
+    return vec4<f32>(rgb, color.a * cover * d.mode.y);
 }
 
 // Glyphs (feel test `glyph(`): a coloured shape with a white outline.

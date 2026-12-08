@@ -70,6 +70,9 @@ struct Globals {
     shadow_map: [f32; 4],
     /// The view direction; w is 1 for a parallel projection.
     look: [f32; 4],
+    /// Ground opacity (0 for none), ground shown from below (1 or 0), and
+    /// where fog starts and is complete along the view (both 0 for none).
+    veil: [f32; 4],
 }
 
 /// The sun's shadow map, in texels each way.
@@ -2234,6 +2237,26 @@ impl Renderer {
             .bounds
             .filter(|_| s.face_shadows && s.faces != FaceDraw::None)
             .map(|(lo, hi)| sun_view_proj(DVec3::from_array(s.light), lo, hi, view.eye));
+        // Fog runs over the model's own depth from the eye (PLAN 1.14).
+        let fog = match (s.fog, f.bounds) {
+            (Some([a, b]), Some((lo, hi))) => {
+                let (mut dn, mut df) = (f64::MAX, f64::MIN);
+                for i in 0..8 {
+                    let p = DVec3::new(
+                        if i & 1 == 0 { lo.x } else { hi.x },
+                        if i & 2 == 0 { lo.y } else { hi.y },
+                        if i & 4 == 0 { lo.z } else { hi.z },
+                    );
+                    let d = (p - view.eye).dot(view.f);
+                    dn = dn.min(d);
+                    df = df.max(d);
+                }
+                let dn = dn.max(0.0);
+                let at = |t: f32| (dn + f64::from(t) * (df - dn)) as f32;
+                (at(a), at(b).max(at(a) + 1e-6))
+            }
+            _ => (0.0, 0.0),
+        };
         let globals = Globals {
             view_proj: vp.to_cols_array_2d(),
             eye_hi: [eye_hi[0], eye_hi[1], eye_hi[2], 0.0],
@@ -2275,6 +2298,12 @@ impl Renderer {
                 view.f.y as f32,
                 view.f.z as f32,
                 if view.parallel.is_some() { 1.0 } else { 0.0 },
+            ],
+            veil: [
+                if s.show_ground { s.ground_opacity } else { 0.0 },
+                if s.ground_below { 1.0 } else { 0.0 },
+                fog.0,
+                fog.1,
             ],
         };
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));

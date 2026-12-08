@@ -5925,3 +5925,10 @@ The owner found the 89 cases too many and many alike, so step 5's review was mad
 - The two extra targets (10 bytes a pixel) are made with the viewport's other targets.
 - Test: GPU `accurate_xray_blends_crossing_faces_alike_on_both_sides` (an X of two panels seen square on mirrors itself in Accurate; Fast does not).
 - **Not checked:** the web build on a WebGL2-only browser (half-float targets need `EXT_color_buffer_float`); WebGPU browsers support them.
+
+## View & Materials Polish part 4: fog and ground (brief 65, 2026-12-08)
+
+- **View Settings > Ground and sky** (PLAN 1.14): sky, horizon and ground colours; ground opacity; show ground from below; fog with start and end. All saved per style (`ViewStyle` fields, `#[serde(default)]`, so older files read with them off). The ground's darker bottom is worked out from its colour (×0.93), within a shade of the old fixed colour.
+- **How it is drawn** (`viewport.wgsl`, `veiled`): there is still no ground plane drawn as geometry. A face or line point on the other side of z = 0 from the eye is mixed toward the ground's colour at that pixel by the opacity; from below only when "from below" is on. Fog mixes toward the background (sky or ground at that row) with a smoothstep over distance along the view. Start and end are shares of the model's depth from the eye (0 its nearest point, 1 its farthest), turned into distances each frame from the model's bounds, so fog needs no unit and fits any model size. Lines use the point along them (approximate on screen under perspective; fine for a fade).
+- Tests: `ground_and_fog_reach_the_drawing_style`; GPU `an_opaque_ground_hides_the_far_side`, `fog_fades_far_faces` (both fail with the shader logic taken out).
+- **Not covered:** the ground shadow and grid are not veiled (they lie on the ground); points (vertex dots) are not fogged. **Not checked by eye:** the new panel section (no display here).

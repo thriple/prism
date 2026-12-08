@@ -1703,3 +1703,150 @@ fn accurate_xray_blends_crossing_faces_alike_on_both_sides() {
         "Accurate: {accurate} pixels unlike their mirror"
     );
 }
+
+/// A one-colour model of flat quads, each facing toward `toward`.
+fn quads(quads: &[[DVec3; 4]], toward: DVec3) -> Model {
+    use prism_geom::Surface;
+    use prism_math::{Plane, newell};
+    use prism_topo::Face;
+    let mut m = Model::new();
+    for q in quads {
+        let mut pts = q.to_vec();
+        let c = pts.iter().copied().sum::<DVec3>() / 4.0;
+        if newell(&pts).dot(toward - c) < 0.0 {
+            pts.reverse();
+        }
+        let v: Vec<_> = pts.iter().map(|p| m.add_vertex(*p)).collect();
+        for k in 0..4 {
+            m.add_edge(v[k], v[(k + 1) % 4]);
+        }
+        m.add_face(Face::new(
+            v,
+            vec![],
+            Surface::Plane(Plane::new(pts[0], newell(&pts))),
+        ));
+    }
+    m
+}
+
+/// A flat red look, so the faces are easy to count.
+fn red_look(vs: prism_view::view_style::ViewStyle) -> Style {
+    let red = prism_view::style::Rgba::rgb(220, 30, 30);
+    Style {
+        show_grid: false,
+        show_axes: false,
+        ground_shadow: false,
+        shadow_alpha: 0.0,
+        diffuse: 0.0,
+        ambient: 1.0,
+        face_front: red,
+        face_back: red,
+        ..vs.apply(&Style::default())
+    }
+}
+
+fn reds(img: &common::Image) -> usize {
+    img.px
+        .iter()
+        .filter(|p| p[0] > 150 && p[1] < 110 && p[2] < 110)
+        .count()
+}
+
+/// Ground and sky (View & Materials Polish part 4): an opaque ground hides
+/// what is under it seen from above; seen from below, it hides what is
+/// above it only when the ground is shown from below.
+#[test]
+fn an_opaque_ground_hides_the_far_side() {
+    use prism_view::view_style::ViewStyle;
+    let Some((_turn, mut g)) = gpu() else { return };
+    let sq = |z: f64| {
+        [
+            DVec3::new(-1.0, -1.0, z),
+            DVec3::new(1.0, -1.0, z),
+            DVec3::new(1.0, 1.0, z),
+            DVec3::new(-1.0, 1.0, z),
+        ]
+    };
+    let below = quads(&[sq(-0.5)], DVec3::Z * 10.0);
+    let above = quads(&[sq(0.5)], -DVec3::Z * 10.0);
+    let from_above = Camera {
+        eye: DVec3::new(3.0, -3.0, 3.0),
+        target: DVec3::new(0.0, 0.0, -0.5),
+    };
+    let from_below = Camera {
+        eye: DVec3::new(3.0, -3.0, -3.0),
+        target: DVec3::new(0.0, 0.0, 0.5),
+    };
+    let (w, h) = (240u32, 180u32);
+    let mut count = |m: &Model, cam: Camera, opacity: f32, ground_below: bool, name: &str| {
+        let style = red_look(ViewStyle {
+            lines: false,
+            ground_opacity: opacity,
+            ground_below,
+            ..ViewStyle::default()
+        });
+        let img = g.shot(m, cam, w, h, 1.0, &style, &Highlight::default());
+        img.save(name);
+        reds(&img)
+    };
+    let clear = count(&below, from_above, 0.0, false, "ground-clear");
+    let hidden = count(&below, from_above, 1.0, false, "ground-opaque");
+    assert!(
+        clear > 1000,
+        "the face shows through a clear ground ({clear})"
+    );
+    assert_eq!(hidden, 0, "an opaque ground hides it");
+    let up = count(&above, from_below, 1.0, false, "ground-from-below-off");
+    let up_hidden = count(&above, from_below, 1.0, true, "ground-from-below-on");
+    assert!(up > 1000, "from below, the ground is not drawn ({up})");
+    assert_eq!(up_hidden, 0, "unless it is shown from below");
+}
+
+/// Distance fog fades a far face into the background and leaves a near
+/// one as it is.
+#[test]
+fn fog_fades_far_faces() {
+    use prism_view::view_style::ViewStyle;
+    let Some((_turn, mut g)) = gpu() else { return };
+    let wall = |x0: f64, x1: f64, y: f64, top: f64| {
+        [
+            DVec3::new(x0, y, 0.2),
+            DVec3::new(x1, y, 0.2),
+            DVec3::new(x1, y, top),
+            DVec3::new(x0, y, top),
+        ]
+    };
+    let cam = Camera {
+        eye: DVec3::new(0.0, -10.0, 1.0),
+        target: DVec3::new(0.0, 0.0, 1.0),
+    };
+    let near = quads(&[wall(-3.0, -1.0, 0.0, 2.0)], cam.eye);
+    let both = quads(
+        &[wall(-3.0, -1.0, 0.0, 2.0), wall(2.0, 8.0, 30.0, 6.0)],
+        cam.eye,
+    );
+    let (w, h) = (240u32, 180u32);
+    let mut count = |m: &Model, fog: bool, name: &str| {
+        let style = red_look(ViewStyle {
+            lines: false,
+            fog,
+            fog_start: 0.0,
+            fog_end: 1.0,
+            ..ViewStyle::default()
+        });
+        let img = g.shot(m, cam, w, h, 1.0, &style, &Highlight::default());
+        img.save(name);
+        reds(&img)
+    };
+    let near_only = count(&near, false, "fog-near");
+    let clear = count(&both, false, "fog-off");
+    let foggy = count(&both, true, "fog-on");
+    assert!(
+        clear > near_only + 300,
+        "the far wall shows ({clear} vs {near_only})"
+    );
+    assert!(
+        foggy <= near_only + 20 && foggy + 50 >= near_only,
+        "fog hides the far wall and keeps the near one ({foggy} vs {near_only})"
+    );
+}

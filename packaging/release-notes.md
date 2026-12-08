@@ -1,3 +1,5 @@
+**New: ground and sky settings** (View Settings > Ground and sky). Pick the sky, horizon and ground colours. Ground opacity hides what is under the ground (seen from above), and "Show ground from below" does the same from underneath. Fog fades the far parts of the model into the background, from a start to an end you set. All of it is saved with each style.
+
 **New: accurate X-ray** (View Settings > X-ray > Sorting). Faces that cross through each other now blend correctly from any side, instead of one hiding the other. Fast is still there for very large models.
 
 **Better profile lines.** Edges where three or more faces meet get the right outline, a profile line seen through faces (with hidden lines shown) is drawn thin, and points outside the group you are editing fade with it.

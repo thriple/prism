@@ -107,6 +107,20 @@ pub struct ViewStyle {
     /// How strong the lit side is, and how bright the shaded side stays.
     pub light: f32,
     pub dark: f32,
+    /// Ground and sky (View & Materials Polish part 4): the colours of the
+    /// sky's top, the horizon and the ground; how much the ground hides
+    /// what is under it, and whether it shows from below.
+    pub sky_colour: [u8; 3],
+    pub horizon_colour: [u8; 3],
+    pub ground_colour: [u8; 3],
+    /// 0 to 1.
+    pub ground_opacity: f32,
+    pub ground_below: bool,
+    /// Distance fog, starting and complete at these shares of the model's
+    /// depth from the eye.
+    pub fog: bool,
+    pub fog_start: f32,
+    pub fog_end: f32,
 }
 
 impl Default for ViewStyle {
@@ -114,6 +128,14 @@ impl Default for ViewStyle {
         Self::preset("Default").expect("the Default style")
     }
 }
+
+/// The default sky, horizon and ground colours.
+const SKY: [u8; 3] = [0xc9, 0xd9, 0xea];
+const HORIZON: [u8; 3] = [0xee, 0xf2, 0xf5];
+const GROUND: [u8; 3] = [0xe9, 0xeb, 0xe9];
+
+/// The ground darkens toward the bottom of the picture by this much.
+const GROUND_DARKER: f32 = 0.93;
 
 /// The background colour Hidden Line paints faces with.
 const PAPER: Rgba = Rgba::rgb(0xff, 0xff, 0xff);
@@ -161,6 +183,14 @@ impl ViewStyle {
             north: 0.0,
             light: 0.34,
             dark: 0.66,
+            sky_colour: SKY,
+            horizon_colour: HORIZON,
+            ground_colour: GROUND,
+            ground_opacity: 0.0,
+            ground_below: false,
+            fog: false,
+            fog_start: 0.3,
+            fog_end: 1.0,
         };
         Some(match name {
             "Default" => base,
@@ -199,6 +229,19 @@ impl ViewStyle {
         s.lines_by_axis = self.line_color == LineColor::ByAxis;
         s.textures = self.textures;
         s.zebra = self.zebra;
+        let rgb = |c: [u8; 3]| Rgba::rgb(c[0], c[1], c[2]);
+        s.sky_top = rgb(self.sky_colour);
+        s.sky_horizon = rgb(self.horizon_colour);
+        s.ground_near_horizon = rgb(self.ground_colour);
+        s.ground_bottom = rgb(self
+            .ground_colour
+            .map(|v| (f32::from(v) * GROUND_DARKER).round() as u8));
+        s.ground_opacity = self.ground_opacity.clamp(0.0, 1.0);
+        s.ground_below = self.ground_below;
+        s.fog = self.fog.then(|| {
+            let a = self.fog_start.clamp(0.0, 1.0);
+            [a, self.fog_end.clamp(a, 1.0)]
+        });
         s.xray_accurate = self.xray_sort == XRaySort::Accurate;
         s.faces = if !self.faces || self.face_style == FaceStyle::Wireframe {
             FaceDraw::None
@@ -488,6 +531,42 @@ pub const TOGGLES: [&str; 24] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ground_and_fog_reach_the_drawing_style() {
+        let base = Style::default();
+        let plain = ViewStyle::default().apply(&base);
+        assert_eq!(plain.ground_opacity, 0.0);
+        assert_eq!(plain.fog, None);
+        assert_eq!(plain.sky_top, base.sky_top, "the default sky is unchanged");
+        // The ground's darker bottom is worked out, within a shade of the old.
+        let (a, b) = (plain.ground_bottom.0, base.ground_bottom.0);
+        assert!((0..3).all(|i| a[i].abs_diff(b[i]) <= 3), "{a:?} vs {b:?}");
+        let s = ViewStyle {
+            sky_colour: [10, 20, 30],
+            ground_colour: [100, 100, 100],
+            ground_opacity: 2.0,
+            ground_below: true,
+            fog: true,
+            fog_start: 0.6,
+            fog_end: 0.4,
+            ..ViewStyle::default()
+        }
+        .apply(&base);
+        assert_eq!(s.sky_top, Rgba::rgb(10, 20, 30));
+        assert_eq!(s.ground_near_horizon, Rgba::rgb(100, 100, 100));
+        assert_eq!(s.ground_bottom, Rgba::rgb(93, 93, 93));
+        assert_eq!(s.ground_opacity, 1.0);
+        assert!(s.ground_below);
+        assert_eq!(
+            s.fog,
+            Some([0.6, 0.6]),
+            "the end never comes before the start"
+        );
+        // A style saved before part 4 reads back with them off.
+        let old: ViewStyle = serde_json::from_str(r#"{"name":"Old"}"#).expect("old style");
+        assert!(!old.fog && old.ground_opacity == 0.0 && old.sky_colour == SKY);
+    }
 
     #[test]
     fn every_preset_exists_and_keeps_its_name() {

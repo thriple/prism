@@ -116,6 +116,15 @@ pub struct Style {
     pub show_grid: bool,
     /// The ground gradient; without it the sky fills the background.
     pub show_ground: bool,
+    /// How much the ground hides what is on its far side, 0 to 1, and
+    /// whether it is drawn when the eye is below it (View & Materials
+    /// Polish part 4).
+    pub ground_opacity: f32,
+    pub ground_below: bool,
+    /// Distance fog: where it starts and where it is complete, as shares
+    /// of the model's depth from the eye (0 its nearest point, 1 its
+    /// farthest); `None` for no fog.
+    pub fog: Option<[f32; 2]>,
     /// Edges along the red, green or blue axis drawn in that colour.
     pub lines_by_axis: bool,
     pub point_size: f32,
@@ -343,6 +352,9 @@ impl Default for Style {
             show_axes: true,
             show_grid: true,
             show_ground: true,
+            ground_opacity: 0.0,
+            ground_below: false,
+            fog: None,
             lines_by_axis: false,
             point_size: 4.0,
             ground_shadow: true,
