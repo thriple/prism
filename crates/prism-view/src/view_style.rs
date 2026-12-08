@@ -87,8 +87,18 @@ pub struct ViewStyle {
     /// Zebra stripes on faces: light and dark bands that a smooth surface
     /// carries smoothly and a crease breaks (Freeform NURBS part 6).
     pub zebra: bool,
-    /// Curvature combs on selected freeform curves.
+    /// The stripes' width (1 as before; 2 twice as wide) and direction, in
+    /// degrees (0 level bands, 90 upright ones) (View & Materials Polish
+    /// part 6).
+    pub zebra_width: f32,
+    pub zebra_angle: f32,
+    /// Curvature combs on selected freeform curves, and on the sides and
+    /// inner lines of selected freeform faces.
     pub combs: bool,
+    /// How long the combs' teeth are (1 as before) and how many there are
+    /// (1 as before; 2 twice as many).
+    pub comb_scale: f32,
+    pub comb_density: f32,
     pub xray: bool,
     /// 0 to 1.
     pub xray_opacity: f32,
@@ -167,7 +177,11 @@ impl ViewStyle {
             face_style: FaceStyle::Shaded,
             textures: true,
             zebra: false,
+            zebra_width: 1.0,
+            zebra_angle: 0.0,
             combs: false,
+            comb_scale: 1.0,
+            comb_density: 1.0,
             xray: false,
             xray_opacity: 0.5,
             xray_sort: XRaySort::Accurate,
@@ -229,6 +243,8 @@ impl ViewStyle {
         s.lines_by_axis = self.line_color == LineColor::ByAxis;
         s.textures = self.textures;
         s.zebra = self.zebra;
+        s.zebra_width = self.zebra_width.clamp(0.1, 10.0);
+        s.zebra_angle = self.zebra_angle.to_radians();
         let rgb = |c: [u8; 3]| Rgba::rgb(c[0], c[1], c[2]);
         s.sky_top = rgb(self.sky_colour);
         s.sky_horizon = rgb(self.horizon_colour);
@@ -531,6 +547,25 @@ pub const TOGGLES: [&str; 24] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zebra_settings_reach_the_drawing_style() {
+        let s = ViewStyle {
+            zebra: true,
+            zebra_width: 2.0,
+            zebra_angle: 90.0,
+            ..ViewStyle::default()
+        }
+        .apply(&Style::default());
+        assert!(s.zebra);
+        assert_eq!(s.zebra_width, 2.0);
+        assert!((s.zebra_angle - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+        let old: ViewStyle = serde_json::from_str(r#"{"name":"Old"}"#).expect("old style");
+        assert_eq!(
+            (old.zebra_width, old.comb_scale, old.comb_density),
+            (1.0, 1.0, 1.0)
+        );
+    }
 
     #[test]
     fn ground_and_fog_reach_the_drawing_style() {

@@ -61,6 +61,10 @@ pub struct Style {
     pub textures: bool,
     /// Zebra stripes on faces (Freeform NURBS part 6).
     pub zebra: bool,
+    /// The stripes' width (1 is the usual) and direction (radians, 0 for
+    /// level bands).
+    pub zebra_width: f32,
+    pub zebra_angle: f32,
     /// Light direction for shading (towards the light).
     pub light: [f64; 3],
     /// Shading: ambient + diffuse * max(0, n · light).
@@ -314,6 +318,8 @@ impl Default for Style {
             materials: true,
             textures: true,
             zebra: false,
+            zebra_width: 1.0,
+            zebra_angle: 0.0,
             light: [0.3, -0.5, 0.8],
             ambient: 0.66,
             diffuse: 0.34,

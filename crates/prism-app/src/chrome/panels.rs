@@ -1024,6 +1024,7 @@ fn view(
                     "Curvature combs",
                 ));
             });
+            curvature(ui, &mut v);
             if v.xray {
                 caption(ui, format!("Opacity {:.0} %", v.xray_opacity * 100.0));
                 let mut o = v.xray_opacity * 100.0;
@@ -1228,6 +1229,56 @@ fn caption(ui: &mut Ui, text: String) {
 }
 
 /// View Settings' Lighting section (part 2): the sun and shadows.
+/// Zebra stripes' width and direction, and the combs' scale and density
+/// (View & Materials Polish part 6), shown while each is on.
+fn curvature(ui: &mut Ui, v: &mut prism_view::ViewStyle) {
+    use prism_ui::widgets::SoftSlider;
+    // Written back only when the slider moves; `step` rounds the value.
+    let slider = |ui: &mut Ui, text: String, value: &mut f32, range, step: f32| {
+        caption(ui, text);
+        let mut x = *value;
+        if ui.add(SoftSlider::new(&mut x, range, "")).changed() {
+            *value = (x / step).round() * step;
+        }
+    };
+    if v.zebra {
+        let w = v.zebra_width;
+        slider(
+            ui,
+            format!("Stripe width {w:.1}x"),
+            &mut v.zebra_width,
+            0.2..=5.0,
+            0.1,
+        );
+        let a = v.zebra_angle;
+        slider(
+            ui,
+            format!("Stripe direction {a:.0}°"),
+            &mut v.zebra_angle,
+            0.0..=180.0,
+            1.0,
+        );
+    }
+    if v.combs {
+        let k = v.comb_scale;
+        slider(
+            ui,
+            format!("Comb scale {k:.1}x"),
+            &mut v.comb_scale,
+            0.2..=5.0,
+            0.1,
+        );
+        let n = v.comb_density;
+        slider(
+            ui,
+            format!("Comb density {n:.1}x"),
+            &mut v.comb_density,
+            0.25..=4.0,
+            0.25,
+        );
+    }
+}
+
 /// Ground and sky (PLAN 1.14; View & Materials Polish part 4): the
 /// colours, how much the ground hides, and distance fog.
 fn ground_and_sky(ui: &mut Ui, v: &mut prism_view::ViewStyle) {

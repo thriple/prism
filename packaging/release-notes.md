@@ -1,3 +1,5 @@
+**New: curvature settings** (View Settings). With zebra stripes on, set the stripes' width and direction; with curvature combs on, set the combs' scale and density. Select a freeform face and its combs show on its sides and on lines across it. Saved with each style.
+
 **Position Texture on curved faces and several faces at once.** Position Texture now works on cylinders, cones, balls and freeform patches as well as flat faces. Select several textured faces and they move together. While positioning, type `0.5,0` to move the texture, `30°` to turn it or `2x` to make it twice the size; Enter with nothing typed keeps it.
 
 **Textures follow turned faces.** Turning a painted cylinder about its own axis now turns its texture with it, and the texture stays put when the file is saved and opened again.

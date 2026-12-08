@@ -28,7 +28,8 @@ struct Globals {
     ground_bottom: vec4<f32>,
     // direction the light travels xyz, shadow alpha
     shadow: vec4<f32>,
-    // tile px (points), dot px (points)
+    // tile px (points), dot px (points), zebra bands across the room,
+    // zebra direction (radians, 0 for level bands)
     stipple: vec4<f32>,
     // From the eye-relative model to the sun's shadow map.
     light_vp: mat4x4<f32>,
@@ -268,7 +269,8 @@ fn face_color(in: FaceOut, front: bool) -> vec4<f32> {
     // run smoothly over a smooth surface and break at a crease.
     if (g.shadow_map.w > 0.5) {
         let mirrored = reflect(-normalize(toward_viewer(in.r)), n);
-        let band = mirrored.z * 7.0;
+        let across = vec3<f32>(sin(g.stipple.w), 0.0, cos(g.stipple.w));
+        let band = dot(mirrored, across) * g.stipple.z;
         let edge = fwidth(band);
         let k = abs(fract(band) - 0.5) * 2.0;
         let stripe = smoothstep(0.5 - edge, 0.5 + edge, k);

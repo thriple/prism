@@ -5474,6 +5474,75 @@ fn sweep_and_patch_run_from_the_selection() {
 
 // ---------- Freeform NURBS part 6: curvature display ----------
 
+/// View & Materials Polish part 6: comb scale and density, and combs on
+/// a selected freeform face's sides and on lines inside it.
+#[test]
+fn comb_settings_and_combs_on_a_freeform_face() {
+    let mut d = drawn_curve();
+    d.tool(SELECT);
+    let on = {
+        let m = d.s.model();
+        let (_, e) = m.edges().next().unwrap();
+        e.curve.point(m.vertex(e.a), m.vertex(e.b), 0.3)
+    };
+    d.click(on);
+    let shape = |d: &Driver| {
+        let c = d.s.curvature_combs().remove(0);
+        let longest = c.iter().map(|(p, t)| p.distance(*t)).fold(0.0, f64::max);
+        let length: f64 = c.windows(2).map(|w| w[0].0.distance(w[1].0)).sum();
+        (c.len(), longest / length)
+    };
+    let mut v = d.s.view_style().clone();
+    v.combs = true;
+    d.s.set_view_style(v.clone());
+    let (teeth, long) = shape(&d);
+    v.comb_scale = 2.0;
+    v.comb_density = 2.0;
+    d.s.set_view_style(v.clone());
+    let (teeth2, long2) = shape(&d);
+    assert!(
+        (long2 / long - 2.0).abs() < 1e-6,
+        "twice as long: {long} {long2}"
+    );
+    assert_eq!(teeth2 - 1, 2 * (teeth - 1), "twice as many");
+    // A patch of four curves: a comb on each side and three lines inside
+    // each way.
+    let curve = |pts: &[[f64; 3]]| {
+        let pts: Vec<DVec3> = pts.iter().map(|p| DVec3::from_array(*p)).collect();
+        prism_geom::Nurbs::open(&pts, 3).unwrap()
+    };
+    let mut m = prism_topo::Model::new();
+    for c in [
+        curve(&[
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 1.5],
+            [3.0, 0.0, 1.5],
+            [4.0, 0.0, 0.0],
+        ]),
+        curve(&[[4.0, 0.0, 0.0], [4.5, 1.0, 1.0], [4.0, 3.0, 0.0]]),
+        curve(&[[4.0, 3.0, 0.0], [2.0, 3.0, -1.0], [0.0, 3.0, 0.0]]),
+        curve(&[[0.0, 3.0, 0.0], [-0.5, 1.5, 0.5], [0.0, 0.0, 0.0]]),
+    ] {
+        prism_ops::add_spline(&mut m, &c);
+    }
+    let mut d = Driver::new(Document::with_model(m));
+    action(&mut d, "edit.selall");
+    action(&mut d, "surf.patch");
+    assert_eq!(d.faces(), 1);
+    let mut v = d.s.view_style().clone();
+    v.combs = true;
+    d.s.set_view_style(v);
+    action(&mut d, "edit.selall");
+    let combs = d.s.curvature_combs();
+    assert_eq!(combs.len(), 4 + 6, "four sides, six lines inside");
+    // A line inside bends with the patch: its teeth are not all zero.
+    assert!(
+        combs[4..]
+            .iter()
+            .all(|c| c.iter().any(|(p, t)| p.distance(*t) > 1e-3))
+    );
+}
+
 #[test]
 fn zebra_and_combs_are_view_toggles_and_combs_follow_the_bend() {
     let mut d = drawn_curve();

@@ -1255,27 +1255,58 @@ fn a_loft_draws_smoothly_and_with_zebra_stripes() {
     );
     // The bands alternate along a row of pixels across the face.
     let (_, y) = cam_px(&cam, DVec3::new(2.0, 0.0, 1.0));
-    let mut flips = 0;
-    let mut last: Option<bool> = None;
-    for x in 0..640 {
-        let p = striped.at(x, y);
-        let now = if p[0] < 70 && p[1] < 70 {
-            Some(false)
-        } else if p[0] > 215 && p[1] > 215 && p[2] > 205 {
-            Some(true)
-        } else {
-            None
-        };
-        if let (Some(a), Some(b)) = (last, now)
-            && a != b
-        {
-            flips += 1;
+    let flips_of = |img: &common::Image| {
+        let mut flips = 0;
+        let mut last: Option<bool> = None;
+        for x in 0..640 {
+            let p = img.at(x, y);
+            let now = if p[0] < 70 && p[1] < 70 {
+                Some(false)
+            } else if p[0] > 215 && p[1] > 215 && p[2] > 205 {
+                Some(true)
+            } else {
+                None
+            };
+            if let (Some(a), Some(b)) = (last, now)
+                && a != b
+            {
+                flips += 1;
+            }
+            if now.is_some() {
+                last = now;
+            }
         }
-        if now.is_some() {
-            last = now;
-        }
-    }
+        flips
+    };
+    let flips = flips_of(&striped);
     assert!(flips >= 3, "{flips} changes of band");
+    // Wider stripes change band less often; turned ones make another
+    // picture (View & Materials Polish part 6).
+    let wide = shot(
+        &Style {
+            zebra: true,
+            zebra_width: 3.0,
+            ..Style::default()
+        },
+        "loft-zebra-wide",
+    );
+    assert!(
+        flips_of(&wide) < flips,
+        "{} against {flips}",
+        flips_of(&wide)
+    );
+    let turned = shot(
+        &Style {
+            zebra: true,
+            zebra_angle: std::f32::consts::FRAC_PI_2,
+            ..Style::default()
+        },
+        "loft-zebra-turned",
+    );
+    let unlike = (0..striped.px.len())
+        .filter(|&i| (0..3).any(|k| striped.px[i][k].abs_diff(turned.px[i][k]) > 60))
+        .count();
+    assert!(unlike > 2000, "turned stripes: {unlike} pixels differ");
 }
 
 /// Everyday Commands part 2: a parallel front view of a box shows only its

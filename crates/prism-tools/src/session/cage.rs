@@ -475,6 +475,24 @@ impl Session {
         if let Some(Cage::Curve(e)) = self.cage.as_ref().map(|c| c.cage) {
             edges.push(e);
         }
+        // A selected freeform face: its sides (View & Materials Polish
+        // part 6).
+        let faces: Vec<prism_topo::FaceId> = self
+            .selection
+            .faces
+            .iter()
+            .copied()
+            .filter(|f| m.face(*f).is_some_and(|x| x.surface.patch().is_some()))
+            .collect();
+        for f in &faces {
+            if let Some(face) = m.face(*f) {
+                edges.extend(
+                    (0..face.loops().count()).flat_map(|k| face.loop_edges(k).map(|x| x.edge)),
+                );
+            }
+        }
+        let density = f64::from(self.view.comb_density.clamp(0.1, 10.0));
+        let scale = 0.15 * f64::from(self.view.comb_scale.clamp(0.01, 100.0));
         let mut curves: Vec<std::sync::Arc<prism_geom::Nurbs>> = Vec::new();
         for e in edges {
             if let Some(s) = m.edge(e).and_then(|x| x.curve.spline())
@@ -487,22 +505,39 @@ impl Session {
         for c in curves {
             let c = c.transformed(&self.to_world);
             let (lo, hi) = c.domain();
-            let n = (c.steps(lo, hi) * 2).clamp(16, 400);
+            let n = ((c.steps(lo, hi) * 2).clamp(16, 400) as f64 * density).max(4.0) as usize;
             let at = |i: usize| lo + (hi - lo) * i as f64 / n as f64;
             let pts: Vec<DVec3> = (0..=n).map(|i| c.eval(at(i))).collect();
             let bends: Vec<DVec3> = (0..=n).map(|i| c.curvature(at(i))).collect();
-            let length: f64 = pts.windows(2).map(|w| w[0].distance(w[1])).sum();
-            let most = bends.iter().map(|k| k.length()).fold(0.0, f64::max);
-            if most * length <= 1e-9 {
+            out.extend(comb(&pts, &bends, scale));
+        }
+        // And the lines inside it: three across each way, through the
+        // patch's own parameters (bends found from close points).
+        for f in faces {
+            let Some(p) = m.face(f).and_then(|x| x.surface.patch()) else {
                 continue;
+            };
+            let n = (48.0 * density).max(4.0) as usize;
+            for k in 1..4 {
+                let t = k as f64 / 4.0;
+                let u = p.u.0 + (p.u.1 - p.u.0) * t;
+                let v = p.v.0 + (p.v.1 - p.v.0) * t;
+                for line in [
+                    (0..=n)
+                        .map(|i| (u, p.v.0 + (p.v.1 - p.v.0) * i as f64 / n as f64))
+                        .collect::<Vec<_>>(),
+                    (0..=n)
+                        .map(|i| (p.u.0 + (p.u.1 - p.u.0) * i as f64 / n as f64, v))
+                        .collect(),
+                ] {
+                    let pts: Vec<DVec3> = line
+                        .iter()
+                        .map(|(a, b)| self.to_world.transform_point3(p.surface.eval(*a, *b)))
+                        .collect();
+                    let bends = bends_of(&pts);
+                    out.extend(comb(&pts, &bends, scale));
+                }
             }
-            let scale = 0.15 * length / most;
-            out.push(
-                pts.iter()
-                    .zip(&bends)
-                    .map(|(p, k)| (*p, *p - *k * scale))
-                    .collect(),
-            );
         }
         out
     }
@@ -646,3 +681,48 @@ impl Session {
 /// Said when a cage step starts with nothing picked.
 pub const PICK_FIRST: &str =
     "Pick control points first: click them with Select (Shift adds), or click one with Move.";
+
+/// A comb over points with their bends: each tooth out from the curve,
+/// against its bend, the longest `scale` of the curve's length. None for
+/// a straight line.
+fn comb(pts: &[DVec3], bends: &[DVec3], scale: f64) -> Option<Vec<(DVec3, DVec3)>> {
+    let length: f64 = pts.windows(2).map(|w| w[0].distance(w[1])).sum();
+    let most = bends.iter().map(|k| k.length()).fold(0.0, f64::max);
+    if most * length <= 1e-9 {
+        return None;
+    }
+    let k = scale * length / most;
+    Some(
+        pts.iter()
+            .zip(bends)
+            .map(|(p, b)| (*p, *p - *b * k))
+            .collect(),
+    )
+}
+
+/// The bend (curvature: towards the centre, one over the radius) at each
+/// of a run of close points, from the circle through it and its
+/// neighbours; the ends take their neighbours'.
+fn bends_of(pts: &[DVec3]) -> Vec<DVec3> {
+    let n = pts.len();
+    if n < 3 {
+        return vec![DVec3::ZERO; n];
+    }
+    let mut out: Vec<DVec3> = (1..n - 1)
+        .map(|i| {
+            let (u, w) = (pts[i - 1] - pts[i], pts[i + 1] - pts[i]);
+            let c = u.cross(w);
+            let cc = c.length_squared();
+            if cc <= f64::MIN_POSITIVE {
+                return DVec3::ZERO;
+            }
+            // From the point to the circle's centre.
+            let to =
+                (w.cross(c) * u.length_squared() + c.cross(u) * w.length_squared()) / (2.0 * cc);
+            to / to.length_squared()
+        })
+        .collect();
+    out.insert(0, out[0]);
+    out.push(out[out.len() - 1]);
+    out
+}

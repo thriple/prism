@@ -75,6 +75,9 @@ struct Globals {
     veil: [f32; 4],
 }
 
+/// Zebra stripes: bands across the striped room at the usual width.
+const ZEBRA_BANDS: f32 = 7.0;
+
 /// The sun's shadow map, in texels each way.
 const SHADOW_SIZE: u32 = 2048;
 /// How far a surface may be behind the depth in the map and still be lit,
@@ -2329,7 +2332,12 @@ impl Renderer {
                 s.sky_horizon
             }),
             shadow: [sd.x, sd.y, sd.z, s.shadow_alpha],
-            stipple: [s.stipple_tile, s.stipple_dot, 0.0, 0.0],
+            stipple: [
+                s.stipple_tile,
+                s.stipple_dot,
+                ZEBRA_BANDS / s.zebra_width.max(0.1),
+                s.zebra_angle,
+            ],
             light_vp: sun_vp.map_or([[0.0; 4]; 4], |m| m.as_mat4().to_cols_array_2d()),
             shadow_map: [
                 if sun_vp.is_some() { 1.0 } else { 0.0 },
