@@ -194,6 +194,9 @@ pub enum GuideSource {
     /// The tangent of arc `edge` at its end, through the start point (`n`
     /// 0) or woken point number `n`.
     Tangent(u32, u32),
+    /// At 45° to woken edge number `n` through the start point, the `k`th
+    /// of its diagonals (Line tool only; owner, 2026-12-07).
+    Diagonal(u32, u8),
 }
 
 /// A guide line: infinite, through `origin` along unit `dir`.
@@ -215,6 +218,7 @@ impl Guide {
             GuideSource::Stored(_) => "On Guide".to_owned(),
             GuideSource::Crossing(..) => "Face Intersection".to_owned(),
             GuideSource::Tangent(..) => "Tangent".to_owned(),
+            GuideSource::Diagonal(..) => "45° from Edge".to_owned(),
         }
     }
 
@@ -226,7 +230,8 @@ impl Guide {
             | GuideSource::Parallel(_)
             | GuideSource::Stored(_)
             | GuideSource::Crossing(..)
-            | GuideSource::Tangent(..) => None,
+            | GuideSource::Tangent(..)
+            | GuideSource::Diagonal(..) => None,
             GuideSource::Woken(n, _) => Some(n),
         }
     }
@@ -362,6 +367,9 @@ pub struct Context {
     pub work_plane: Option<WorkPlane>,
     /// The model's origin snaps (the axes are shown).
     pub origin: bool,
+    /// Guides at 45° to woken edges through the start point (the Line
+    /// tool's).
+    pub diagonals: bool,
 }
 
 /// A construction plane the cursor can land on: a square of side `2 * half`
@@ -489,6 +497,54 @@ pub fn guides(ctx: &Context, mem: &Memory) -> Vec<Guide> {
         }
     }
     out
+}
+
+/// Guides through the start point `s` at 45° to each woken edge, each
+/// way: in the planes of the edge's faces and the plane through the edge
+/// and `s`; a lone edge with `s` on its own line uses the axis planes that
+/// hold it. Guides that repeat one in `gl` are left out.
+fn diagonals(scene: &Scene, mem: &Memory, s: DVec3, gl: &mut Vec<Guide>) {
+    for w in &mem.woken {
+        let (Some(d), Key::Edge(id)) = (w.edge_dir, w.key) else {
+            continue;
+        };
+        let d = d.normalize();
+        let edge = scene.edges.iter().find(|e| e.id == id);
+        let mut planes: Vec<DVec3> = edge
+            .map(|e| e.normals.iter().flatten().copied().collect())
+            .unwrap_or_default();
+        let through = d.cross(s - edge.map_or(w.point, |e| e.a));
+        if through.length() > scene.tol.dist {
+            planes.push(through.normalize());
+        }
+        if planes.is_empty() {
+            planes.extend(
+                AXES.iter()
+                    .map(|a| d.cross(*a))
+                    .filter(|n| n.length() > 1e-9)
+                    .map(|n| n.normalize()),
+            );
+        }
+        let mut k = 0u8;
+        for n in planes {
+            let m = n.cross(d).normalize();
+            for g in [(d + m).normalize(), (d - m).normalize()] {
+                if gl
+                    .iter()
+                    .any(|h| h.origin == s && h.dir.cross(g).length() < 1e-9)
+                {
+                    continue;
+                }
+                gl.push(Guide {
+                    source: GuideSource::Diagonal(w.serial, k),
+                    origin: s,
+                    dir: g,
+                    axis: None,
+                });
+                k = k.saturating_add(1);
+            }
+        }
+    }
 }
 
 /// Where a click at `cursor` (logical pixels) lands.
@@ -721,6 +777,11 @@ pub fn infer(
                 });
             }
         }
+    }
+    if ctx.diagonals
+        && let Some(s) = ctx.start
+    {
+        diagonals(scene, mem, s, &mut gl);
     }
     if ctx.origin {
         push(

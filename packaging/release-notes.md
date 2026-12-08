@@ -1,3 +1,7 @@
+**New: 45° hints for the Line tool.** While drawing a line, wake an edge (hover it a moment) and the line snaps at 45° to it, either way.
+
+**New: rotate grips in Move.** With Move, hover a selected group or component: plus marks appear on the side under the cursor. Hover one and the protractor shows; click it to turn the part about its centre, with Rotate's usual snapping and typed angle.
+
 **New: Tolerance Modifier** (Tools > Fabrication). Select a group or component and give it a Clearance fit, Press fit or Shrink. The part you drew stays exactly as drawn; when you export, it goes out smaller, larger or scaled by the amount in its machine profile (Laser, CNC or FDM print to start, each editable). View > Show > Compensated shows the parts as they will be exported.
 
 **New: more tolerance modifiers.** Select faces (inside a group) and give them a Clearance or Press fit: only those faces move on export, so a slot can be widened without touching the rest of the part. Two more kinds for whole parts: Kerf (the outline goes out half the cutter's width larger, so a laser or saw cut leaves the part at its drawn size) and Dog-bone (each inside corner gets a round relief the size of the router bit, so a square corner fits all the way in). Model Health now lists parts with walls or slots thinner than their machine can make (each profile has a Minimum feature).

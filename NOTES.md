@@ -5862,3 +5862,13 @@ The owner found the 89 cases too many and many alike, so step 5's review was mad
   - Check Fit colours the drawn geometry, not the compensated copy, so a fixed peg still shows red until exported. It checks every part, not only the selection.
   - Findings are cached per document revision, selection and profile; a large assembly is checked pairwise by boxes first, then by faces.
 
+## Drawing & Edit Polish part 1: Line 45° hints and Move's rotate grips (brief 64, 2026-12-08)
+
+- **Brief 64** written for the whole chunk, in four parts (1: the owner's two requests; 2: the measurement box; 3: guides; 4: small tool gaps). Its defaults stand until the owner answers.
+- **45° from Edge** (`prism_infer::GuideSource::Diagonal`, `Context::diagonals`, set by the Line tool only): with a line started and an edge woken, guides through the start at 45° to the edge, each way. Planes: the edge's faces and the plane through the edge and the start; a lone edge with the start on its own line uses the axis planes that hold it. A guide that repeats one already there is left out. Drawn in the Parallel colour. My default: 45° only; "Perpendicular to Edge" is not there and would be a one-line addition.
+- **Move's rotate grips** (`session/grips.rs`): with Move, hovering a selected group or component shows four plus marks on the face of its box (the world-aligned box Scale uses) under the cursor. Hovering one shows the protractor at that face's centre, in the face. Click (or drag and release) starts a turn about the box's centre line square to that face, its start arm through the grip; it is Rotate's turn (`EditOp::Rotate`), so 15° steps, Shift for 45°, Smart Guides, a typed angle and Ctrl to copy all work. One undo step.
+- No grips on loose geometry, or on a part a joint or a wheel's axle turns (Rotate keeps its own axis there).
+- **No grips on a small part:** opposite grips must be four grip reaches apart on screen, or they would cover the face and Move could not grab the part (two joint tests clicked a small selected box with Move and turned it instead). Zoom in for them.
+- Geometry rules (DECISIONS #42/#43) unchanged: the grips start the existing Rotate.
+- **Left over:** the grips sit on the world-aligned box, not the group's own axes, so on a turned group they are on its outer box (SketchUp uses the group's own box).
+

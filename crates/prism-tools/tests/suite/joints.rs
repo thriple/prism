@@ -317,7 +317,8 @@ fn sliding_a_slide_joints_part_stays_on_its_axis_and_clamps_the_typed_distance()
     d.tool(SELECT);
     d.click(DVec3::new(0.5, 0.5, 0.5));
     d.tool(MOVE);
-    d.click(DVec3::new(0.5, 0.5, 0.5));
+    // From a corner: the middle of a face has Move's rotate grips.
+    d.click(DVec3::new(0.0, 0.0, 1.0));
     d.hover(DVec3::new(1.5, 0.5, 0.5)); // a diagonal-ish drag, off the axis
     d.typed("2"); // past the 0.5 limit
 
@@ -637,8 +638,9 @@ fn moving_one_part_of_a_fixed_pair_moves_both() {
     d.tool(SELECT);
     d.click(DVec3::new(0.5, 0.5, 0.5));
     d.tool(MOVE);
-    d.click(DVec3::new(0.5, 0.5, 0.5));
-    d.hover(DVec3::new(0.5, 0.5, 2.0));
+    // From a corner: the middle of a face has Move's rotate grips.
+    d.click(DVec3::new(0.0, 0.0, 1.0));
+    d.hover(DVec3::new(0.0, 0.0, 2.0));
     d.typed("1");
     let up = placed(&d, a, DVec3::ZERO);
     assert!(up.length() > 0.5, "a moved: {up:?}");

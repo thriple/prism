@@ -48,6 +48,7 @@ mod fit_helper;
 mod fitting;
 mod follow;
 mod glueing;
+mod grips;
 mod groups;
 mod health;
 mod holing;
@@ -741,6 +742,9 @@ pub struct Session {
     /// The Scale tool: the grip under the cursor, and whether it scales
     /// about the centre (Alt).
     scale_grip: Option<[u8; 3]>,
+    /// Move's rotate grips on the face of the selection's box under the
+    /// cursor (Drawing & Edit Polish part 1).
+    turn_grips: Option<grips::TurnGrips>,
     scale_centre: bool,
     shape_radius: Option<f64>,
     /// The circle or polygon just drawn, its radius, and the document's
@@ -1102,6 +1106,7 @@ impl Session {
             follow_notice: None,
             follow_perimeter: false,
             scale_grip: None,
+            turn_grips: None,
             scale_centre: false,
             shape_radius: None,
             last_shape: None,
@@ -2608,6 +2613,7 @@ impl Session {
         match self.tool.as_str() {
             LINE => Context {
                 start: self.line_start,
+                diagonals: true,
                 ..Default::default()
             },
             RECT => Context {
@@ -2644,6 +2650,12 @@ impl Session {
                 ..Default::default()
             },
             MOVE => match &self.edit {
+                // A turn from Move's grips: as Rotate's.
+                Some(EditOp::Rotate { centre, .. }) => Context {
+                    start: Some(*centre),
+                    no_lock: true,
+                    ..Default::default()
+                },
                 Some(EditOp::Move {
                     from, verts, copy, ..
                 }) => Context {

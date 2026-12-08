@@ -412,6 +412,9 @@ impl Session {
                 } else if self.hover.is_some() {
                     self.set_hover_pick(None);
                 }
+                if self.tool == MOVE {
+                    self.turn_grips_hover(s, view);
+                }
                 self.transform_drag(s, view);
             }
             _ => {}
@@ -1103,15 +1106,18 @@ impl Session {
                     ..
                 },
             ) => {
+                let dragged = pressed.take().is_some_and(|p| p.distance(s) >= DRAG_MIN);
                 // Released after a drag from the centre: the drag sets the start arm.
-                if let Some(p) = pressed.take()
-                    && p.distance(s) >= DRAG_MIN
+                if dragged
                     && u0.is_none()
                     && let Some(q) = plane_point(&view, s, *centre, *normal)
                     && q.distance(*centre) > 0.0
                 {
                     *u0 = Some((q - *centre).normalize());
                     self.overlay_dirty = true;
+                } else if dragged && u0.is_some() && self.tool == MOVE {
+                    // Dragged from one of Move's rotate grips: done.
+                    self.finish_edit();
                 }
             }
             _ => {}
@@ -1180,6 +1186,10 @@ impl Session {
     fn move_press(&mut self, s: DVec2) {
         if self.edit.is_some() {
             self.finish_edit();
+            return;
+        }
+        // A rotate grip turns the selection instead.
+        if self.turn_grip_press(s) {
             return;
         }
         let groups = self.groups_for_tool(s);
@@ -1664,6 +1674,12 @@ impl Session {
             (PUSH, None) => {
                 "Click a face to push or pull it · double-click repeats the last distance · Alt toggles new loop"
             }
+            (MOVE, Some(EditOp::Rotate { .. })) => {
+                "Move to rotate about the centre (15° snaps, Shift for 45°) · click to finish · type degrees + Enter · Esc cancels"
+            }
+            (MOVE, None) if self.turn_grips.is_some_and(|g| g.hot.is_some()) => {
+                "Click the grip to turn the selection about its centre"
+            }
             (MOVE, Some(_)) => {
                 "Move to place · click to finish · Ctrl copies · arrows lock an axis · type a distance + Enter · Esc cancels"
             }
@@ -1719,6 +1735,7 @@ impl Session {
         if self.tool == SCALE {
             self.scale_overlay(o);
         }
+        self.turn_grips_overlay(o);
         let fb = &self.style.feedback;
         let view = self.view();
         let px = |p: DVec3| view.to_screen(p).map_or(0.0, |(_, d)| view.units_per_px(d));
@@ -1873,7 +1890,18 @@ impl Session {
         }
         self.construct_overlay(o);
         // The protractor (Edit Cage draws its own).
-        if (self.tool == ROTATE && !self.cage_active()) || self.tool == PROTRACTOR {
+        // Move shows it on a hovered rotate grip, and while turning by one.
+        let grip = (self.tool == MOVE)
+            .then_some(self.turn_grips)
+            .flatten()
+            .and_then(|g| Some((g, g.grips[g.hot?])))
+            .filter(|_| self.edit.is_none());
+        let grip_turn = self.tool == MOVE && matches!(self.edit, Some(EditOp::Rotate { .. }));
+        if (self.tool == ROTATE && !self.cage_active())
+            || self.tool == PROTRACTOR
+            || grip.is_some()
+            || grip_turn
+        {
             let (c, n, u0, u1, angle, copy) = match &self.edit {
                 Some(EditOp::Rotate {
                     centre,
@@ -1892,9 +1920,17 @@ impl Session {
                     angle,
                     ..
                 }) => (*centre, *normal, *u0, *u1, *angle, false),
-                _ => match &self.inference {
-                    Some(i) => (i.point, self.protractor_normal(), None, None, 0.0, false),
-                    None => return,
+                _ => match (&grip, &self.inference) {
+                    (Some((g, p)), _) => (
+                        g.centre,
+                        g.normal,
+                        None,
+                        Some((*p - g.centre).normalize()),
+                        0.0,
+                        false,
+                    ),
+                    (None, Some(i)) => (i.point, self.protractor_normal(), None, None, 0.0, false),
+                    (None, None) => return,
                 },
             };
             let r = px(c) * PROTRACTOR_RADIUS;

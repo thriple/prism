@@ -499,3 +499,30 @@ fn crossings_of_the_hovered_face_snap() {
         c.point
     );
 }
+
+#[test]
+fn a_woken_edge_casts_45_degree_guides_only_when_asked() {
+    for k in SCALES {
+        let t = setup(k);
+        let mut mem = Memory::default();
+        // Wake the square's front edge (along red) partway along.
+        wake(&t, &mut mem, DVec3::new(1.3, 0.0, 0.0), 0.0);
+        assert!(mem.woken[0].edge_dir.is_some());
+        let start = DVec3::new(6.0, 1.0, 0.0) * k;
+        let mut ctx = Context {
+            start: Some(start),
+            diagonals: true,
+            ..Default::default()
+        };
+        // On the ground, 45° from the start, a little off.
+        let s = t.screen(DVec3::new(7.5, 2.5, 0.0)) + DVec2::new(3.0, 0.0);
+        let i = t.at(s, &ctx, Lock::None, &mem);
+        assert_eq!(i.label, "45° from Edge", "at {k}: {i:?}");
+        let r = (i.point - start) / k;
+        assert!((r.x - r.y).abs() < 1e-6 && r.z.abs() < 1e-9, "{r}");
+        // Other tools do not ask for them.
+        ctx.diagonals = false;
+        let i = t.at(s, &ctx, Lock::None, &mem);
+        assert_ne!(i.label, "45° from Edge", "at {k}");
+    }
+}

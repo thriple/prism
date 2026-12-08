@@ -13169,3 +13169,97 @@ fn kept_drawings_of_groups_match_a_fresh_build() {
     });
     same(&d);
 }
+
+/// Move's rotate grips (Drawing & Edit Polish part 1): four plus marks on
+/// the face of a selected group's box under the cursor; a click on one and
+/// a typed angle turn the group about its centre, in one undo step.
+#[test]
+fn moves_rotate_grips_turn_a_selected_group_about_its_centre() {
+    use prism_view::overlay::Shape;
+    let mut d = Driver::empty();
+    d.look(Camera {
+        eye: DVec3::new(6.0, -12.0, 12.0),
+        target: DVec3::new(1.0, 1.0, 0.0),
+    });
+    let g = grouped_box(&mut d);
+    let asm = d.s.document().assembly();
+    let w = asm.world_of(&[g]).expect("placed");
+    let def = &asm.def(asm.find_instance(g).unwrap().1.def).unwrap().model;
+    let top = def
+        .vertices()
+        .map(|(_, p)| w.transform_point3(p).z)
+        .fold(f64::MIN, f64::max);
+    d.tool(MOVE);
+    d.hover(DVec3::new(0.7, 1.2, top));
+    let grips = |d: &Driver| {
+        d.s.overlay()
+            .marks
+            .iter()
+            .filter(|m| m.shape == Shape::Cross)
+            .count()
+    };
+    assert_eq!(grips(&d), 4, "four grips on the top of its box");
+    let grip = DVec3::new(1.6, 1.0, top);
+    d.hover(grip);
+    assert_eq!(
+        d.s.hint(),
+        "Click the grip to turn the selection about its centre"
+    );
+    d.click(grip);
+    d.typed("90");
+    let w = d.s.document().assembly().world_of(&[g]).expect("placed");
+    assert!((w.matrix3.x_axis - DVec3::Y).length() < 1e-9, "{w:?}");
+    // About the centre: the box covers the same square.
+    let c = w.transform_point3(DVec3::new(1.0, 1.0, 0.0));
+    assert!((c.x - 1.0).abs() < 1e-9 && (c.y - 1.0).abs() < 1e-9, "{c}");
+    d.hover(DVec3::new(6.0, 6.0, 0.0));
+    assert_eq!(grips(&d), 0, "none off the group");
+    act(&mut d, "edit.undo");
+    let w = d.s.document().assembly().world_of(&[g]).expect("placed");
+    assert!(
+        (w.matrix3.x_axis - DVec3::X).length() < 1e-9,
+        "one undo step"
+    );
+    // A drag from a grip, released, turns it too.
+    let s0 = d.screen(grip);
+    d.hover(grip);
+    d.send(Input::Press {
+        button: Button::Left,
+        x: s0.x,
+        y: s0.y,
+        shift: false,
+        ctrl: false,
+        alt: false,
+    });
+    let s1 = d.screen(DVec3::new(1.0, 1.6, top));
+    d.send(Input::Move { x: s1.x, y: s1.y });
+    d.send(Input::Release {
+        button: Button::Left,
+    });
+    let w = d.s.document().assembly().world_of(&[g]).expect("placed");
+    assert!(
+        (w.matrix3.x_axis - DVec3::Y).length() < 1e-9,
+        "dragged: {w:?}"
+    );
+}
+
+/// The Line tool alone offers 45° from a woken edge (owner, 2026-12-07).
+#[test]
+fn the_line_tool_offers_45_degrees_from_a_woken_edge() {
+    let mut d = Driver::empty();
+    rect_on_ground(&mut d, 0.0, 0.0, 4.0, 4.0);
+    let probe = DVec3::new(7.5, 2.5, 0.0);
+    for (tool, offered) in [(LINE, true), (RECT, false)] {
+        d.tool(tool);
+        d.click(DVec3::new(6.0, 1.0, 0.0));
+        // Wake the square's front edge.
+        d.hover(DVec3::new(1.3, 0.0, 0.0));
+        d.wait(0.3);
+        d.hover(DVec3::new(1.3, 0.0, 0.0));
+        let s = d.screen(probe) + DVec2::new(3.0, 0.0);
+        d.send(Input::Move { x: s.x, y: s.y });
+        let i = d.s.inference().expect("inferred").clone();
+        assert_eq!(i.label == "45° from Edge", offered, "{tool}: {i:?}");
+        d.send(Input::Key { key: Key::Escape });
+    }
+}
