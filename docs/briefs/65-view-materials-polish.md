@@ -1,6 +1,6 @@
 # Brief 65: View & Materials Polish
 
-Status: **part 1 built** (2026-12-08, NOTES). Started 2026-12-08 (owner: "Go for Save Styles. Go for Profiles. Accurate X-ray is go"; earlier the same day: "we should do fog and ground options … Material stuff we should do").
+Status: **parts 1 to 3 built** (2026-12-08, NOTES). Started 2026-12-08 (owner: "Go for Save Styles. Go for Profiles. Accurate X-ray is go"; earlier the same day: "we should do fog and ground options … Material stuff we should do").
 
 Scope (owner, 2026-12-08):
 - **In:** saved styles, profiles and points, accurate X-ray, fog and ground options, the material items, curvature comb settings.

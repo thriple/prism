@@ -31,6 +31,10 @@ use crate::style::{FaceDraw, HiddenLines, Rgba, Style};
 
 /// The texture format the viewport draws into (sRGB values, like the canvas).
 pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// Accurate X-ray's targets: the weighted colours added up, and how much
+/// of what is behind shows through (View & Materials Polish part 3).
+const OIT_ACCUM: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const OIT_REVEAL: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 /// Where faces are drawn: the face's number (from 1) and its depth.
@@ -425,6 +429,11 @@ struct Target {
     planes_view: wgpu::TextureView,
     depth_view: wgpu::TextureView,
     ids_group: wgpu::BindGroup,
+    /// Accurate X-ray's two targets, and the group its last pass reads
+    /// them with.
+    accum_view: wgpu::TextureView,
+    reveal_view: wgpu::TextureView,
+    oit_group: wgpu::BindGroup,
 }
 
 struct Lines {
@@ -496,6 +505,12 @@ pub struct Renderer {
     shadow_group: wgpu::BindGroup,
     /// Faces see-through (X-ray): blended over what is behind.
     xray: [wgpu::RenderPipeline; 2],
+    /// Accurate X-ray: the faces' depth alone (for the tints), the faces
+    /// added into the two targets, and the pass that lays them over.
+    xray_depth: wgpu::RenderPipeline,
+    oit: wgpu::RenderPipeline,
+    oit_composite: wgpu::RenderPipeline,
+    oit_layout: wgpu::BindGroupLayout,
     tints: [wgpu::RenderPipeline; 2],
     ids: [wgpu::RenderPipeline; 2],
     line: wgpu::RenderPipeline,
@@ -652,6 +667,19 @@ impl Renderer {
                 visibility: wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Texture {
                     sample_type: wgpu::TextureSampleType::Uint,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }),
+        });
+        let oit_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("accurate x-ray"),
+            entries: &[0, 1].map(|binding| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
                     view_dimension: wgpu::TextureViewDimension::D2,
                     multisampled: false,
                 },
@@ -851,11 +879,46 @@ impl Renderer {
                 Some(wgpu::ColorTargetState {
                     format,
                     blend,
-                    write_mask: wgpu::ColorWrites::ALL,
+                    // Depth only: the faces' depth for the tints over
+                    // Accurate X-ray.
+                    write_mask: if label == "x-ray depth" {
+                        wgpu::ColorWrites::empty()
+                    } else {
+                        wgpu::ColorWrites::ALL
+                    },
                 })
             };
             let targets: Vec<_> = if fs == "id_fs" || fs == "game_id_fs" {
                 vec![target(ID_FORMAT), target(PLANE_FORMAT)]
+            } else if fs == "face_oit_fs" {
+                let add = wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::One,
+                    dst_factor: wgpu::BlendFactor::One,
+                    operation: wgpu::BlendOperation::Add,
+                };
+                let keep = wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::Zero,
+                    dst_factor: wgpu::BlendFactor::OneMinusSrc,
+                    operation: wgpu::BlendOperation::Add,
+                };
+                vec![
+                    Some(wgpu::ColorTargetState {
+                        format: OIT_ACCUM,
+                        blend: Some(wgpu::BlendState {
+                            color: add,
+                            alpha: add,
+                        }),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                    Some(wgpu::ColorTargetState {
+                        format: OIT_REVEAL,
+                        blend: Some(wgpu::BlendState {
+                            color: keep,
+                            alpha: keep,
+                        }),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                ]
             } else {
                 vec![target(COLOR_FORMAT)]
             };
@@ -1045,6 +1108,69 @@ impl Renderer {
                     back_bias,
                 ),
             ],
+            xray_depth: pipeline(
+                "x-ray depth",
+                "face_vs",
+                "face_fs",
+                face_l,
+                None,
+                Some(C::Greater),
+                true,
+                face_bias,
+            ),
+            oit: pipeline(
+                "accurate x-ray faces",
+                "face_vs",
+                "face_oit_fs",
+                face_l,
+                None,
+                Some(C::Always),
+                false,
+                face_bias,
+            ),
+            oit_composite: {
+                let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("accurate x-ray"),
+                    source: wgpu::ShaderSource::Wgsl(include_str!("oit.wgsl").into()),
+                });
+                let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("accurate x-ray"),
+                    bind_group_layouts: &[Some(&oit_layout)],
+                    immediate_size: 0,
+                });
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("accurate x-ray over the picture"),
+                    layout: Some(&layout),
+                    vertex: wgpu::VertexState {
+                        module: &module,
+                        entry_point: Some("oit_vs"),
+                        compilation_options: Default::default(),
+                        buffers: &[],
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &module,
+                        entry_point: Some("oit_fs"),
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: COLOR_FORMAT,
+                            blend: alpha,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    primitive: wgpu::PrimitiveState::default(),
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: DEPTH_FORMAT,
+                        depth_write_enabled: Some(false),
+                        depth_compare: Some(C::Always),
+                        stencil: wgpu::StencilState::default(),
+                        bias: none,
+                    }),
+                    multisample: wgpu::MultisampleState::default(),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            },
+            oit_layout,
             tints: [
                 pipeline(
                     "face tints (front)",
@@ -1400,8 +1526,42 @@ impl Renderer {
                 },
             ],
         });
+        let oit_target = |label, format| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: extent,
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
+        let accum_view = oit_target("accurate x-ray colours", OIT_ACCUM);
+        let reveal_view = oit_target("accurate x-ray see-through", OIT_REVEAL);
+        let oit_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("accurate x-ray"),
+            layout: &self.oit_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&accum_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&reveal_view),
+                },
+            ],
+        });
         self.target = Some(Target {
             size,
+            accum_view,
+            reveal_view,
+            oit_group,
             color_view: color.create_view(&Default::default()),
             depth_view: depth.create_view(&Default::default()),
             ids_view,
@@ -1690,7 +1850,15 @@ impl Renderer {
         let points: Vec<LineInstance> = scene
             .vertices
             .iter()
-            .map(|(_, p)| LineInstance::new(*p, *p, style.edge, style.point_size).flags(POINT))
+            .map(|(v, p)| {
+                // Outside the open group: faded, as its lines are.
+                let color = if scene.faded_vertices.contains(v) {
+                    style.edge.with_alpha(style.faded_alpha)
+                } else {
+                    style.edge
+                };
+                LineInstance::new(*p, *p, color, style.point_size).flags(POINT)
+            })
             .collect();
         self.points.set(device, "points", &points);
     }
@@ -1926,6 +2094,106 @@ impl Renderer {
         ]
     }
 
+    /// The hover, selection and preview tints over the faces drawn.
+    fn draw_tints(&self, pass: &mut wgpu::RenderPass<'_>) {
+        pass.set_bind_group(2, &self.tex_groups[0], &[]);
+        for p in &self.tints {
+            pass.set_pipeline(p);
+            for (idx, slots) in [
+                (&self.selected_faces, &[SELECT_TINT, STIPPLE][..]),
+                (&self.hover_faces, &[HOVER_TINT][..]),
+                (&self.preview_faces, &[PREVIEW][..]),
+            ] {
+                if let Some(b) = &idx.buffer {
+                    pass.set_index_buffer(b.slice(..), wgpu::IndexFormat::Uint32);
+                    for slot in slots {
+                        pass.set_bind_group(1, &self.draws[*slot].group, &[]);
+                        pass.draw_indexed(0..idx.count, 0, 0..1);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Accurate X-ray: every face added into the two targets, whatever its
+    /// order, then laid over the picture, then the tints.
+    fn accurate_xray(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &Target,
+        vb: &wgpu::Buffer,
+        ib: &wgpu::Buffer,
+    ) {
+        let depth = || {
+            Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &target.depth_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            })
+        };
+        let clear = |view, c: f64| {
+            Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: c,
+                        g: c,
+                        b: c,
+                        a: c,
+                    }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })
+        };
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("accurate x-ray faces"),
+            color_attachments: &[
+                clear(&target.accum_view, 0.0),
+                clear(&target.reveal_view, 1.0),
+            ],
+            depth_stencil_attachment: depth(),
+            ..Default::default()
+        });
+        pass.set_bind_group(0, &self.globals_group, &[]);
+        pass.set_bind_group(1, &self.draws[PLAIN].group, &[]);
+        pass.set_bind_group(3, &self.shadow_group, &[]);
+        pass.set_vertex_buffer(0, vb.slice(..));
+        pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+        pass.set_pipeline(&self.oit);
+        for b in &self.batches {
+            pass.set_bind_group(2, &self.tex_groups[b.group], &[]);
+            pass.draw_indexed(b.range.clone(), 0, 0..1);
+        }
+        drop(pass);
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("accurate x-ray over the picture"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &target.color_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: depth(),
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.oit_composite);
+        pass.set_bind_group(0, &target.oit_group, &[]);
+        pass.draw(0..3, 0..1);
+        pass.set_bind_group(0, &self.globals_group, &[]);
+        pass.set_bind_group(1, &self.draws[PLAIN].group, &[]);
+        pass.set_bind_group(3, &self.shadow_group, &[]);
+        pass.set_vertex_buffer(0, vb.slice(..));
+        self.draw_tints(&mut pass);
+    }
+
     /// Draw one frame into the viewport texture.
     pub fn render(
         &mut self,
@@ -2104,6 +2372,8 @@ impl Renderer {
             pass.set_bind_group(2, &self.tex_groups[0], &[]);
         }
 
+        // Accurate X-ray (View & Materials Polish part 3).
+        let accurate = s.faces == FaceDraw::XRay && s.xray_accurate;
         let faces = (s.faces != FaceDraw::None).then_some(()).and(
             self.face_vertices
                 .as_ref()
@@ -2120,7 +2390,13 @@ impl Renderer {
             // X-ray blends every face; otherwise the solid ones first, then
             // the see-through ones from the back to the front.
             let xray = s.faces == FaceDraw::XRay;
-            let pipes = if xray { &self.xray } else { &self.faces };
+            let pipes: &[wgpu::RenderPipeline] = if accurate {
+                std::slice::from_ref(&self.xray_depth)
+            } else if xray {
+                &self.xray
+            } else {
+                &self.faces
+            };
             for p in pipes {
                 pass.set_pipeline(p);
                 for b in &self.batches {
@@ -2157,25 +2433,14 @@ impl Renderer {
                     }
                 }
             }
-            pass.set_bind_group(2, &self.tex_groups[0], &[]);
-            for p in &self.tints {
-                pass.set_pipeline(p);
-                for (idx, slots) in [
-                    (&self.selected_faces, &[SELECT_TINT, STIPPLE][..]),
-                    (&self.hover_faces, &[HOVER_TINT][..]),
-                    (&self.preview_faces, &[PREVIEW][..]),
-                ] {
-                    if let Some(b) = &idx.buffer {
-                        pass.set_index_buffer(b.slice(..), wgpu::IndexFormat::Uint32);
-                        for slot in slots {
-                            pass.set_bind_group(1, &self.draws[*slot].group, &[]);
-                            pass.draw_indexed(0..idx.count, 0, 0..1);
-                        }
-                    }
-                }
+            if !accurate {
+                self.draw_tints(&mut pass);
             }
         }
         drop(pass);
+        if let (true, Some((vb, ib))) = (accurate, faces) {
+            self.accurate_xray(encoder, target, vb, ib);
+        }
 
         // Which face is in front at each pixel, for the lines.
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

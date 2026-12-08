@@ -1,3 +1,7 @@
+**New: accurate X-ray** (View Settings > X-ray > Sorting). Faces that cross through each other now blend correctly from any side, instead of one hiding the other. Fast is still there for very large models.
+
+**Better profile lines.** Edges where three or more faces meet get the right outline, a profile line seen through faces (with hidden lines shown) is drawn thin, and points outside the group you are editing fade with it.
+
 **New: saved styles** (View Settings). The styles now show as pictures of a small house drawn in each style. Change any setting and the style is marked as changed: Update Style keeps the change, Save as New Style keeps it as a style of your own, which you can rename or delete. Your styles are saved with the file.
 
 **New: Soften Edges window** (Window > Soften Edges, also in the Edit menu). Select edges or faces and drag the angle slider: edges whose faces meet at less than the angle turn soft, the rest plain. "Soften coplanar" decides edges between flat neighbours.

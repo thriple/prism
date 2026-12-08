@@ -322,6 +322,9 @@ pub struct Scene {
     pub edges: Vec<SceneEdge>,
     pub edge_index: BTreeMap<EdgeId, usize>,
     pub vertices: Vec<(VertexId, DVec3)>,
+    /// The vertices drawn faded: outside the open group (View & Materials
+    /// Polish part 2).
+    pub faded_vertices: BTreeSet<VertexId>,
     pub mesh: Mesh,
     pub bounds: Option<(DVec3, DVec3)>,
     pub tol: Tol,
@@ -407,6 +410,7 @@ impl Scene {
             edges: Vec::new(),
             edge_index: BTreeMap::new(),
             vertices: Vec::new(),
+            faded_vertices: BTreeSet::new(),
             mesh: Mesh::default(),
             bounds: model.bbox(),
             tol: model.tol(),
@@ -538,21 +542,62 @@ impl Scene {
                 let against = Some(f) != reference && first.is_some() && walks(f) == first;
                 Some(if against { -n } else { n })
             };
-            // An edge with three or more faces (a face left inside a solid,
-            // as after Push/Pull's new loop): where two of them lie flat on
-            // one side, those two are the ones seen, so the edge is not an
-            // outline from some views only.
+            // An edge with three or more faces (View & Materials Polish
+            // part 2): around the edge, the faces leave one widest gap.
+            // The edge is an outline exactly when the faces seen from the
+            // eye all lie to one side of it, which depends only on the two
+            // faces either side of that gap: they go first, with normals
+            // turned out into the gap, so the two-face rule decides. With
+            // no gap of half a turn or more, no view sees them all on one
+            // side: the two normals are made equal, never an outline.
+            let mut pair: Option<[DVec3; 2]> = None;
             if fs.len() > 2 {
-                let flat = (0..fs.len()).find_map(|i| {
-                    (i + 1..fs.len()).find_map(|j| {
-                        let (a, b) = (normal(fs[i])?, normal(fs[j])?);
-                        (a.dot(b) > 0.0 && s.tol.parallel(a, b)).then_some((i, j))
+                let (pa, pb) = (model.vertex(e.a), model.vertex(e.b));
+                let axis = (pb - pa).normalize_or_zero();
+                // Each face's direction into itself, square to the edge:
+                // its loops wind counter-clockwise about its normal, so the
+                // face lies left of the way it walks the edge.
+                let into: Vec<(FaceId, DVec3)> = fs
+                    .iter()
+                    .filter_map(|&f| {
+                        let n = model.face(f)?.surface.normal_at(mid);
+                        let walk = if walks(f)? { axis } else { -axis };
+                        Some((f, n.cross(walk).normalize_or_zero()))
                     })
-                });
-                if let Some((i, j)) = flat {
-                    let (a, b) = (fs[i], fs[j]);
-                    fs.retain(|f| *f != a && *f != b);
-                    fs.splice(0..0, [a, b]);
+                    .filter(|(_, d)| *d != DVec3::ZERO)
+                    .collect();
+                if into.len() == fs.len() && axis != DVec3::ZERO {
+                    let u = into[0].1;
+                    let w = axis.cross(u);
+                    let mut around: Vec<(f64, FaceId, DVec3)> = into
+                        .iter()
+                        .map(|&(f, d)| (d.dot(w).atan2(d.dot(u)), f, d))
+                        .collect();
+                    around.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    let k = around.len();
+                    // The gap from face i, turning forward, to face i + 1.
+                    let gap = |i: usize| {
+                        let next = around[(i + 1) % k].0;
+                        let g = next - around[i].0;
+                        if i + 1 == k {
+                            g + std::f64::consts::TAU
+                        } else {
+                            g
+                        }
+                    };
+                    let widest = (0..k)
+                        .max_by(|&i, &j| gap(i).total_cmp(&gap(j)))
+                        .unwrap_or(0);
+                    let (a, b) = (around[widest], around[(widest + 1) % k]);
+                    let na = axis.cross(a.2);
+                    let nb = if gap(widest) >= std::f64::consts::PI {
+                        b.2.cross(axis)
+                    } else {
+                        na
+                    };
+                    fs.retain(|f| *f != a.1 && *f != b.1);
+                    fs.splice(0..0, [a.1, b.1]);
+                    pair = Some([na, nb]);
                 }
             }
             let fid = |k: usize| fs.get(k).copied();
@@ -570,7 +615,7 @@ impl Scene {
                 b: model.vertex(e.b),
                 mid: e.curve.inner_points(model.vertex(e.a), model.vertex(e.b)),
                 curve: e.curve.clone(),
-                normals: [n(0), n(1)],
+                normals: pair.map_or([n(0), n(1)], |p| p.map(Some)),
                 faces: [fid(0), fid(1)],
                 curved: [bent.next(), bent.next()],
                 faded: false,
@@ -1112,6 +1157,9 @@ impl Scene {
         for (v, p) in other.vertices {
             let id = vmap[&v];
             self.vertex_owner.insert(id, owner);
+            if faded {
+                self.faded_vertices.insert(id);
+            }
             self.vertices.push((id, p));
         }
         self.palette.extend(other.palette);

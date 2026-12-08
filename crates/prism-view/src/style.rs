@@ -106,6 +106,9 @@ pub struct Style {
     pub hidden_dash: [f32; 2],
     /// How faces are drawn (from the view style, PLAN 1.14).
     pub faces: FaceDraw,
+    /// X-ray blends each pixel in depth order (order-independent), else
+    /// faces are blended as they come (View & Materials Polish part 3).
+    pub xray_accurate: bool,
     pub show_lines: bool,
     /// Every vertex as a small dot.
     pub show_points: bool,
@@ -334,6 +337,7 @@ impl Default for Style {
             hidden_alpha: 0.35,
             hidden_dash: [4.0, 4.0],
             faces: FaceDraw::Solid,
+            xray_accurate: true,
             show_lines: true,
             show_points: false,
             show_axes: true,

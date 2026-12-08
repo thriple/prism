@@ -67,3 +67,17 @@ fn a_lone_open_edge_stays_an_outline() {
     s.join_open_edges();
     assert!(at_centre_top(&s).iter().all(|e| e.faces[1].is_none()));
 }
+
+/// Points outside the open group fade with its lines (View & Materials
+/// Polish part 2).
+#[test]
+fn a_faded_copy_fades_its_points() {
+    let base = Scene::build(&half());
+    let mut s = base.clone();
+    assert!(s.faded_vertices.is_empty());
+    let moved = DAffine3::from_translation(DVec3::new(10.0, 0.0, 0.0));
+    s.merge(base.placed(&moved).expect("moved"), 1, true);
+    assert_eq!(s.faded_vertices.len(), base.vertices.len());
+    let (first, _) = s.vertices[0];
+    assert!(!s.faded_vertices.contains(&first), "the open group's own");
+}

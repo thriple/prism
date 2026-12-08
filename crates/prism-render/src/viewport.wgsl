@@ -190,6 +190,33 @@ fn sun_lit(r: vec3<f32>) -> f32 {
 
 @fragment
 fn face_fs(in: FaceOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    return face_color(in, front);
+}
+
+// Accurate X-ray (View & Materials Polish part 3): weighted blended
+// transparency. Each face adds its colour, weighted by nearness, to one
+// target and multiplies how much of the background shows through into
+// the other; a last pass divides out. The order faces come in does not
+// matter.
+struct OitOut {
+    @location(0) accum: vec4<f32>,
+    @location(1) reveal: vec4<f32>,
+};
+
+@fragment
+fn face_oit_fs(in: FaceOut, @builtin(front_facing) front: bool) -> OitOut {
+    let c = face_color(in, front);
+    // Reversed depth: 1 at the near plane, toward 0 far away (near and
+    // far fit the scene, so this needs no scale of the model's own).
+    let z = in.pos.z;
+    let w = c.a * clamp(3e3 * z * z * z, 1e-2, 3e3);
+    var o: OitOut;
+    o.accum = vec4<f32>(c.rgb * c.a, c.a) * w;
+    o.reveal = vec4<f32>(c.a);
+    return o;
+}
+
+fn face_color(in: FaceOut, front: bool) -> vec4<f32> {
     // Sampled before any branch (sampling needs uniform control flow).
     let tf = textureSample(tex_front, tex_samp, in.uv_front);
     let tb = textureSample(tex_back, tex_samp, in.uv_back);
@@ -355,6 +382,9 @@ struct LineOut {
     // Its ends relative to the eye.
     @location(7) @interpolate(flat) ra: vec3<f32>,
     @location(8) @interpolate(flat) rb: vec3<f32>,
+    // Half the plain width in px: a profile's hidden pieces are drawn
+    // plain (View & Materials Polish part 2).
+    @location(9) @interpolate(flat) plain: f32,
 };
 
 fn to_px(c: vec4<f32>) -> vec2<f32> {
@@ -433,6 +463,7 @@ fn line_vs(@builtin(vertex_index) vi: u32, l: LineIn) -> LineOut {
         }
     }
     let half = width * ppp * 0.5;
+    o.plain = l.shape.x * ppp * 0.5;
     let reach = half + 1.0;
     var dir = sb - sa;
     let len = length(dir);
@@ -568,7 +599,12 @@ fn line_fs(in: LineOut) -> @location(0) vec4<f32> {
     let along = in.geo.x;
     let across = in.geo.y;
     let len = in.geo.z;
-    let half = in.geo.w;
+    // Hidden lines (modes 1 and 2): a profile seen through faces is not
+    // an outline, so it is drawn at the plain width.
+    var half = in.geo.w;
+    if (d.mode.x > 0.5) {
+        half = min(half, in.plain);
+    }
     var dist = abs(across);
     if (along < 0.0) {
         dist = length(vec2<f32>(along, across));

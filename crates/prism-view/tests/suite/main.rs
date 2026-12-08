@@ -10,4 +10,5 @@ mod outline;
 mod placed;
 mod reversed;
 mod textures;
+mod three_faces;
 mod trimmed;

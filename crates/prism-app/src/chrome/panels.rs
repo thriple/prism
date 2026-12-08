@@ -1029,6 +1029,23 @@ fn view(
                 {
                     v.xray_opacity = o / 100.0;
                 }
+                // Accurate: crossing faces look right from any side
+                // (View & Materials Polish part 3).
+                use prism_view::view_style::XRaySort;
+                const SORTS: [&str; 2] = ["Accurate", "Fast"];
+                let mut k = usize::from(v.xray_sort == XRaySort::Fast);
+                if ui
+                    .add(prism_ui::widgets::SoftSelect::new(
+                        &mut k, &SORTS, "Sorting",
+                    ))
+                    .changed()
+                {
+                    v.xray_sort = if k == 1 {
+                        XRaySort::Fast
+                    } else {
+                        XRaySort::Accurate
+                    };
+                }
             }
             ui.add_space(size::MENU_PAD);
             caption(ui, format!("Line thickness {:.1} pt", v.line_width));
@@ -1121,13 +1138,12 @@ fn styles(
                     Some(id) => ui.add(egui::Image::new((*id, size)).sense(egui::Sense::click())),
                     None => ui.allocate_response(size, egui::Sense::click()),
                 };
-                let ring = if on {
-                    egui::Stroke::new(2.0, color::ACCENT)
-                } else {
-                    egui::Stroke::new(1.0, color::FROST)
-                };
-                ui.painter()
-                    .rect_stroke(resp.rect, 6.0, ring, egui::StrokeKind::Outside);
+                ui.painter().rect_stroke(
+                    resp.rect,
+                    theme::radius::TOOLTIP,
+                    color::swatch_ring(on),
+                    egui::StrokeKind::Outside,
+                );
                 let label = ui.add(
                     egui::Label::new(RichText::new(name).font(theme::small()).color(if on {
                         color::INK

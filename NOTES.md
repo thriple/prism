@@ -5908,3 +5908,20 @@ The owner found the 89 cases too many and many alike, so step 5's review was mad
 - **View Settings:** the Style dropdown is now a gallery: a picture of a small gable house (`scenes::style_sample`) in each style, drawn one a frame off the viewport (`Gpu::draw_style_thumb`, sharing the component pictures' renderer), redrawn when a style changes. Under it Update Style (when changed), Save as New Style, Reset Style (a built-in the document changed), and for a document style its name field and Delete. The card's subtitle says "● changed".
 - **Not checked by eye:** the gallery was built and tested without running the app here (no display); please look at its layout.
 - **Left over:** scenes remembering their style waits for Modes & Scenes; the pictures leave out the sun's ground shadow.
+
+## View & Materials Polish part 2: profiles and points (brief 65, 2026-12-08)
+
+- **Edges with three or more faces** (`Scene::build`): each face's direction into itself, square to the edge, is worked out exactly (loops wind counter-clockwise about the face's normal, so the face lies left of the way it walks the edge). Round the edge the faces leave one widest gap; the two faces either side of it go first, with normals turned out into the gap, and the shader's two-face rule decides. That is the same as "an outline when the faces seen all lie to one side of it on screen". A gap under half a turn (a fin standing off a box edge) gives equal normals: never an outline. This replaces the earlier rule that put two flat faces first; the inside-face test still passes (the flat pair bounds a gap of exactly half a turn, so equal normals).
+- **Profiles behind faces** (`viewport.wgsl`, `line_fs`): in Dashed and Faint hidden-line modes, a profile's hidden pieces are drawn at the plain width (a new flat varying, `plain`). With hidden lines off nothing changes: hidden pieces were never drawn.
+- **Points outside the open group** fade as its lines do (`Scene::faded_vertices`).
+- Tests: `three_faces.rs` (an inside face keeps the box's outline; a fin never is one), `a_faded_copy_fades_its_points`, GPU `a_hidden_profile_is_drawn_plain` (fails with the old shader).
+- **Left over:** X-ray shows every profile heavy (faces hide no lines there).
+
+## View & Materials Polish part 3: accurate X-ray (brief 65, 2026-12-08)
+
+- **View Settings > X-ray > Sorting:** Accurate (the default) or Fast (`ViewStyle::xray_sort`, saved per style; `Style::xray_accurate`).
+- **Accurate** is weighted blended order-independent transparency (McGuire and Bavoil 2013), which needs no GPU extras on the web: the faces add their weighted colour into a half-float RGBA target and multiply what shows through into a half-float red target (`face_oit_fs`), with no depth test against each other; `oit.wgsl` then divides out and lays the result over the picture. The weight uses reversed depth cubed (near and far fit the scene, so no model scale enters). The main pass still writes the faces' depth (a depth-only pipeline), so hover and selection tints land on the nearest face; they are drawn after the composite.
+- **Fast** was not sorted at all: back faces then front faces, in model order, with depth writes, so a face behind one drawn before it disappears. Kept as it was.
+- The two extra targets (10 bytes a pixel) are made with the viewport's other targets.
+- Test: GPU `accurate_xray_blends_crossing_faces_alike_on_both_sides` (an X of two panels seen square on mirrors itself in Accurate; Fast does not).
+- **Not checked:** the web build on a WebGL2-only browser (half-float targets need `EXT_color_buffer_float`); WebGPU browsers support them.

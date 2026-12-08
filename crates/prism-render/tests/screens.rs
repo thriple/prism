@@ -1569,3 +1569,137 @@ fn a_game_wheel_draws() {
     );
     img.save("game-wheel-tread");
 }
+
+/// A profile seen through faces is not an outline (View & Materials Polish
+/// part 2): with hidden lines shown, its hidden piece is as thin as a
+/// plain line, while its visible piece stays heavy.
+#[test]
+fn a_hidden_profile_is_drawn_plain() {
+    use prism_view::style::HiddenLines;
+    let Some((_turn, mut g)) = gpu() else { return };
+    let mut m = Model::new();
+    // The box, and a post in front of its left edge's lower part.
+    for (x0, y0, x1, y1, h) in [(0.0, 0.0, 2.0, 2.0, 2.0), (1.5, -2.0, 2.5, -1.2, 1.6)] {
+        prism_ops::add_rect(&mut m, x0, y0, x1, y1, 0.0);
+        let mid = DVec3::new((x0 + x1) / 2.0, (y0 + y1) / 2.0, 0.0);
+        let f = prism_ops::face_at(&m, mid).expect("base");
+        let up = m.face(f).expect("f").plane().unwrap().normal.z > 0.0;
+        prism_ops::push_pull(&mut m, f, if up { h } else { -h }, false);
+    }
+    let cam = Camera {
+        eye: DVec3::new(5.0, -4.0, 4.0),
+        target: DVec3::new(1.0, 1.0, 1.0),
+    };
+    let shot = |g: &mut common::Gpu, hidden: HiddenLines, profile: f32, name: &str| {
+        let style = Style {
+            hidden_lines: hidden,
+            hidden_alpha: 1.0,
+            profile_width: profile,
+            edge_width: 1.0,
+            ..Style::default()
+        };
+        let img = g.shot(&m, cam, 640, 400, 1.0, &style, &Highlight::default());
+        img.save(name);
+        img
+    };
+    // Pixels across the left edge, along the row through `p`, that differ
+    // from the colour 12 px to the left.
+    let width = |img: &common::Image, p: DVec3| {
+        let (x, y) = cam_px(&cam, p);
+        let ground = img.at(x - 12, y);
+        (x - 8..x + 8)
+            .filter(|x| {
+                let c = img.at(*x, y);
+                (0..3).any(|i| c[i].abs_diff(ground[i]) > 40)
+            })
+            .count()
+    };
+    let (low, high) = (DVec3::new(0.0, 0.0, 0.4), DVec3::new(0.0, 0.0, 1.9));
+    let off = shot(&mut g, HiddenLines::Off, 6.0, "hidden-profile-off");
+    assert_eq!(width(&off, low), 0, "the post hides the lower part");
+    assert!(width(&off, high) > 0, "the upper part shows");
+    let heavy = shot(&mut g, HiddenLines::Faint, 6.0, "hidden-profile-heavy");
+    let plain = shot(&mut g, HiddenLines::Faint, 0.0, "hidden-profile-plain");
+    let (h, p) = (width(&heavy, low), width(&plain, low));
+    assert!(
+        h > 0 && h <= p + 1,
+        "hidden: {h} px with profiles, {p} px without"
+    );
+    assert!(
+        width(&heavy, high) > width(&plain, high) + 2,
+        "the seen part stays heavy"
+    );
+}
+
+/// Accurate X-ray (View & Materials Polish part 3): two panels crossing
+/// in an X, seen square on, make a picture that is its own mirror image:
+/// each side shows both panels blended. Fast X-ray blends them in the
+/// order drawn, so one side differs from the other.
+#[test]
+fn accurate_xray_blends_crossing_faces_alike_on_both_sides() {
+    use prism_geom::Surface;
+    use prism_math::{Plane, newell};
+    use prism_topo::Face;
+    use prism_view::view_style::{ViewStyle, XRaySort};
+    let Some((_turn, mut g)) = gpu() else { return };
+    let mut m = Model::new();
+    for turn in [30f64, -30.0] {
+        let u = DVec3::new(turn.to_radians().cos(), turn.to_radians().sin(), 0.0);
+        let mut pts = vec![-u, u, u + DVec3::Z * 2.0, -u + DVec3::Z * 2.0];
+        // Facing the eye.
+        if newell(&pts).y > 0.0 {
+            pts.reverse();
+        }
+        let v: Vec<_> = pts.iter().map(|p| m.add_vertex(*p)).collect();
+        for k in 0..4 {
+            m.add_edge(v[k], v[(k + 1) % 4]);
+        }
+        m.add_face(Face::new(
+            v,
+            vec![],
+            Surface::Plane(Plane::new(DVec3::Z, newell(&pts))),
+        ));
+    }
+    let cam = Camera {
+        eye: DVec3::new(0.0, -6.0, 1.0),
+        target: DVec3::new(0.0, 0.0, 1.0),
+    };
+    let (w, h) = (320u32, 240u32);
+    let unlike = |g: &mut common::Gpu, sort: XRaySort, name: &str| {
+        let style = Style {
+            show_grid: false,
+            show_axes: false,
+            ground_shadow: false,
+            shadow_alpha: 0.0,
+            diffuse: 0.0,
+            ambient: 1.0,
+            ..ViewStyle {
+                xray: true,
+                xray_sort: sort,
+                xray_opacity: 0.5,
+                lines: false,
+                ..ViewStyle::default()
+            }
+            .apply(&Style::default())
+        };
+        let img = g.shot(&m, cam, w, h, 1.0, &style, &Highlight::default());
+        img.save(name);
+        let mut n = 0;
+        for y in 0..h {
+            for x in 0..w / 2 {
+                let (p, q) = (img.at(x, y), img.at(w - 1 - x, y));
+                if (0..3).any(|i| p[i].abs_diff(q[i]) > 6) {
+                    n += 1;
+                }
+            }
+        }
+        n
+    };
+    let fast = unlike(&mut g, XRaySort::Fast, "xray-fast");
+    let accurate = unlike(&mut g, XRaySort::Accurate, "xray-accurate");
+    assert!(fast > 300, "Fast: {fast} pixels unlike their mirror");
+    assert!(
+        accurate < 30,
+        "Accurate: {accurate} pixels unlike their mirror"
+    );
+}

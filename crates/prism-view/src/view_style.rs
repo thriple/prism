@@ -31,6 +31,18 @@ pub enum LineColor {
     ByAxis,
 }
 
+/// How X-ray blends faces (View & Materials Polish part 3).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum XRaySort {
+    /// Each pixel blends every face over it in depth order: crossing faces
+    /// look right from any side.
+    #[default]
+    Accurate,
+    /// Faces blend in the order they are drawn: cheaper, but crossing
+    /// faces can show the wrong one in front.
+    Fast,
+}
+
 /// The named styles.
 pub const PRESETS: [&str; 5] = ["Default", "Hidden Line", "X-ray", "Technical", "Wireframe"];
 
@@ -80,6 +92,7 @@ pub struct ViewStyle {
     pub xray: bool,
     /// 0 to 1.
     pub xray_opacity: f32,
+    pub xray_sort: XRaySort,
     /// Lighting: the sun (else the default light), and shadows.
     pub sun: bool,
     pub shadows: bool,
@@ -135,6 +148,7 @@ impl ViewStyle {
             combs: false,
             xray: false,
             xray_opacity: 0.5,
+            xray_sort: XRaySort::Accurate,
             sun: false,
             shadows: true,
             // Midsummer afternoon in Guam, where the owner is.
@@ -185,6 +199,7 @@ impl ViewStyle {
         s.lines_by_axis = self.line_color == LineColor::ByAxis;
         s.textures = self.textures;
         s.zebra = self.zebra;
+        s.xray_accurate = self.xray_sort == XRaySort::Accurate;
         s.faces = if !self.faces || self.face_style == FaceStyle::Wireframe {
             FaceDraw::None
         } else if self.xray {
