@@ -5953,3 +5953,13 @@ The owner found the 89 cases too many and many alike, so step 5's review was mad
 - **Combs on faces:** a selected freeform face (patch) shows combs on its spline sides and on three lines across it each way, through its own parameters (u or v a quarter, a half and three quarters along). The inner lines' bends come from the circle through each sampled point and its neighbours (`bends_of`); sides use the curve's exact curvature as before. Scale multiplies the tooth length (0.15 of the curve's length at 1); density multiplies the teeth.
 - Tests: `comb_settings_and_combs_on_a_freeform_face`, `zebra_settings_reach_the_drawing_style`, and the loft zebra screenshot test (wider stripes change band less; turned stripes make another picture).
 - **Left over:** a trimmed patch's inner lines run over the whole patch, trimmed-away parts included; arcs and circles on a face's sides get no comb (their bend is the same all along). **Not checked by eye:** the new sliders (no display here).
+
+## Loft & Sweep Controls part 1: styles, tension and ghosts (brief 66, 2026-12-08)
+
+- Brief 66 written (six parts, from the PLAN row, feature map B and C, and the curve-tools mockup).
+- `sides::Style` (Normal, Loose, Tight, Straight, Uniform) and `Preset.tension` (0 to 100, 50 by default) replace `Preset.straight`. Old files, journals and recordings read `straight` as Straight or Normal (`PresetRead`); `LoftOp::Straight` still works.
+- Normal at 50 is exactly the old smooth loft (the kernel's skin). Other tensions and Tight add a row halfway between each pair of sections, pulled toward (or away from) the straight band, and fit smoothly through all of them (`pulled`), so there is no crease at a section. Uniform spaces the sections evenly. Loose uses the sections as control rows (degree up to 3); its middle sections stay as curves, and its rows of faces sit at each section's Greville value.
+- Loft window: a Style row, a Tension slider (greyed for Loose and Straight, and for rings and two sections), "Show other styles as ghosts" (on). Ghosts are the other four styles as faint dashed violet lines (`Feedback::loft_ghost`), over the preview and over the last loft while a preset can change it.
+- Default used: **Developable** is not offered yet; a true developable strip needs its own fit (a later part, or its own decision).
+- Not changed: DECISIONS #43 (the loft makes a new surface; the order of geometry rules is the same). The ghost toggle is not saved between sessions.
+- Tests: `sides::tests::loft_styles_and_tension`, `older_presets_read_as_styles`; tools `loft_styles_tension_and_ghosts`.

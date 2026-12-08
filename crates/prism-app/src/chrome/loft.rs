@@ -3,9 +3,10 @@
 //! active.
 
 use egui::{RichText, Ui};
+use prism_ops::sides::Style;
 use prism_tools::session::LoftOp;
 use prism_ui::theme::{color, size};
-use prism_ui::widgets::{SideCard, SoftButton, SoftSlider};
+use prism_ui::widgets::{SideCard, SoftButton, SoftSlider, SoftToggle};
 
 use super::panels::{PanelData, PanelOp, Panels, after_card};
 
@@ -74,31 +75,60 @@ pub(super) fn card(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<
                     }
                 });
                 ui.add_space(size::MENU_PAD);
-                ui.horizontal(|ui| {
-                    for (label, straight, tip) in [
-                        ("Smooth", false, "Smooth through the sections"),
-                        ("Straight", true, "Straight between sections"),
-                    ] {
-                        let tip = if r.straight_applies {
-                            tip
-                        } else {
-                            "Only shapes a loft through three or more sections"
-                        };
+                let applies = |tip: &'static str| {
+                    if r.style_applies {
+                        tip
+                    } else {
+                        "Only shapes a loft through three or more sections"
+                    }
+                };
+                muted(ui, "Style");
+                ui.horizontal_wrapped(|ui| {
+                    for style in Style::ALL {
+                        let tip = applies(style.tip());
                         if ui
                             .add_enabled(
-                                r.straight_applies,
-                                SoftButton::new(label)
+                                r.style_applies,
+                                SoftButton::new(style.label())
                                     .small()
-                                    .selected(r.straight == straight),
+                                    .selected(r.style == style),
                             )
                             .on_hover_text(tip)
                             .on_disabled_hover_text(tip)
                             .clicked()
                         {
-                            ops.push(PanelOp::Loft(LoftOp::Straight(straight)));
+                            ops.push(PanelOp::Loft(LoftOp::Style(style)));
                         }
                     }
                 });
+                let tensioned = r.style_applies && r.style.tensioned();
+                muted(ui, &format!("Tension: {}", r.tension));
+                let mut tension = f32::from(r.tension);
+                let tip = if tensioned {
+                    "More pulls the loft tight between sections, less lets it bulge"
+                } else if r.style_applies {
+                    "Only shapes the smooth styles: Normal, Tight and Uniform"
+                } else {
+                    applies("")
+                };
+                if ui
+                    .add_enabled(
+                        tensioned,
+                        SoftSlider::new(&mut tension, 0.0..=100.0, "Tension").step(1.0),
+                    )
+                    .on_hover_text(tip)
+                    .on_disabled_hover_text(tip)
+                    .changed()
+                {
+                    ops.push(PanelOp::Loft(LoftOp::Tension(tension.round() as u8)));
+                }
+                let mut ghosts = r.ghosts;
+                if ui
+                    .add(SoftToggle::new(&mut ghosts, "Show other styles as ghosts"))
+                    .changed()
+                {
+                    ops.push(PanelOp::Loft(LoftOp::Ghosts(ghosts)));
+                }
                 muted(ui, &format!("Rows: {}", r.rows));
                 let mut rows = r.rows as f32;
                 if ui

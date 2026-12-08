@@ -202,11 +202,13 @@ pub struct Feedback {
     pub smart_align: Rgba,
     pub smart_space: Rgba,
     /// The Loft tool: each side picked in its own colour, the side being
-    /// picked, the edges that would close the ring, and the preview.
+    /// picked, the edges that would close the ring, the preview, and the
+    /// other styles' ghosts (brief 66).
     pub loft_sides: [Rgba; 6],
     pub loft_current: Rgba,
     pub loft_close: Rgba,
     pub loft_preview: Rgba,
+    pub loft_ghost: Rgba,
 }
 
 impl Default for Feedback {
@@ -263,6 +265,7 @@ impl Default for Feedback {
             loft_current: Rgba::rgb(0x1f, 0x5f, 0xe0),
             loft_close: Rgba::rgb(0xe8, 0x74, 0x2a),
             loft_preview: Rgba::rgb(0x1f, 0x5f, 0xe0).with_alpha(alpha(0.7)),
+            loft_ghost: Rgba::rgb(0x8a, 0x5c, 0xe6).with_alpha(alpha(0.45)),
         }
     }
 }

@@ -17,16 +17,18 @@
 //! - Curves selected when the tool starts become its sides (owner,
 //!   2026-12-03), split and ordered as `loft_from_selection` says.
 //! - Esc steps back one side; with none, it leaves the tool.
-//! - Right after a loft, the presets (smooth or straight, rows) change it.
-//!   Smooth or straight only shapes a loft through three or more sections,
-//!   so it is greyed for a ring or two sections.
+//! - Right after a loft, the presets (style, tension, rows) change it.
+//!   Style and tension only shape a loft through three or more sections,
+//!   so they are greyed for a ring or two sections (brief 66).
+//! - The other styles show as faint dashed ghosts over the preview, and
+//!   over the last loft while a preset can change it.
 
 use std::collections::BTreeSet;
 
 use prism_doc::Command;
 use prism_geom::NurbsSurface;
 use prism_math::{DVec2, DVec3};
-use prism_ops::sides::{self, Preset, Shape, Side};
+use prism_ops::sides::{self, Preset, Shape, Side, Style};
 use prism_topo::EdgeId;
 use prism_view::overlay::{Label, Line, Overlay};
 use prism_view::{Hit, View};
@@ -57,8 +59,15 @@ pub enum LoftOp {
     Remove(usize),
     /// The sharpest turn a side runs on through, in degrees.
     Turn(f64),
-    /// Straight between sections (else smooth).
+    /// Straight between sections (else smooth): from recordings made
+    /// before the styles.
     Straight(bool),
+    /// How the loft runs between sections.
+    Style(Style),
+    /// Tension, 0 to 100.
+    Tension(u8),
+    /// Show the other styles as ghosts.
+    Ghosts(bool),
     /// Rows of faces.
     Rows(usize),
 }
@@ -71,9 +80,11 @@ pub struct LoftPanel {
     /// Edges in the side being picked.
     pub current: usize,
     pub turn_deg: f64,
-    pub straight: bool,
-    /// Smooth or straight changes the loft (three or more sections).
-    pub straight_applies: bool,
+    pub style: Style,
+    pub tension: u8,
+    /// Style and tension change the loft (three or more sections).
+    pub style_applies: bool,
+    pub ghosts: bool,
     pub rows: usize,
     pub can_next: bool,
     pub can_make: bool,
@@ -121,6 +132,8 @@ pub(super) struct Lofting {
     sections: usize,
     preview: Vec<NurbsSurface>,
     cuts: Vec<Vec<DVec3>>,
+    /// The other styles' surfaces, drawn faintly.
+    ghosts: Vec<NurbsSurface>,
 }
 
 impl Lofting {
@@ -374,8 +387,47 @@ impl Session {
         l.cuts = found.cuts;
         l.tip = found.tip;
         l.closing = found.closing;
+        self.lofting.ghosts = self.loft_ghost_surfaces();
         self.overlay_dirty = true;
         self.dirty = true;
+    }
+
+    /// The other styles' lofts through the sections being picked, or
+    /// through the last loft's while a preset can change it.
+    fn loft_ghost_surfaces(&self) -> Vec<NurbsSurface> {
+        if !self.loft_ghosts || !self.loft_straight_applies() {
+            return Vec::new();
+        }
+        let l = &self.lofting;
+        let edges = if l.is_empty() {
+            match &self.loft_last {
+                Some(last) => last.clone(),
+                None => return Vec::new(),
+            }
+        } else if l.valid && !l.ring {
+            l.ordered.clone()
+        } else {
+            return Vec::new();
+        };
+        let model = self.work_model();
+        let Ok(list) = edges
+            .iter()
+            .map(|e| sides::side(model, e))
+            .collect::<Result<Vec<Side>, _>>()
+        else {
+            return Vec::new();
+        };
+        Style::ALL
+            .into_iter()
+            .filter(|s| *s != self.loft_preset.style)
+            .filter_map(|style| {
+                let p = Preset {
+                    style,
+                    ..self.loft_preset
+                };
+                sides::surfaces(model, &list, p).ok()?.into_iter().next()
+            })
+            .collect()
     }
 
     fn loft_found(&self) -> Found {
@@ -510,6 +562,7 @@ impl Session {
             self.loft_last = Some(all);
             self.loft_last_sections = sections;
             self.loft_last_faces = self.new_faces(&before);
+            self.lofting.ghosts = self.loft_ghost_surfaces();
             self.overlay_dirty = true;
             self.refresh();
         }
@@ -521,7 +574,7 @@ impl Session {
         if p == self.loft_preset {
             return;
         }
-        // Smooth or straight changes nothing here: keep it for the next.
+        // Style and tension change nothing here: keep them for the next.
         let only_straight = p.rows == self.loft_preset.rows;
         self.loft_preset = p;
         if only_straight && !self.loft_straight_applies() {
@@ -574,9 +627,21 @@ impl Session {
                 }
             }
             LoftOp::Straight(s) => self.loft_set_preset(Preset {
-                straight: s,
+                style: if s { Style::Straight } else { Style::Normal },
                 ..self.loft_preset
             }),
+            LoftOp::Style(style) => self.loft_set_preset(Preset {
+                style,
+                ..self.loft_preset
+            }),
+            LoftOp::Tension(t) => self.loft_set_preset(Preset {
+                tension: t.min(100),
+                ..self.loft_preset
+            }),
+            LoftOp::Ghosts(on) => {
+                self.loft_ghosts = on;
+                self.lofting.ghosts = self.loft_ghost_surfaces();
+            }
             LoftOp::Rows(r) => self.loft_set_preset(Preset {
                 rows: r.clamp(1, sides::MAX_ROWS),
                 ..self.loft_preset
@@ -607,7 +672,7 @@ impl Session {
             .collect()
     }
 
-    /// Whether smooth or straight would change the loft: only through
+    /// Whether a style or tension would change the loft: only through
     /// three or more sections (the sides picked, else the last loft).
     fn loft_straight_applies(&self) -> bool {
         let l = &self.lofting;
@@ -675,8 +740,10 @@ impl Session {
                 sides: l.sides.iter().map(Vec::len).collect(),
                 current: l.current.len(),
                 turn_deg: self.loft_turn,
-                straight: self.loft_preset.straight,
-                straight_applies: self.loft_straight_applies(),
+                style: self.loft_preset.style,
+                tension: self.loft_preset.tension,
+                style_applies: self.loft_straight_applies(),
+                ghosts: self.loft_ghosts,
                 rows: self.loft_preset.rows,
                 can_next: !l.current.is_empty(),
                 can_make: l.valid,
@@ -791,28 +858,43 @@ impl Session {
                 });
             }
         }
+        let ghost = [fb.guide_dash[0] * 0.5, fb.guide_dash[1] * 0.5];
+        for s in &self.lofting.ghosts {
+            surface_lines(o, s, fb.loft_ghost, fb.guide_width, ghost);
+        }
         for s in &self.lofting.preview {
-            let [(u0, u1), (v0, v1)] = s.domain();
-            for k in 0..=PREVIEW_LINES {
-                let f = k as f64 / PREVIEW_LINES as f64;
-                for along_u in [true, false] {
-                    let at = |t: f64| {
-                        if along_u {
-                            s.eval(u0 + (u1 - u0) * t, v0 + (v1 - v0) * f)
-                        } else {
-                            s.eval(u0 + (u1 - u0) * f, v0 + (v1 - v0) * t)
-                        }
-                    };
-                    for j in 0..PREVIEW_STEPS {
-                        o.lines.push(Line {
-                            a: at(j as f64 / PREVIEW_STEPS as f64),
-                            b: at((j + 1) as f64 / PREVIEW_STEPS as f64),
-                            color: fb.loft_preview,
-                            width: fb.guide_width,
-                            dash: solid,
-                        });
-                    }
+            surface_lines(o, s, fb.loft_preview, fb.guide_width, solid);
+        }
+    }
+}
+
+/// Lines across a surface each way, for a preview.
+fn surface_lines(
+    o: &mut Overlay,
+    s: &NurbsSurface,
+    color: prism_view::style::Rgba,
+    width: f32,
+    dash: [f32; 2],
+) {
+    let [(u0, u1), (v0, v1)] = s.domain();
+    for k in 0..=PREVIEW_LINES {
+        let f = k as f64 / PREVIEW_LINES as f64;
+        for along_u in [true, false] {
+            let at = |t: f64| {
+                if along_u {
+                    s.eval(u0 + (u1 - u0) * t, v0 + (v1 - v0) * f)
+                } else {
+                    s.eval(u0 + (u1 - u0) * f, v0 + (v1 - v0) * t)
                 }
+            };
+            for j in 0..PREVIEW_STEPS {
+                o.lines.push(Line {
+                    a: at(j as f64 / PREVIEW_STEPS as f64),
+                    b: at((j + 1) as f64 / PREVIEW_STEPS as f64),
+                    color,
+                    width,
+                    dash,
+                });
             }
         }
     }

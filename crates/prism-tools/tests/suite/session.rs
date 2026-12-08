@@ -6737,6 +6737,79 @@ fn a_square_ring_is_one_patch_and_two_curves_loft() {
     assert_eq!(d.faces(), 0, "one undo step");
 }
 
+/// Brief 66 part 1: the loft's style, tension and ghosts, before the loft
+/// and on the last loft.
+#[test]
+fn loft_styles_tension_and_ghosts() {
+    use prism_ops::sides::{Style, TENSION};
+    use prism_tools::session::{LOFT, LoftOp};
+    let mut m = prism_topo::Model::new();
+    for (y, z) in [(0.0, 0.0), (3.0, 2.0), (6.0, 0.0)] {
+        prism_ops::add_segment(&mut m, DVec3::new(0.0, y, z), DVec3::new(3.0, y, z));
+    }
+    let mut d = Driver::new(Document::with_model(m));
+    d.look(Camera {
+        eye: DVec3::new(1.5, -6.0, 9.0),
+        target: DVec3::new(1.5, 3.0, 0.0),
+    });
+    d.tool(SELECT);
+    act(&mut d, "edit.selall");
+    d.tool(LOFT);
+    let p = d.s.loft_panel().unwrap();
+    assert!(p.style_applies && p.ghosts);
+    assert_eq!((p.style, p.tension), (Style::Normal, TENSION));
+    // Ghosts: the four other styles, drawn over the preview.
+    let with = d.s.overlay().lines.len();
+    d.s.loft_input(LoftOp::Ghosts(false));
+    let without = d.s.overlay().lines.len();
+    assert!(with > without, "{with} {without}");
+    d.s.loft_input(LoftOp::Ghosts(true));
+    assert_eq!(d.s.overlay().lines.len(), with);
+    // The height of the loft halfway between the first two sections.
+    let half = |d: &Driver| {
+        let m = d.s.model();
+        m.faces()
+            .filter_map(|(_, f)| match &f.surface {
+                prism_geom::Surface::Nurbs(p) => Some(p.surface.clone()),
+                _ => None,
+            })
+            .flat_map(|s| {
+                let [(u0, u1), (v0, v1)] = s.domain();
+                (0..=400)
+                    .map(|k| s.eval((u0 + u1) / 2.0, v0 + (v1 - v0) * k as f64 / 400.0))
+                    .collect::<Vec<_>>()
+            })
+            .filter(|q| (q.y - 1.5).abs() < 0.02)
+            .map(|q| q.z)
+            .fold(f64::MIN, f64::max)
+    };
+    key(&mut d, Key::Enter);
+    assert_eq!(d.faces(), 2);
+    let normal = half(&d);
+    assert!(
+        normal > 1.05,
+        "smooth bulges above the straight band: {normal}"
+    );
+    // Tension changes the last loft in place; more pulls it tighter.
+    d.s.loft_input(LoftOp::Tension(100));
+    assert_eq!(d.faces(), 2);
+    let tight = half(&d);
+    assert!(tight < normal - 0.02 && tight > 1.0, "{tight} {normal}");
+    valid(&d);
+    // Loose passes below the middle section; the window says so.
+    d.s.loft_input(LoftOp::Style(Style::Loose));
+    assert_eq!(d.s.loft_panel().unwrap().style, Style::Loose);
+    assert_eq!(d.faces(), 2);
+    valid(&d);
+    // Ghosts show over the last loft too.
+    let with = d.s.overlay().lines.len();
+    d.s.loft_input(LoftOp::Ghosts(false));
+    assert!(d.s.overlay().lines.len() < with);
+    // One undo step takes the loft away.
+    undo(&mut d);
+    assert_eq!(d.faces(), 0);
+}
+
 /// Owner, 2026-12-03: the Loft tool takes the curves already selected as
 /// its sides (the old Draw > Surface > Loft left the menu). Curves apart are
 /// put in order by where they are; a selected square becomes a ring of
@@ -6843,10 +6916,7 @@ fn a_ring_picked_out_of_order_and_edge_by_edge_fills_with_one_enter() {
     assert_eq!(p.sides, vec![1, 1, 1]);
     assert_eq!(p.current, 2, "both edges in the last side");
     assert_eq!(p.makes.as_deref(), Some("Fill a ring of 4 sides"));
-    assert!(
-        !p.straight_applies,
-        "smooth or straight does not shape a ring"
-    );
+    assert!(!p.style_applies, "smooth or straight does not shape a ring");
     // Smooth or straight leaves the picked ring alone.
     let v = d.s.version();
     d.s.loft_input(LoftOp::Straight(true));

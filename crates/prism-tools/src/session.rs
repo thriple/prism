@@ -722,6 +722,8 @@ pub struct Session {
     lofting: lofting::Lofting,
     loft_turn: f64,
     loft_preset: prism_ops::sides::Preset,
+    /// Show the other loft styles as ghosts (brief 66).
+    loft_ghosts: bool,
     loft_last: Option<Vec<Vec<prism_topo::EdgeId>>>,
     /// How many sections the last loft went through (0 for a ring).
     loft_last_sections: usize,
@@ -1112,6 +1114,7 @@ impl Session {
             lofting: lofting::Lofting::default(),
             loft_turn: prism_ops::sides::TURN_DEG,
             loft_preset: prism_ops::sides::Preset::default(),
+            loft_ghosts: true,
             loft_last: None,
             loft_last_sections: 0,
             loft_last_faces: Vec::new(),

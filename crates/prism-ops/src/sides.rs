@@ -46,20 +46,122 @@ pub const CLOSED_SIDE: &str =
 pub const PERIODIC_PART: &str =
     "Part of a closed smooth curve cannot be a side yet; pick all of it.";
 
+/// How a loft runs between its sections (brief 66).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Style {
+    /// Smooth through every section, spaced by the gaps between them.
+    #[default]
+    Normal,
+    /// The sections pull the surface like control points; it passes
+    /// through the first and last only.
+    Loose,
+    /// Smooth, hugging each section more closely between them.
+    Tight,
+    /// Flat bands between sections.
+    Straight,
+    /// Smooth, spaced evenly whatever the gaps.
+    Uniform,
+}
+
+impl Style {
+    pub const ALL: [Style; 5] = [
+        Style::Normal,
+        Style::Loose,
+        Style::Tight,
+        Style::Straight,
+        Style::Uniform,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Style::Normal => "Normal",
+            Style::Loose => "Loose",
+            Style::Tight => "Tight",
+            Style::Straight => "Straight",
+            Style::Uniform => "Uniform",
+        }
+    }
+
+    /// What it does, for a tooltip.
+    pub fn tip(self) -> &'static str {
+        match self {
+            Style::Normal => "Smooth through every section",
+            Style::Loose => {
+                "The sections pull the surface; it passes through the first and last only"
+            }
+            Style::Tight => "Smooth, hugging each section closely",
+            Style::Straight => "Flat bands between sections",
+            Style::Uniform => "Smooth, spaced evenly whatever the gaps between sections",
+        }
+    }
+
+    /// Whether tension shapes it.
+    pub fn tensioned(self) -> bool {
+        matches!(self, Style::Normal | Style::Tight | Style::Uniform)
+    }
+}
+
+/// The tension a loft starts with (0 to 100).
+pub const TENSION: u8 = 50;
+
 /// How the surface runs between sections, and how many rows of faces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(from = "PresetRead")]
 pub struct Preset {
-    /// Straight between sections (else smooth through them).
-    pub straight: bool,
+    pub style: Style,
+    /// How tight a smooth style is between sections, 0 to 100 (50 as
+    /// fitted; more pulls toward the straight band, less bulges out).
+    pub tension: u8,
     /// Rows of faces between each pair of sections, or in each patch of a
     /// fill (1 for none added).
     pub rows: usize,
 }
 
+/// A preset as read: older files say only straight or smooth.
+#[derive(serde::Deserialize)]
+struct PresetRead {
+    #[serde(default)]
+    style: Option<Style>,
+    #[serde(default)]
+    straight: bool,
+    #[serde(default = "tension")]
+    tension: u8,
+    rows: usize,
+}
+
+fn tension() -> u8 {
+    TENSION
+}
+
+impl From<PresetRead> for Preset {
+    fn from(r: PresetRead) -> Preset {
+        let style = r.style.unwrap_or(if r.straight {
+            Style::Straight
+        } else {
+            Style::Normal
+        });
+        Preset {
+            style,
+            tension: r.tension.min(100),
+            rows: r.rows,
+        }
+    }
+}
+
+impl Preset {
+    /// How far the rows halfway between sections are pulled toward the
+    /// straight band (0 for none, less than 0 away from it).
+    fn pull(self) -> f64 {
+        let base = if self.style == Style::Tight { 0.5 } else { 0.0 };
+        (base + (f64::from(self.tension) - f64::from(TENSION)) / 50.0 * 0.8).clamp(-0.8, 0.9)
+    }
+}
+
 impl Default for Preset {
     fn default() -> Preset {
         Preset {
-            straight: false,
+            style: Style::Normal,
+            tension: TENSION,
             rows: 1,
         }
     }
@@ -656,7 +758,12 @@ fn ring_surfaces(sides: &[Side], turned: &[bool]) -> Result<Vec<NurbsSurface>, &
 
 /// The surface through sections, in the order given, and the parameter
 /// of each section across it.
-fn loft_surface(sides: &[Side], preset: Preset) -> Result<(NurbsSurface, Vec<f64>), &'static str> {
+/// The loft through the sections, the values across where each section's
+/// row falls, and whether it passes through them all (not Loose).
+fn loft_surface(
+    sides: &[Side],
+    preset: Preset,
+) -> Result<(NurbsSurface, Vec<f64>, bool), &'static str> {
     let mut curves: Vec<Nurbs> = sides.iter().map(|s| s.curve.clone()).collect();
     let closed = curves[0].is_closed();
     if curves.iter().any(|c| c.is_closed() != closed) {
@@ -684,6 +791,7 @@ fn loft_surface(sides: &[Side], preset: Preset) -> Result<(NurbsSurface, Vec<f64
         }
     }
     let alike = Nurbs::alike(&curves).ok_or(crate::loft::NOT_ALIKE)?;
+    let n = alike.len();
     let mut params = vec![0.0];
     for w in alike.windows(2) {
         let d = middle(&w[0]).distance(middle(&w[1]));
@@ -696,34 +804,134 @@ fn loft_surface(sides: &[Side], preset: Preset) -> Result<(NurbsSurface, Vec<f64
     for p in &mut params {
         *p /= total;
     }
-    let surface = if preset.straight || alike.len() == 2 {
-        // Straight between sections: the control rows are the sections'.
-        let c = &alike[0];
-        let mut knots = vec![0.0];
-        knots.extend(params.iter().copied());
-        knots.push(1.0);
-        let (nu, nv) = (c.points().len(), alike.len());
-        let mut points = Vec::with_capacity(nu * nv);
-        let mut weights = Vec::with_capacity(nu * nv);
-        for i in 0..nu {
-            for s in &alike {
-                points.push(s.points()[i]);
-                weights.push(s.weights()[i]);
-            }
+    if preset.style == Style::Uniform {
+        params = (0..n).map(|k| k as f64 / (n - 1) as f64).collect();
+    }
+    let mut through = true;
+    let surface = if preset.style == Style::Straight || n == 2 {
+        straight_through(&alike, &params)?
+    } else if preset.style == Style::Loose {
+        // The sections are the control rows; the rows of faces sit where
+        // each pulls hardest.
+        through = false;
+        let q = (n - 1).min(3);
+        let mut knots = vec![0.0; q + 1];
+        for k in 1..n - q {
+            knots.push(k as f64 / (n - q) as f64);
         }
-        NurbsSurface::new(
-            [c.degree(), 1],
-            [c.knots().to_vec(), knots],
-            [nu, nv],
-            points,
-            weights,
-            [c.is_periodic(), false],
-        )
-        .ok_or(DEGENERATE)?
+        knots.extend(std::iter::repeat_n(1.0, q + 1));
+        params = (0..n)
+            .map(|k| knots[k + 1..=k + q].iter().sum::<f64>() / q as f64)
+            .collect();
+        rows_surface(&alike, q, knots)?
     } else {
-        prism_kernel::kernel().skin(&alike, &params)?
+        let smooth = prism_kernel::kernel().skin(&alike, &params)?;
+        let pull = preset.pull();
+        if pull == 0.0 {
+            smooth
+        } else {
+            pulled(&alike, &params, &smooth, pull)?
+        }
     };
-    Ok((surface, params))
+    Ok((surface, params, through))
+}
+
+/// The surface whose control rows across are the sections, `q` the
+/// degree across and `knots` its knots that way.
+fn rows_surface(alike: &[Nurbs], q: usize, knots: Vec<f64>) -> Result<NurbsSurface, &'static str> {
+    let c = &alike[0];
+    let (nu, nv) = (c.points().len(), alike.len());
+    let mut points = Vec::with_capacity(nu * nv);
+    let mut weights = Vec::with_capacity(nu * nv);
+    for i in 0..nu {
+        for s in alike {
+            points.push(s.points()[i]);
+            weights.push(s.weights()[i]);
+        }
+    }
+    NurbsSurface::new(
+        [c.degree(), q],
+        [c.knots().to_vec(), knots],
+        [nu, nv],
+        points,
+        weights,
+        [c.is_periodic(), false],
+    )
+    .ok_or(DEGENERATE)
+}
+
+/// Straight between sections: the control rows are the sections'.
+fn straight_through(alike: &[Nurbs], params: &[f64]) -> Result<NurbsSurface, &'static str> {
+    let mut knots = vec![0.0];
+    knots.extend(params.iter().copied());
+    knots.push(1.0);
+    rows_surface(alike, 1, knots)
+}
+
+/// A smooth loft with tension: through the sections and through a row
+/// halfway between each pair, that row pulled by `pull` from where the
+/// smooth loft runs toward the straight band (away for less than 0). So it
+/// stays smooth at the sections.
+fn pulled(
+    alike: &[Nurbs],
+    params: &[f64],
+    smooth: &NurbsSurface,
+    pull: f64,
+) -> Result<NurbsSurface, &'static str> {
+    let mut rows = Vec::with_capacity(2 * alike.len());
+    let mut at = Vec::with_capacity(2 * alike.len());
+    for j in 0..alike.len() {
+        rows.push(alike[j].clone());
+        at.push(params[j]);
+        let Some(next) = alike.get(j + 1) else { break };
+        let v = (params[j] + params[j + 1]) / 2.0;
+        let fitted = smooth.iso(0, v).ok_or(DEGENERATE)?;
+        let (a, b) = (&alike[j], next);
+        // The straight band halfway: the homogeneous mean of the rows.
+        let band = Nurbs::new(
+            a.degree(),
+            a.knots().to_vec(),
+            a.points()
+                .iter()
+                .zip(b.points())
+                .zip(a.weights().iter().zip(b.weights()))
+                .map(|((p, q), (wp, wq))| (*p * *wp + *q * *wq) / (wp + wq))
+                .collect(),
+            a.weights()
+                .iter()
+                .zip(b.weights())
+                .map(|(wp, wq)| (wp + wq) / 2.0)
+                .collect(),
+            a.is_periodic(),
+        )
+        .ok_or(DEGENERATE)?;
+        let pair = Nurbs::alike(&[fitted, band]).ok_or(crate::loft::NOT_ALIKE)?;
+        let (f, s) = (&pair[0], &pair[1]);
+        let mut points = Vec::with_capacity(f.points().len());
+        let mut weights = Vec::with_capacity(f.points().len());
+        for i in 0..f.points().len() {
+            let (wf, ws) = (f.weights()[i], s.weights()[i]);
+            let w = wf * (1.0 - pull) + ws * pull;
+            if w <= 0.0 {
+                return Err(DEGENERATE);
+            }
+            points.push((f.points()[i] * wf * (1.0 - pull) + s.points()[i] * ws * pull) / w);
+            weights.push(w);
+        }
+        rows.push(
+            Nurbs::new(
+                f.degree(),
+                f.knots().to_vec(),
+                points,
+                weights,
+                f.is_periodic(),
+            )
+            .ok_or(DEGENERATE)?,
+        );
+        at.push(v);
+    }
+    let rows = Nurbs::alike(&rows).ok_or(crate::loft::NOT_ALIKE)?;
+    prism_kernel::kernel().skin(&rows, &at)
 }
 
 /// The surfaces the sides make, for a preview: the patches of a ring, or
@@ -870,7 +1078,8 @@ pub fn made(
             }
         }
         Shape::Sections => {
-            let (surface, params) = loft_surface(sides, preset)?;
+            let (surface, params, through) = loft_surface(sides, preset)?;
+            let last = params.len() - 1;
             let mut vs = Vec::new();
             for k in 0..params.len() {
                 vs.push(params[k]);
@@ -891,6 +1100,7 @@ pub fn made(
                     let on = params
                         .iter()
                         .position(|q| (q - v).abs() <= 1e-12)
+                        .filter(|k| through || *k == 0 || *k == last)
                         .map(|k| sides[k].edges.clone())
                         .unwrap_or_default();
                     (*v, on)
@@ -1148,8 +1358,8 @@ mod tests {
             &m,
             &sides,
             Preset {
-                straight: true,
-                rows: 1,
+                style: Style::Straight,
+                ..Preset::default()
             },
         )
         .unwrap();
@@ -1165,8 +1375,8 @@ mod tests {
             &m,
             &sides,
             Preset {
-                straight: false,
                 rows: 3,
+                ..Preset::default()
             },
         )
         .unwrap();
@@ -1183,6 +1393,94 @@ mod tests {
             })
             .count();
         assert_eq!(hard_inside, 1);
+    }
+
+    /// Three straight sections, the middle one raised: a loft of each
+    /// style, and how high it runs at the middle section and halfway to it.
+    fn styled(style: Style, tension: u8) -> (f64, f64, usize) {
+        let mut m = Model::new();
+        let mut sides = Vec::new();
+        for (y, z) in [(0.0, 0.0), (1.0, 1.0), (2.0, 0.0)] {
+            let e = add_segment(&mut m, DVec3::new(0.0, y, z), DVec3::new(3.0, y, z)).edges;
+            sides.push(side(&m, &e).unwrap());
+        }
+        let p = Preset {
+            style,
+            tension,
+            rows: 1,
+        };
+        let s = &surfaces(&m, &sides, p).unwrap()[0];
+        // The surface where it crosses y (the sections run along x).
+        let z_at = |y: f64| {
+            let mut best = (f64::MAX, 0.0);
+            for k in 0..=400 {
+                let p = s.eval(0.5, k as f64 / 400.0);
+                if (p.y - y).abs() < best.0 {
+                    best = ((p.y - y).abs(), p.z);
+                }
+            }
+            best.1
+        };
+        let (_, faces) = made(&m, &sides, p).unwrap();
+        (z_at(1.0), z_at(0.5), faces.len())
+    }
+
+    #[test]
+    fn loft_styles_and_tension() {
+        let (mid, half, faces) = styled(Style::Normal, TENSION);
+        assert!((mid - 1.0).abs() < 1e-3, "through the middle: {mid}");
+        assert_eq!(faces, 2);
+        let (_, straight_half, _) = styled(Style::Straight, TENSION);
+        assert!((straight_half - 0.5).abs() < 1e-3);
+        assert!(half > straight_half + 0.05, "smooth bulges");
+        // More tension pulls toward the straight band, less bulges more,
+        // and the middle section stays on the surface.
+        let (tmid, tight, _) = styled(Style::Normal, 100);
+        let (lmid, loose, _) = styled(Style::Normal, 0);
+        assert!((tmid - 1.0).abs() < 1e-3 && (lmid - 1.0).abs() < 1e-3);
+        assert!(
+            tight < half - 0.01 && tight > straight_half,
+            "{tight} {half}"
+        );
+        assert!(loose > half + 0.01, "{loose} {half}");
+        // Tight is between Normal and Straight; tension does nothing to
+        // Straight.
+        let (_, t, _) = styled(Style::Tight, TENSION);
+        assert!(t < half - 0.01 && t > straight_half);
+        assert_eq!(styled(Style::Straight, 0).1, straight_half);
+        // Loose passes below the middle section and still makes faces.
+        let (lm, _, lf) = styled(Style::Loose, TENSION);
+        assert!(lm < 0.9, "{lm}");
+        assert_eq!(lf, 2);
+        // Uniform: the gaps are equal here, so it is the Normal loft.
+        let (um, uh, _) = styled(Style::Uniform, TENSION);
+        assert!((um - mid).abs() < 1e-9 && (uh - half).abs() < 1e-9);
+    }
+
+    #[test]
+    fn older_presets_read_as_styles() {
+        let p: Preset = serde_json::from_str(r#"{"straight":true,"rows":2}"#).unwrap();
+        assert_eq!(
+            p,
+            Preset {
+                style: Style::Straight,
+                tension: TENSION,
+                rows: 2
+            }
+        );
+        let p: Preset = serde_json::from_str(r#"{"straight":false,"rows":1}"#).unwrap();
+        assert_eq!(p, Preset::default());
+        let back: Preset = serde_json::from_str(
+            &serde_json::to_string(&Preset {
+                style: Style::Loose,
+                tension: 80,
+                rows: 3,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(back.style, Style::Loose);
+        assert_eq!(back.tension, 80);
     }
 
     #[test]
