@@ -21,7 +21,7 @@ mod texting;
 mod timelapse;
 mod timeline;
 pub use materials::image_loaded;
-pub use panels::{PanelData, PanelOp};
+pub use panels::{PanelData, PanelOp, StyleOp};
 pub(crate) mod dock;
 mod features;
 mod fit_helper;
@@ -135,6 +135,9 @@ pub struct Chrome {
     /// Each component's picture, once drawn (brief 57 part 1); library
     /// components' under `components::LIBRARY_PICTURE` plus their key.
     pub component_pictures: std::collections::BTreeMap<u32, egui::TextureId>,
+    /// Each style's picture in View Settings, by name (View & Materials
+    /// Polish part 1).
+    pub style_pictures: std::collections::BTreeMap<String, egui::TextureId>,
     /// The components library as last listed (brief 62 part C).
     pub library: crate::library::Library,
     /// The extra library folders (Preferences).
@@ -254,6 +257,7 @@ impl Chrome {
             components: None,
             component_rows: Vec::new(),
             component_pictures: Default::default(),
+            style_pictures: Default::default(),
             library: Default::default(),
             library_folders: Vec::new(),
             component_ops: Vec::new(),

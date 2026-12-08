@@ -5899,3 +5899,12 @@ The owner found the 89 cases too many and many alike, so step 5's review was mad
 - Geometry rules: DECISIONS #44 gains Offset of edges and Resize Model.
 - **Left over:** Offset of edges does not take arcs yet, and has no double-click repeat; a resize does not scale materials' texture sizes; live features in a resized definition are baked.
 
+
+## View & Materials Polish part 1: saved styles (brief 65, 2026-12-08)
+
+- **Scope set by the owner (2026-12-08):** saved styles, profiles, accurate X-ray, fog and ground, the material items and comb settings. Shadow cascades and edge shadows moved to the Rendering row ("Shadows aren't important right now"); the time slider dropped (the timeline covers it). The mockups the owner saw are linked in the brief.
+- **Styles book** (`prism_view::view_style::Styles`): the document's own styles, plus its own versions of built-in ones (they win over the built-in style of the same name). `changed` compares the view with its named style, ignoring the name (`same_look`). Save as New names styles "Style 1", "Style 2"…; built-in styles cannot be renamed or deleted, only updated and reset. Saved in the file's settings under `styles` (only when there are any); not undo steps, like the rest of View Settings. A file with unsaved style changes counts as changed.
+- **Session:** `styles`, `pick_style`, `update_style`, `save_style_as_new`, `reset_style`, `rename_style`, `delete_style`, `style_changed`. Deleting the style shown keeps the look, named Default (so it shows as changed).
+- **View Settings:** the Style dropdown is now a gallery: a picture of a small gable house (`scenes::style_sample`) in each style, drawn one a frame off the viewport (`Gpu::draw_style_thumb`, sharing the component pictures' renderer), redrawn when a style changes. Under it Update Style (when changed), Save as New Style, Reset Style (a built-in the document changed), and for a document style its name field and Delete. The card's subtitle says "● changed".
+- **Not checked by eye:** the gallery was built and tested without running the app here (no display); please look at its layout.
+- **Left over:** scenes remembering their style waits for Modes & Scenes; the pictures leave out the sun's ground shadow.

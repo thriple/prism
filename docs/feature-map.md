@@ -106,7 +106,8 @@ Done since and left out: the camera items (Everyday Commands), Intersect within 
 | The Components window places new instances; the Outliner drags rows, searches and filters; hiding loose faces and edges (Groups & Components 2 and 3) | Groups & Components 2 |
 | A component holding groups pasted into its own document reuses its definition; "Unhide Selected" for something hidden by its tag; picking a ghost inside a visible group (Everyday Commands 1, View Settings 2) | Groups & Components 2 |
 | Accurate (order-independent) X-ray; profiles on edges of three or more faces and behind faces; points of faded groups; "save as new style" (View Settings 1) | View & Materials Polish |
-| Shadow cascades; fog, ground opacity, below ground, edge shadows, a time slider (View Settings 2) | View & Materials Polish |
+| Fog, ground opacity, below ground (View Settings 2) | View & Materials Polish |
+| Shadow cascades and edge shadows (View Settings 2; owner, 2026-12-08: not now; the time slider dropped) | Rendering |
 | Dashes that restart at the screen edge; guide lines that end when zoomed far out (Viewport, Edit Tools 2) | View & Materials Polish |
 | A cylinder's texture turning with it; texture places on a patch; Position Texture on curved faces; pins on more than one face and typed values (Basic Materials 2a, 3a, Freeform NURBS 2) | View & Materials Polish |
 | Purge Unused counts images; image thumbnails in the Materials window; see-through faces sorted per triangle; textured batches kept between rebuilds (Basic Materials 2b, 2c) | View & Materials Polish |

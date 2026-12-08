@@ -326,6 +326,122 @@ impl ViewStyle {
     }
 }
 
+/// Whether two styles draw the same, whatever they are called.
+pub fn same_look(a: &ViewStyle, b: &ViewStyle) -> bool {
+    let mut b = b.clone();
+    b.name.clone_from(&a.name);
+    *a == b
+}
+
+/// The styles a document keeps (View & Materials Polish part 1): its own
+/// styles, and its own versions of built-in ones, which win over the
+/// built-in style of the same name. Saved in the file; not undo steps.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Styles {
+    pub saved: Vec<ViewStyle>,
+}
+
+impl Styles {
+    /// Whether `name` is one of the built-in styles.
+    pub fn is_builtin(name: &str) -> bool {
+        PRESETS.contains(&name)
+    }
+
+    /// The style called `name`: the document's version first.
+    pub fn get(&self, name: &str) -> Option<ViewStyle> {
+        self.saved
+            .iter()
+            .find(|s| s.name == name)
+            .cloned()
+            .or_else(|| ViewStyle::preset(name))
+    }
+
+    /// Every style, built-in ones first, in the order they show.
+    pub fn all(&self) -> Vec<ViewStyle> {
+        PRESETS
+            .iter()
+            .filter_map(|n| self.get(n))
+            .chain(
+                self.saved
+                    .iter()
+                    .filter(|s| !Self::is_builtin(&s.name))
+                    .cloned(),
+            )
+            .collect()
+    }
+
+    /// Whether `v` differs from the style it is named after.
+    pub fn changed(&self, v: &ViewStyle) -> bool {
+        self.get(&v.name).is_none_or(|s| !same_look(&s, v))
+    }
+
+    /// Whether the document holds its own version of built-in `name`.
+    pub fn overridden(&self, name: &str) -> bool {
+        Self::is_builtin(name) && self.saved.iter().any(|s| s.name == name)
+    }
+
+    /// Write `v` into the style it is named after.
+    pub fn update(&mut self, v: &ViewStyle) {
+        match self.saved.iter_mut().find(|s| s.name == v.name) {
+            Some(s) => *s = v.clone(),
+            None => self.saved.push(v.clone()),
+        }
+    }
+
+    /// Keep `v` as a new style, "Style 1", "Style 2" and so on; `v` takes
+    /// the new name.
+    pub fn save_new(&mut self, v: &mut ViewStyle) {
+        let name = (1..)
+            .map(|k| format!("Style {k}"))
+            .find(|n| self.get(n).is_none())
+            .unwrap_or_default();
+        v.name = name;
+        self.saved.push(v.clone());
+    }
+
+    /// Drop the document's version of built-in `name`: the built-in style.
+    pub fn reset(&mut self, name: &str) -> Option<ViewStyle> {
+        if !Self::is_builtin(name) {
+            return None;
+        }
+        self.saved.retain(|s| s.name != name);
+        ViewStyle::preset(name)
+    }
+
+    /// Rename a document style. Built-in styles keep their names, and two
+    /// styles never share one.
+    pub fn rename(&mut self, from: &str, to: &str) -> Result<(), &'static str> {
+        let to = to.trim();
+        if Self::is_builtin(from) {
+            return Err("Built-in styles keep their names");
+        }
+        if to.is_empty() {
+            return Err("A style needs a name");
+        }
+        if to != from && self.get(to).is_some() {
+            return Err("There is already a style by that name");
+        }
+        let s = self
+            .saved
+            .iter_mut()
+            .find(|s| s.name == from)
+            .ok_or("No style by that name")?;
+        s.name = to.to_owned();
+        Ok(())
+    }
+
+    /// Delete a document style. Built-in styles stay.
+    pub fn delete(&mut self, name: &str) -> bool {
+        if Self::is_builtin(name) {
+            return false;
+        }
+        let n = self.saved.len();
+        self.saved.retain(|s| s.name != name);
+        self.saved.len() != n
+    }
+}
+
 /// The View menu's toggles.
 pub const TOGGLES: [&str; 24] = [
     "show.faces",
@@ -408,6 +524,44 @@ mod tests {
         assert_eq!(serde_json::from_str::<ViewStyle>(&text).unwrap(), v);
         let partial: ViewStyle = serde_json::from_str(r#"{"xray": true}"#).unwrap();
         assert!(partial.xray && partial.faces);
+    }
+
+    /// Saved styles (View & Materials Polish part 1).
+    #[test]
+    fn styles_are_saved_updated_renamed_and_deleted() {
+        let mut book = Styles::default();
+        let mut v = ViewStyle::default();
+        assert!(!book.changed(&v));
+        v.line_width = 3.0;
+        assert!(book.changed(&v), "a change shows");
+        book.save_new(&mut v);
+        assert_eq!(v.name, "Style 1");
+        assert!(!book.changed(&v));
+        v.xray = true;
+        assert!(book.changed(&v));
+        book.update(&v);
+        assert!(!book.changed(&v) && book.get("Style 1").unwrap().xray);
+        assert_eq!(book.all().len(), PRESETS.len() + 1);
+        // A built-in style, updated, is the document's version until reset.
+        let d = ViewStyle {
+            grid: false,
+            ..Default::default()
+        };
+        book.update(&d);
+        assert!(book.overridden("Default") && !book.get("Default").unwrap().grid);
+        assert_eq!(book.all().len(), PRESETS.len() + 1, "still listed once");
+        assert!(book.reset("Default").unwrap().grid);
+        assert!(!book.overridden("Default"));
+        // Built-in styles keep their names and stay.
+        assert!(book.rename("Default", "Mine").is_err());
+        assert!(!book.delete("X-ray"));
+        assert!(book.rename("Style 1", "Technical").is_err(), "taken");
+        assert!(book.rename("Style 1", " ").is_err());
+        book.rename("Style 1", "Night").unwrap();
+        assert!(book.get("Night").is_some_and(|s| s.xray));
+        let text = serde_json::to_string(&book).unwrap();
+        assert_eq!(serde_json::from_str::<Styles>(&text).unwrap(), book);
+        assert!(book.delete("Night") && book.get("Night").is_none());
     }
 
     /// The face style buttons (owner, 2026-11-12): one of Wireframe, Base

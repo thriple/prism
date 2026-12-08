@@ -30,6 +30,15 @@ pub struct Gpu {
 struct Thumbs {
     renderer: Option<prism_render::gpu::Renderer>,
     made: BTreeMap<u32, Thumb>,
+    /// The styles' pictures, by style name.
+    styles: BTreeMap<String, StyleThumb>,
+}
+
+struct StyleThumb {
+    /// The style it shows.
+    look: prism_view::ViewStyle,
+    id: egui::TextureId,
+    _texture: wgpu::Texture,
 }
 
 struct Thumb {
@@ -154,10 +163,89 @@ impl Gpu {
     /// Draw the picture of `def` from its geometry, in the viewport's
     /// colours without the grid, axes or ground shadow.
     pub fn draw_thumb(&mut self, def: u32, model: &prism_topo::Model, style: &prism_render::Style) {
-        let scene = prism_render::Scene::build(model);
-        let Some((lo, hi)) = scene.bounds else {
+        let old = self.thumbs.made.get(&def).map(|t| t.id);
+        let Some((id, texture)) = self.picture(model, style, old) else {
             return;
         };
+        self.thumbs.made.insert(
+            def,
+            Thumb {
+                model: model.clone(),
+                id,
+                _texture: texture,
+            },
+        );
+    }
+
+    /// The styles' pictures made so far (View & Materials Polish part 1).
+    pub fn style_thumb_ids(&self) -> BTreeMap<String, egui::TextureId> {
+        self.thumbs
+            .styles
+            .iter()
+            .map(|(n, t)| (n.clone(), t.id))
+            .collect()
+    }
+
+    /// Whether the picture of style `name` already shows `look`.
+    pub fn style_thumb_current(&self, name: &str, look: &prism_view::ViewStyle) -> bool {
+        self.thumbs
+            .styles
+            .get(name)
+            .is_some_and(|t| t.look == *look)
+    }
+
+    /// Forget the pictures of styles no longer listed.
+    pub fn keep_style_thumbs(&mut self, names: &BTreeSet<String>) {
+        let gone: Vec<String> = self
+            .thumbs
+            .styles
+            .keys()
+            .filter(|n| !names.contains(*n))
+            .cloned()
+            .collect();
+        for n in gone {
+            if let Some(t) = self.thumbs.styles.remove(&n) {
+                self.egui.free_texture(&t.id);
+            }
+        }
+    }
+
+    /// Draw the sample model in style `look`, as style `name`'s picture.
+    pub fn draw_style_thumb(
+        &mut self,
+        name: &str,
+        look: &prism_view::ViewStyle,
+        model: &prism_topo::Model,
+    ) {
+        let style = prism_render::Style {
+            show_grid: false,
+            show_axes: false,
+            ..look.apply(&prism_render::Style::default())
+        };
+        let old = self.thumbs.styles.get(name).map(|t| t.id);
+        let Some((id, texture)) = self.picture(model, &style, old) else {
+            return;
+        };
+        self.thumbs.styles.insert(
+            name.to_owned(),
+            StyleThumb {
+                look: look.clone(),
+                id,
+                _texture: texture,
+            },
+        );
+    }
+
+    /// Draw `model` from the iso view into a picture egui can show,
+    /// reusing texture id `old` when there is one.
+    fn picture(
+        &mut self,
+        model: &prism_topo::Model,
+        style: &prism_render::Style,
+        old: Option<egui::TextureId>,
+    ) -> Option<(egui::TextureId, wgpu::Texture)> {
+        let scene = prism_render::Scene::build(model);
+        let (lo, hi) = scene.bounds?;
         let style = prism_render::Style {
             show_grid: false,
             show_axes: false,
@@ -192,9 +280,7 @@ impl Gpu {
                 bounds: scene.bounds,
             },
         );
-        let Some(src) = r.color_texture() else {
-            return;
-        };
+        let src = r.color_texture()?;
         let size = src.size();
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("component picture"),
@@ -209,28 +295,21 @@ impl Gpu {
         enc.copy_texture_to_texture(src.as_image_copy(), texture.as_image_copy(), size);
         queue.submit([enc.finish()]);
         let view = texture.create_view(&Default::default());
-        let id = match self.thumbs.made.get(&def) {
-            Some(t) => {
+        let id = match old {
+            Some(old) => {
                 self.egui.update_egui_texture_from_wgpu_texture(
                     device,
                     &view,
                     wgpu::FilterMode::Linear,
-                    t.id,
+                    old,
                 );
-                t.id
+                old
             }
             None => self
                 .egui
                 .register_native_texture(device, &view, wgpu::FilterMode::Linear),
         };
-        self.thumbs.made.insert(
-            def,
-            Thumb {
-                model: model.clone(),
-                id,
-                _texture: texture,
-            },
-        );
+        Some((id, texture))
     }
 
     pub fn adapter_summary(&self) -> String {

@@ -46,6 +46,8 @@ pub enum PanelOp {
     Heal,
     /// View Settings: the new view style.
     View(prism_view::ViewStyle),
+    /// View Settings: a saved style picked, kept, renamed or deleted.
+    Style(StyleOp),
     /// The Materials window.
     Material(prism_tools::session::MaterialOp),
     /// Load an image: onto this material, or as a new one.
@@ -92,6 +94,17 @@ pub enum PanelOp {
 }
 
 /// The panels' data, set by the app each frame.
+/// What the style gallery asks for (View & Materials Polish part 1).
+#[derive(Clone, Debug, PartialEq)]
+pub enum StyleOp {
+    Pick(String),
+    Update,
+    SaveNew,
+    Reset,
+    Rename(String, String),
+    Delete(String),
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct PanelData {
     pub outline: Vec<OutlineRow>,
@@ -108,6 +121,12 @@ pub struct PanelData {
     pub solids: Vec<prism_tools::session::SolidRow>,
     /// View Settings' style.
     pub view: prism_view::ViewStyle,
+    /// View Settings' styles, in the order shown (while it is open);
+    /// whether the view differs from its style, and whether that style
+    /// is the document's version of a built-in one.
+    pub styles: Vec<String>,
+    pub style_changed: bool,
+    pub style_overridden: bool,
     /// The Materials window: the document's materials, the Paint Bucket's
     /// brush, and Default's colour (the style's front colour).
     pub materials: Vec<prism_tools::session::MaterialRow>,
@@ -176,6 +195,8 @@ pub struct Panels {
     /// The Materials window, and the chosen material's name being edited.
     pub materials: bool,
     pub material_name: Option<(prism_topo::MaterialId, String)>,
+    /// View Settings: the shown document style's name being typed.
+    pub style_name: Option<(String, String)>,
     /// The chosen material's texture width and height being typed.
     pub texture_text: Option<(prism_topo::MaterialId, [String; 2])>,
     /// Typing a texture's width leaves its height alone (the shape is
@@ -280,6 +301,7 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
         return;
     };
     let data = chrome.panel_data.clone();
+    let style_pictures = chrome.style_pictures.clone();
     let mut p = chrome.panels.clone();
     let mut ops = Vec::new();
     egui::Area::new(egui::Id::unique("side-column"))
@@ -338,7 +360,7 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
                     tags(ui, &mut p, &data, &mut ops);
                     health(ui, &mut p, &data, &mut ops);
                     solids(ui, &mut p, &data, &mut ops);
-                    view(ui, &mut p, &data, &mut ops);
+                    view(ui, &mut p, &data, &style_pictures, &mut ops);
                     // Room for the last card's shadow.
                     ui.add_space(size::GAP);
                 });
@@ -914,28 +936,29 @@ fn solids(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<PanelOp>)
     }
 }
 
-fn view(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<PanelOp>) {
+fn view(
+    ui: &mut Ui,
+    p: &mut Panels,
+    data: &PanelData,
+    pictures: &std::collections::BTreeMap<String, egui::TextureId>,
+    ops: &mut Vec<PanelOp>,
+) {
     use prism_view::style::HiddenLines;
-    use prism_view::view_style::{FaceStyle, LineColor, PRESETS};
+    use prism_view::view_style::{FaceStyle, LineColor};
     if !p.view {
         return;
     }
     let mut v = data.view.clone();
-    let r = SideCard::new("View Settings")
-        .subtitle(v.name.clone())
-        .show(ui, p.folded.contains("View Settings"), |ui| {
-            let mut preset = PRESETS.iter().position(|n| *n == v.name).unwrap_or(0);
-            if ui
-                .add(prism_ui::widgets::SoftSelect::new(
-                    &mut preset,
-                    &PRESETS,
-                    "Style",
-                ))
-                .changed()
-                && let Some(s) = prism_view::ViewStyle::preset(PRESETS[preset])
-            {
-                v = s;
-            }
+    let subtitle = if data.style_changed {
+        format!("{} ● changed", v.name)
+    } else {
+        v.name.clone()
+    };
+    let r = SideCard::new("View Settings").subtitle(subtitle).show(
+        ui,
+        p.folded.contains("View Settings"),
+        |ui| {
+            styles(ui, p, data, pictures, ops);
             ui.add_space(size::MENU_PAD);
             ui.label(RichText::new("Show").color(color::MUTED));
             ui.horizontal_wrapped(|ui| {
@@ -1063,12 +1086,115 @@ fn view(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<PanelOp>) {
                 v.hidden_lines = HIDDEN_LINES[h.min(2)];
             }
             lighting(ui, &mut v);
-        });
+        },
+    );
     if v != data.view {
         ops.push(PanelOp::View(v));
     }
     if after_card(ui, &mut p.folded, "View Settings", r) {
         p.view = false;
+    }
+}
+
+/// The size of a style's picture in the gallery.
+const STYLE_PICTURE: f32 = 64.0;
+
+/// View Settings' style gallery (View & Materials Polish part 1): a
+/// picture of the sample house in each style, then what can be done with
+/// the one shown.
+fn styles(
+    ui: &mut Ui,
+    p: &mut Panels,
+    data: &PanelData,
+    pictures: &std::collections::BTreeMap<String, egui::TextureId>,
+    ops: &mut Vec<PanelOp>,
+) {
+    use prism_view::view_style::Styles;
+    let current = &data.view.name;
+    ui.horizontal_wrapped(|ui| {
+        for name in &data.styles {
+            let on = name == current;
+            ui.vertical(|ui| {
+                ui.set_width(STYLE_PICTURE);
+                let size = egui::vec2(STYLE_PICTURE, STYLE_PICTURE);
+                let resp = match pictures.get(name) {
+                    Some(id) => ui.add(egui::Image::new((*id, size)).sense(egui::Sense::click())),
+                    None => ui.allocate_response(size, egui::Sense::click()),
+                };
+                let ring = if on {
+                    egui::Stroke::new(2.0, color::ACCENT)
+                } else {
+                    egui::Stroke::new(1.0, color::FROST)
+                };
+                ui.painter()
+                    .rect_stroke(resp.rect, 6.0, ring, egui::StrokeKind::Outside);
+                let label = ui.add(
+                    egui::Label::new(RichText::new(name).font(theme::small()).color(if on {
+                        color::INK
+                    } else {
+                        color::MUTED
+                    }))
+                    .truncate()
+                    .sense(egui::Sense::click()),
+                );
+                if resp.clicked() || label.clicked() {
+                    ops.push(PanelOp::Style(super::StyleOp::Pick(name.clone())));
+                }
+                resp.on_hover_text(name.as_str());
+            });
+        }
+    });
+    let builtin = Styles::is_builtin(current);
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add(
+                SoftButton::new("Update Style")
+                    .small()
+                    .enabled(data.style_changed),
+            )
+            .on_hover_text("Keep these settings in the style")
+            .clicked()
+        {
+            ops.push(PanelOp::Style(super::StyleOp::Update));
+        }
+        if ui
+            .add(SoftButton::new("Save as New Style").small())
+            .clicked()
+        {
+            ops.push(PanelOp::Style(super::StyleOp::SaveNew));
+        }
+        if builtin
+            && data.style_overridden
+            && ui
+                .add(SoftButton::new("Reset Style").small())
+                .on_hover_text("Back to the built-in version")
+                .clicked()
+        {
+            ops.push(PanelOp::Style(super::StyleOp::Reset));
+        }
+    });
+    if !builtin {
+        ui.horizontal_wrapped(|ui| {
+            let text = match &mut p.style_name {
+                Some((n, t)) if n == current => t,
+                _ => {
+                    p.style_name = Some((current.clone(), current.clone()));
+                    &mut p.style_name.as_mut().expect("set").1
+                }
+            };
+            let resp = field(ui, text, "Name", 140.0);
+            if resp.lost_focus() && text.trim() != current.as_str() {
+                ops.push(PanelOp::Style(super::StyleOp::Rename(
+                    current.clone(),
+                    text.clone(),
+                )));
+                p.style_name = None;
+            }
+            if ui.add(SoftButton::new("Delete").small()).clicked() {
+                ops.push(PanelOp::Style(super::StyleOp::Delete(current.clone())));
+                p.style_name = None;
+            }
+        });
     }
 }
 

@@ -420,6 +420,17 @@ impl App {
             }
             chrome.component_pictures = gpu.thumb_ids();
         }
+        // View Settings' style pictures: one drawn a frame until each
+        // shows its style (View & Materials Polish part 1).
+        if chrome.panels.view {
+            let styles = viewport.session.styles().all();
+            gpu.keep_style_thumbs(&styles.iter().map(|v| v.name.clone()).collect());
+            if let Some(v) = styles.iter().find(|v| !gpu.style_thumb_current(&v.name, v)) {
+                gpu.draw_style_thumb(&v.name, v, &prism_tools::scenes::style_sample());
+                window.request_redraw();
+            }
+            chrome.style_pictures = gpu.style_thumb_ids();
+        }
         viewport.session.reduce_motion = motion.reduce_motion;
         let mut viewport_px = [1u32, 1u32];
         let output = self.egui_ctx.run_ui(raw_input, |ui| {
@@ -552,6 +563,13 @@ impl App {
                     health,
                     solids,
                     view: s.view_style().clone(),
+                    styles: if chrome.panels.view {
+                        s.styles().all().into_iter().map(|v| v.name).collect()
+                    } else {
+                        Vec::new()
+                    },
+                    style_changed: s.style_changed(),
+                    style_overridden: s.styles().overridden(&s.view_style().name),
                     materials: s.material_rows(),
                     brush: s.brush(),
                     default_colour: s.style.face_front.0,
@@ -615,6 +633,19 @@ impl App {
                     crate::chrome::PanelOp::SolidSelect(of) => s.select_solid(&of),
                     crate::chrome::PanelOp::Heal => chrome.panels.healed = Some(s.heal_solids()),
                     crate::chrome::PanelOp::View(v) => s.set_view_style(v),
+                    crate::chrome::PanelOp::Style(op) => {
+                        use crate::chrome::StyleOp;
+                        match op {
+                            StyleOp::Pick(name) => {
+                                s.pick_style(&name);
+                            }
+                            StyleOp::Update => s.update_style(),
+                            StyleOp::SaveNew => s.save_style_as_new(),
+                            StyleOp::Reset => s.reset_style(),
+                            StyleOp::Rename(from, to) => s.rename_style(&from, &to),
+                            StyleOp::Delete(name) => s.delete_style(&name),
+                        }
+                    }
                     crate::chrome::PanelOp::Round(op) => s.round_input(op),
                     crate::chrome::PanelOp::Timelapse(op) => s.timelapse_input(op),
                     crate::chrome::PanelOp::RoundSize(text) => s.round_text(&text),

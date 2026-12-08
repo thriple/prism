@@ -92,6 +92,58 @@ pub fn large(n: i32) -> Document {
     Document::with_model(m)
 }
 
+/// The small gable house the style pictures show (View & Materials
+/// Polish part 1): flat walls, a pitched roof, so faces, lines, profiles
+/// and X-ray all show.
+pub fn style_sample() -> Model {
+    let mut m = Model::new();
+    let p = [
+        (0.0, 0.0, 0.0),
+        (2.0, 0.0, 0.0),
+        (2.0, 1.4, 0.0),
+        (0.0, 1.4, 0.0),
+        (0.0, 0.0, 1.0),
+        (2.0, 0.0, 1.0),
+        (2.0, 1.4, 1.0),
+        (0.0, 1.4, 1.0),
+        (0.0, 0.7, 1.6),
+        (2.0, 0.7, 1.6),
+    ];
+    let v: Vec<VertexId> = p
+        .iter()
+        .map(|&(x, y, z)| m.add_vertex(DVec3::new(x, y, z)))
+        .collect();
+    let middle = DVec3::new(1.0, 0.7, 0.6);
+    let faces: [&[usize]; 7] = [
+        &[0, 3, 2, 1],
+        &[0, 1, 5, 4],
+        &[1, 2, 6, 9, 5],
+        &[2, 3, 7, 6],
+        &[3, 0, 4, 8, 7],
+        &[4, 5, 9, 8],
+        &[6, 7, 8, 9],
+    ];
+    for f in faces {
+        let mut outer: Vec<VertexId> = f.iter().map(|i| v[*i]).collect();
+        let mut pts = m.points(&outer);
+        let centre = pts.iter().copied().sum::<DVec3>() / pts.len() as f64;
+        // Each face turned to face out.
+        if newell(&pts).dot(centre - middle) < 0.0 {
+            outer.reverse();
+            pts.reverse();
+        }
+        for k in 0..outer.len() {
+            m.add_edge(outer[k], outer[(k + 1) % outer.len()]);
+        }
+        m.add_face(Face::new(
+            outer,
+            vec![],
+            Surface::Plane(Plane::new(centre, newell(&pts))),
+        ));
+    }
+    m
+}
+
 /// A closed box straight into the model (no sticky geometry: the boxes in
 /// the large scene never touch).
 fn add_box(m: &mut Model, lo: DVec3, hi: DVec3) {
@@ -130,6 +182,14 @@ fn add_box(m: &mut Model, lo: DVec3, hi: DVec3) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_style_sample_is_a_closed_house() {
+        let m = style_sample();
+        assert_eq!(m.face_count(), 7);
+        let p = prism_ops::check::problems(&m);
+        assert!(p.is_empty(), "{p:?}");
+    }
 
     #[test]
     fn every_scene_is_a_valid_model() {

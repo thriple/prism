@@ -52,6 +52,7 @@ pub struct Files {
     settings_changed: bool,
     /// The view style as last saved (a change to it needs saving).
     saved_view: prism_view::ViewStyle,
+    saved_styles: prism_view::view_style::Styles,
     /// Fields a newer Prism wrote, kept for the next save.
     extra: Map<String, Value>,
     /// This tab's recovery slot.
@@ -93,6 +94,10 @@ pub struct Files {
 /// Settings, PLAN 1.14).
 const VIEW_KEY: &str = "view";
 
+/// The key the document's saved styles are under (View & Materials
+/// Polish part 1).
+const STYLES_KEY: &str = "styles";
+
 /// Right-click > Save as Component… (brief 62 part C): the one selected
 /// component written as a file of its own into the library folder (a
 /// download on the web).
@@ -128,6 +133,11 @@ fn contents(s: &Session, extra: &Map<String, Value>) -> Contents {
     if let Ok(v) = serde_json::to_value(s.view_style()) {
         extra.insert(VIEW_KEY.into(), v);
     }
+    if !s.styles().saved.is_empty()
+        && let Ok(v) = serde_json::to_value(s.styles())
+    {
+        extra.insert(STYLES_KEY.into(), v);
+    }
     Contents {
         assembly: s.document().assembly().clone(),
         settings: Settings {
@@ -155,6 +165,14 @@ fn lens_of(c: Option<&CameraData>) -> prism_view::Lens {
     })
 }
 
+/// The saved styles in a file, or none.
+fn saved_styles(extra: &mut Map<String, Value>) -> prism_view::view_style::Styles {
+    extra
+        .remove(STYLES_KEY)
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default()
+}
+
 /// The view style saved in a file, or Default.
 fn view_style(extra: &mut Map<String, Value>) -> prism_view::ViewStyle {
     extra
@@ -176,6 +194,7 @@ impl Files {
             saved_rev: Some(session.document().revision()),
             settings_changed: false,
             saved_view: session.view_style().clone(),
+            saved_styles: session.styles().clone(),
             extra: Map::new(),
             slot,
             requests: Vec::new(),
@@ -205,6 +224,7 @@ impl Files {
         self.settings_changed
             || self.saved_rev != Some(s.document().revision())
             || s.view_style() != &self.saved_view
+            || s.styles() != &self.saved_styles
     }
 
     /// A dialog of ours is open (keys go to it, not to the tools).
@@ -375,6 +395,7 @@ impl Files {
         s.set_units(c.settings.units);
         self.extra = c.settings.extra;
         s.set_view_style(view_style(&mut self.extra));
+        s.set_styles(saved_styles(&mut self.extra));
         self.name = Some(o.name.clone());
         self.path = o.path.clone();
         if let Some(p) = &o.path {
@@ -454,6 +475,7 @@ impl Files {
         self.saved_rev = Some(s.document().revision());
         self.settings_changed = false;
         self.saved_view = s.view_style().clone();
+        self.saved_styles = s.styles().clone();
         self.base = Base {
             bytes: bytes
                 .unwrap_or_else(|| prism_file::write(&contents(s, &self.extra), app_version())),
@@ -717,6 +739,7 @@ impl Files {
         s.set_units(c.settings.units);
         self.extra = c.settings.extra;
         s.set_view_style(view_style(&mut self.extra));
+        s.set_styles(saved_styles(&mut self.extra));
         self.name = j.path.as_deref().map(doc_files::display_name);
         self.path = j
             .path
@@ -888,5 +911,23 @@ mod tests {
             view_style(&mut Map::new()),
             prism_view::ViewStyle::default()
         );
+    }
+
+    /// Saved styles go with the file (View & Materials Polish part 1).
+    #[test]
+    fn saved_styles_are_saved_with_the_file() {
+        let mut s = Session::new(Document::new());
+        let mut v = s.view_style().clone();
+        v.line_width = 3.0;
+        s.set_view_style(v);
+        assert!(s.style_changed());
+        s.save_style_as_new();
+        assert!(!s.style_changed());
+        let bytes = prism_file::write(&contents(&s, &Map::new()), app_version());
+        let mut extra = prism_file::read(&bytes).expect("read").settings.extra;
+        let book = saved_styles(&mut extra);
+        assert_eq!(&book, s.styles());
+        assert_eq!(book.get("Style 1").map(|v| v.line_width), Some(3.0));
+        assert!(saved_styles(&mut Map::new()).saved.is_empty());
     }
 }

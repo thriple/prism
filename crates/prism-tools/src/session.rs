@@ -842,6 +842,8 @@ pub struct Session {
     measure_only: bool,
     /// What is shown and how (View Settings, PLAN 1.14); `style` follows it.
     view: prism_view::ViewStyle,
+    /// The document's saved styles (View & Materials Polish part 1).
+    styles: prism_view::view_style::Styles,
     /// The guide under the Eraser.
     hover_guide: Option<prism_topo::GuideId>,
     /// Why the edit in progress changes nothing (arcs), for the status bar.
@@ -1014,6 +1016,7 @@ impl Session {
             last_tape: None,
             measure_only: false,
             view: prism_view::ViewStyle::default(),
+            styles: Default::default(),
             hover_guide: None,
             refused: None,
             material_refused: None,
@@ -2352,6 +2355,75 @@ impl Session {
             self.dirty = true;
         }
         self.refresh();
+    }
+
+    /// The document's saved styles.
+    pub fn styles(&self) -> &prism_view::view_style::Styles {
+        &self.styles
+    }
+
+    /// Replace the saved styles (a file opened).
+    pub fn set_styles(&mut self, styles: prism_view::view_style::Styles) {
+        self.styles = styles;
+    }
+
+    /// Whether the view differs from the style it is named after.
+    pub fn style_changed(&self) -> bool {
+        self.styles.changed(&self.view)
+    }
+
+    /// Show the style called `name`.
+    pub fn pick_style(&mut self, name: &str) -> bool {
+        let Some(v) = self.styles.get(name) else {
+            return false;
+        };
+        self.set_view_style(v);
+        true
+    }
+
+    /// Write the view's changes into its style.
+    pub fn update_style(&mut self) {
+        self.styles.update(&self.view);
+        self.notice = Some("Style updated");
+    }
+
+    /// Keep the view as a new style, and name the view after it.
+    pub fn save_style_as_new(&mut self) {
+        let mut v = self.view.clone();
+        self.styles.save_new(&mut v);
+        self.notice = Some("Saved as a new style");
+        self.view.name = v.name;
+    }
+
+    /// Back to the built-in version of the view's style.
+    pub fn reset_style(&mut self) {
+        if let Some(v) = self.styles.reset(&self.view.name.clone()) {
+            self.set_view_style(v);
+        }
+    }
+
+    /// Rename a document style (the view follows when it shows it).
+    pub fn rename_style(&mut self, from: &str, to: &str) {
+        match self.styles.rename(from, to) {
+            Ok(()) => {
+                if self.view.name == from {
+                    self.view.name = to.trim().to_owned();
+                }
+            }
+            Err(e) => self.notice = Some(e),
+        }
+    }
+
+    /// Delete a document style. The view keeps its look; it is then named
+    /// after Default and shows as changed.
+    pub fn delete_style(&mut self, name: &str) {
+        if !self.styles.delete(name) {
+            self.notice = Some("Built-in styles stay");
+            return;
+        }
+        if self.view.name == name {
+            self.view.name = prism_view::view_style::PRESETS[0].to_owned();
+        }
     }
 
     /// Whether faces hide and can be picked, from the view style.

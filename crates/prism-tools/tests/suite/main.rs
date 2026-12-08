@@ -20,5 +20,6 @@ mod session;
 mod slow_cases;
 mod soften;
 mod solids;
+mod styles;
 mod timing;
 mod turned;
