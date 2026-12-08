@@ -89,6 +89,38 @@ fn hidden_edges_and_faces_round_trip() {
     assert_eq!(back, c);
 }
 
+/// A turned face's texture frame and a curved face's texture placement
+/// (View & Materials Polish part 5, geometry layout 11) come back.
+#[test]
+fn curved_texture_placement_round_trips() {
+    let mut m = Model::new();
+    prism_ops::add_circle(&mut m, DVec3::ZERO, DVec3::Z, 1.0);
+    let disc = m.faces().next().map(|(id, _)| id).expect("a disc");
+    let up = m.face(disc).unwrap().plane().unwrap().normal.z;
+    prism_ops::push_pull(&mut m, disc, 2.0 * up, false);
+    let sides: Vec<_> = m
+        .faces()
+        .filter(|(_, f)| f.is_curved())
+        .map(|(id, _)| id)
+        .collect();
+    for f in &sides {
+        m.edit_face(*f, |x| x.paint.front = Some(prism_topo::MaterialId(0)));
+    }
+    let all = m.vertices().map(|(id, _)| id).collect();
+    prism_ops::transform::rotate(&mut m, &all, DVec3::ZERO, DVec3::Z, 0.7);
+    let place = prism_math::DAffine2::from_angle_translation(0.3, prism_math::DVec2::new(0.1, 0.2));
+    m.edit_face(sides[0], |x| x.paint.place = Some(place));
+    let c = contents(m);
+    let back = read(&write(&c, "test")).expect("opens");
+    let paint = |c: &Contents, f| c.model().face(f).map(|x| x.paint);
+    assert!(paint(&c, sides[0]).and_then(|p| p.uv).is_some(), "turned");
+    for f in &sides {
+        assert_eq!(paint(&back, *f), paint(&c, *f));
+    }
+    assert_eq!(paint(&back, sides[0]).and_then(|p| p.place), Some(place));
+    assert_eq!(back, c);
+}
+
 #[test]
 fn the_same_document_gives_the_same_bytes() {
     let c = contents(rich());

@@ -61,8 +61,9 @@ pub use migrate::{Raw, migrate};
 /// in spite of a hidden tag (`shown_anyway` in `groups.json`). Schema 22:
 /// glue. Schema 23: Ball and Fixed joints. Schema 24: tolerance modifiers
 /// and profiles (`fits.json`). Schema 25: modifiers on faces, Kerf and
-/// Dog-bone, a profile's minimum feature.
-pub const SCHEMA: u32 = 25;
+/// Dog-bone, a profile's minimum feature. Schema 26: curved faces' texture
+/// placement (geometry layout 11).
+pub const SCHEMA: u32 = 26;
 /// The `format` field of every manifest.
 pub const FORMAT: &str = "prism";
 /// The file extension.

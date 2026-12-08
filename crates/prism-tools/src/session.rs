@@ -126,7 +126,7 @@ pub use solids::{SolidOf, SolidRow};
 pub use sweeping::{
     SWEEP_FIXED, SWEEP_NO_JOINT, SWEEP_NO_RANGE, SWEEP_STOPPED, SWEEPING, SweepIsland,
 };
-pub use texpos::{NOT_TEXTURED, TEXTURE};
+pub use texpos::{NOT_A_PLACEMENT, NOT_TEXTURED, TEXTURE};
 pub use texting::{MAX_TEXT, TEXT_TOOL, TextKind, TextPanel, TextSet, TextSettings, frame_on};
 pub use timelapse::{
     CameraPath, TimelapseOp, TimelapsePanel, TrackKind, camera_channel, channels, keys_shift,
@@ -1379,6 +1379,7 @@ impl Session {
             || self.ann_typing()
             || self.last_op.is_some() && self.typing_tool()
             || self.tool == FILLET
+            || self.tool == texpos::TEXTURE && self.texpos_active()
             || self.tool == ZOOM
             || self.tool == views::WALK;
         editable && (c.is_ascii_digit() || c == '.' || c == '-' || c == self.number.decimal)
@@ -3427,7 +3428,14 @@ impl Session {
             return;
         }
         if self.texpos_active() {
-            self.texpos_commit();
+            // A typed move, turn or size; with nothing typed, keep it.
+            let text = std::mem::take(&mut self.typed);
+            self.overlay_dirty = true;
+            if text.trim().is_empty() {
+                self.texpos_commit();
+            } else if !self.texpos_typed(&text) {
+                self.texpos_notice = Some(NOT_A_PLACEMENT);
+            }
             return;
         }
         let text = std::mem::take(&mut self.typed);

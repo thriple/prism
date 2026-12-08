@@ -100,6 +100,9 @@ pub fn migrate(mut raw: Raw) -> Result<Raw, FileError> {
             23 => raw,
             // Schema 25 adds face modifiers and two kinds (optional fields).
             24 => raw,
+            // Schema 26 writes geometry layout 11 (curved faces' texture
+            // placement), which reads layout 10 with none.
+            25 => raw,
             s => return Err(FileError::Damaged(format!("no migration from schema {s}"))),
         };
         schema += 1;

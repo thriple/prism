@@ -1,3 +1,11 @@
+**Position Texture on curved faces and several faces at once.** Position Texture now works on cylinders, cones, balls and freeform patches as well as flat faces. Select several textured faces and they move together. While positioning, type `0.5,0` to move the texture, `30°` to turn it or `2x` to make it twice the size; Enter with nothing typed keeps it.
+
+**Textures follow turned faces.** Turning a painted cylinder about its own axis now turns its texture with it, and the texture stays put when the file is saved and opened again.
+
+**Materials window:** textured materials show a picture of their image, and Purge Unused counts the images it removes too.
+
+**Fixed: see-through faces that cross** are now sorted triangle by triangle, so they no longer cover each other wrongly where they overlap.
+
 **New: ground and sky settings** (View Settings > Ground and sky). Pick the sky, horizon and ground colours. Ground opacity hides what is under the ground (seen from above), and "Show ground from below" does the same from underneath. Fog fades the far parts of the model into the background, from a start to an end you set. All of it is saved with each style.
 
 **New: accurate X-ray** (View Settings > X-ray > Sorting). Faces that cross through each other now blend correctly from any side, instead of one hiding the other. Fast is still there for very large models.

@@ -200,3 +200,61 @@ fn a_cylinder_turned_on_its_axis_turns_its_texture() {
     }
     assert!(checked > 50, "only {checked} corners matched");
 }
+
+/// A freeform patch of four curves, as the Patch tool makes it.
+fn patch() -> Model {
+    let mut m = Model::new();
+    let open = |pts: &[[f64; 3]]| {
+        let pts: Vec<DVec3> = pts.iter().map(|p| DVec3::from_array(*p)).collect();
+        prism_geom::Nurbs::open(&pts, 3).unwrap()
+    };
+    for c in [
+        open(&[
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 1.5],
+            [3.0, 0.0, 1.5],
+            [4.0, 0.0, 0.0],
+        ]),
+        open(&[[4.0, 0.0, 0.0], [4.5, 1.0, 1.0], [4.0, 3.0, 0.0]]),
+        open(&[[4.0, 3.0, 0.0], [2.0, 3.0, -1.0], [0.0, 3.0, 0.0]]),
+    ] {
+        prism_ops::add_spline(&mut m, &c);
+    }
+    prism_ops::add_segment(&mut m, DVec3::new(0.0, 3.0, 0.0), DVec3::ZERO);
+    let edges = m.edges().map(|(id, _)| id).collect();
+    prism_ops::sweep::patch(&mut m, &edges).expect("patched");
+    m
+}
+
+/// View & Materials Polish part 5: a curved face's texture placement
+/// (Position Texture) moves its texture places, on a patch as on a
+/// cylinder.
+#[test]
+fn a_placed_texture_moves_on_curved_faces() {
+    let place = prism_math::DAffine2::from_scale_angle_translation(
+        DVec2::splat(2.0),
+        0.5,
+        DVec2::new(0.3, -0.1),
+    );
+    for mut m in [patch(), cylinder()] {
+        let curved: Vec<_> = m
+            .faces()
+            .filter(|(_, f)| f.is_curved())
+            .map(|(id, _)| id)
+            .collect();
+        assert!(!curved.is_empty());
+        let before = curved_uvs(&m);
+        for f in &curved {
+            m.edit_face(*f, |x| {
+                x.paint.front = Some(MaterialId(0));
+                x.paint.place = Some(place);
+            });
+        }
+        let after = curved_uvs(&m);
+        assert_eq!(before.len(), after.len());
+        for ((p, a), (q, b)) in before.iter().zip(&after) {
+            assert_eq!(p, q);
+            assert!(b.distance(place.transform_point2(*a)) < 1e-9, "{a} to {b}");
+        }
+    }
+}

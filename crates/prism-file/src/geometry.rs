@@ -20,8 +20,9 @@ use crate::FileError;
 /// 2) adds the texture placement of painted flat faces that have one.
 /// Layout 9 (Freeform NURBS) adds NURBS curves and patches, each stored
 /// once and named by the edges and faces on it. Layout 10 (Groups &
-/// Components 2) adds the ids of hidden edges and faces.
-pub const VERSION: u32 = 10;
+/// Components 2) adds the ids of hidden edges and faces. Layout 11 (View &
+/// Materials Polish part 5) adds where curved faces' textures are placed.
+pub const VERSION: u32 = 11;
 
 type P = [f64; 3];
 
@@ -203,6 +204,14 @@ struct GeometryV10 {
     base: GeometryV9,
     hidden_edges: Vec<u32>,
     hidden_faces: Vec<u32>,
+}
+
+/// Layout 11: as layout 10, and each curved face's texture placement: a
+/// map of its own texture coordinates (x axis, y axis, shift).
+#[derive(Serialize, Deserialize)]
+struct GeometryV11 {
+    base: GeometryV10,
+    place: Vec<(u32, [f64; 6])>,
 }
 
 impl From<GeometryV9> for GeometryV10 {
@@ -629,6 +638,15 @@ pub fn encode(m: &Model) -> Vec<u8> {
             .map(|(id, _)| id.0)
             .collect(),
     };
+    let g = GeometryV11 {
+        base: g,
+        place: parts
+            .faces
+            .iter()
+            .filter(|(_, f)| !f.paint.is_default())
+            .filter_map(|(id, f)| Some((id.0, f.paint.place?.to_cols_array())))
+            .collect(),
+    };
     postcard::to_allocvec(&g).unwrap_or_default()
 }
 
@@ -637,6 +655,7 @@ pub fn decode(bytes: &[u8], version: u32) -> Result<Model, FileError> {
     let v4 =
         |g: GeometryV4| GeometryV9::from(GeometryV8::from(GeometryV7::from(GeometryV6::from(g))));
     let mut hidden: (Vec<u32>, Vec<u32>) = (Vec::new(), Vec::new());
+    let mut place: Vec<(u32, [f64; 6])> = Vec::new();
     let g: GeometryV9 = match version {
         1 => v4(GeometryV3::from(GeometryV2::from(
             postcard::from_bytes::<GeometryV1>(bytes).map_err(bad)?,
@@ -660,6 +679,12 @@ pub fn decode(bytes: &[u8], version: u32) -> Result<Model, FileError> {
             let g: GeometryV10 = postcard::from_bytes(bytes).map_err(bad)?;
             hidden = (g.hidden_edges, g.hidden_faces);
             g.base
+        }
+        11 => {
+            let g: GeometryV11 = postcard::from_bytes(bytes).map_err(bad)?;
+            place = g.place;
+            hidden = (g.base.hidden_edges, g.base.hidden_faces);
+            g.base.base
         }
         _ => {
             return Err(FileError::Damaged(format!(
@@ -715,6 +740,7 @@ pub fn decode(bytes: &[u8], version: u32) -> Result<Model, FileError> {
                     front: front.map(MaterialId),
                     back: back.map(MaterialId),
                     uv: None,
+                    place: None,
                 },
             )
         })
@@ -898,12 +924,20 @@ pub fn decode(bytes: &[u8], version: u32) -> Result<Model, FileError> {
                 )
             })
             .collect();
+    let place: std::collections::BTreeMap<u32, prism_math::DAffine2> = place
+        .into_iter()
+        .map(|(f, m)| (f, prism_math::DAffine2::from_cols_array(&m)))
+        .collect();
     for (id, f) in &mut parts.faces {
         if let Some(p) = paint.get(&id.0) {
             f.paint = *p;
-            // Placement belongs to flat faces only.
-            if f.plane().is_some() {
+            // A placement belongs to flat faces, and to turned faces (the
+            // frame their texture travels with).
+            if f.plane().is_some() || f.surface.revolution().is_some() {
                 f.paint.uv = uv.get(&id.0).copied();
+            }
+            if f.is_curved() {
+                f.paint.place = place.get(&id.0).copied();
             }
         }
     }

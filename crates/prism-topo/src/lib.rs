@@ -42,6 +42,12 @@ pub struct Paint {
     /// ([`UvMap::default_for`]). Both sides share it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uv: Option<UvMap>,
+    /// Where a curved face's texture sits (View & Materials Polish part
+    /// 5): a map applied to the face's own texture coordinates (metres);
+    /// None leaves them as they are. A flat face keeps its placement in
+    /// `uv` instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<prism_math::DAffine2>,
 }
 
 /// A flat face's texture placement: a point at the texture's corner and
@@ -84,6 +90,30 @@ impl UvMap {
 
     /// The placement after the face moved by `m`: every point keeps its
     /// place in the texture.
+    /// The placement whose texture place is `d` of this one's:
+    /// `then(d).at(p) == d.transform_point2(self.at(p))`. `d` keeps a
+    /// texture's shape (a move, turn and size), so its sides never fold.
+    pub fn then(&self, d: &prism_math::DAffine2) -> UvMap {
+        let (x, y) = (d.matrix2.x_axis, d.matrix2.y_axis);
+        let u = self.u * x.x + self.v * y.x;
+        let v = self.u * x.y + self.v * y.y;
+        // The shift: a step `s` in the span of u and v with s·u = b.x and
+        // s·v = b.y; the origin moves back by it.
+        let (a, b, c) = (u.dot(u), u.dot(v), v.dot(v));
+        let det = a * c - b * b;
+        let t = d.translation;
+        let s = if det.abs() <= f64::MIN_POSITIVE {
+            DVec3::ZERO
+        } else {
+            u * ((t.x * c - t.y * b) / det) + v * ((t.y * a - t.x * b) / det)
+        };
+        UvMap {
+            origin: self.origin - s,
+            u,
+            v,
+        }
+    }
+
     pub fn transformed(&self, m: &DAffine3) -> UvMap {
         // (m p - m o) · u' = (p - o) · u for all p: u' = M⁻ᵀ u.
         let inv_t = m.matrix3.inverse().transpose();
@@ -106,6 +136,7 @@ impl Paint {
             front: self.back,
             back: self.front,
             uv: self.uv,
+            place: self.place,
         }
     }
 }
@@ -1714,6 +1745,30 @@ impl Model {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_texture_placement_follows_a_move_in_the_texture() {
+        let map = UvMap {
+            origin: DVec3::new(0.5, -1.0, 0.0),
+            u: DVec3::new(2.0, 0.0, 0.0),
+            v: DVec3::new(0.0, 2.0, 0.0),
+        };
+        let d = prism_math::DAffine2::from_scale_angle_translation(
+            prism_math::DVec2::splat(1.5),
+            0.4,
+            prism_math::DVec2::new(0.3, -0.2),
+        );
+        let moved = map.then(&d);
+        for p in [
+            DVec3::ZERO,
+            DVec3::new(1.0, 2.0, 0.0),
+            DVec3::new(-3.0, 0.5, 0.0),
+        ] {
+            let want = d.transform_point2(map.at(p));
+            assert!(moved.at(p).distance(want) < 1e-12, "{p}");
+        }
+    }
+
     use super::*;
 
     #[test]

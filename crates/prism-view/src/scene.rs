@@ -437,12 +437,19 @@ impl Scene {
             if let Some(c) = &counter {
                 c.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
-            if let prism_geom::Surface::Cylinder(c) = f.surface {
-                s.add_curved(model, id, f, c);
-                continue;
-            }
             if f.surface.is_curved() {
-                s.add_turned(model, id, f);
+                let at = s.mesh.uvs.len();
+                if let prism_geom::Surface::Cylinder(c) = f.surface {
+                    s.add_curved(model, id, f, c);
+                } else {
+                    s.add_turned(model, id, f);
+                }
+                // Its texture as Position Texture placed it.
+                if let Some(d) = f.paint.place {
+                    for q in &mut s.mesh.uvs[at..] {
+                        *q = d.transform_point2(*q);
+                    }
+                }
                 continue;
             }
             let Some(&plane) = f.plane() else { continue };

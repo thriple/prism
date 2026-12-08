@@ -700,6 +700,13 @@ pub enum Command {
         faces: BTreeSet<FaceId>,
         map: Option<prism_topo::UvMap>,
     },
+    /// Move, turn or size the texture on faces, flat or curved (View &
+    /// Materials Polish part 5): each face's texture place `x` becomes
+    /// `by(x)`. The same in a group's own coordinates.
+    MoveTexture {
+        faces: BTreeSet<FaceId>,
+        by: prism_math::DAffine2,
+    },
     /// Paint groups and components as a whole.
     PaintInstances {
         instances: BTreeSet<InstanceId>,
@@ -1045,6 +1052,7 @@ impl Command {
             Command::ReplaceMaterial { .. } => "Replace Material",
             Command::PlaceTexture { map: Some(_), .. } => "Position Texture",
             Command::PlaceTexture { .. } => "Reset Texture",
+            Command::MoveTexture { .. } => "Position Texture",
         }
     }
 
@@ -1698,7 +1706,8 @@ impl Command {
             }
             Command::ConvertFaces { faces }
             | Command::ReverseFaces { faces }
-            | Command::PlaceTexture { faces, .. } => {
+            | Command::PlaceTexture { faces, .. }
+            | Command::MoveTexture { faces, .. } => {
                 t.faces.extend(faces);
             }
             Command::HideLoose { edges, faces, .. } => {
@@ -2163,6 +2172,23 @@ impl Command {
                 for f in faces {
                     if m.face(*f).is_some_and(|x| x.plane().is_some()) {
                         m.edit_face(*f, |x| x.paint.uv = *map);
+                    } else if map.is_none() {
+                        // Reset: a curved face's own coordinates again (its
+                        // turned frame stays: it is where the face is).
+                        m.edit_face(*f, |x| x.paint.place = None);
+                    }
+                }
+            }
+            Command::MoveTexture { faces, by } => {
+                for f in faces {
+                    let Some(face) = m.face(*f) else { continue };
+                    if let Some(map) = face.texture_map() {
+                        let moved = map.then(by);
+                        m.edit_face(*f, |x| x.paint.uv = Some(moved));
+                    } else {
+                        let place =
+                            *by * face.paint.place.unwrap_or(prism_math::DAffine2::IDENTITY);
+                        m.edit_face(*f, |x| x.paint.place = Some(place));
                     }
                 }
             }

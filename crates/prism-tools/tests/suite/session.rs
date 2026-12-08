@@ -4707,6 +4707,122 @@ fn position_texture_moves_turns_and_sizes_with_pins() {
     assert_eq!(d.s.document().undo_name(), Some("Reset Texture"));
 }
 
+/// Position Texture takes typed values, and positions several selected
+/// faces together (View & Materials Polish part 5).
+#[test]
+fn position_texture_takes_typed_values_on_several_faces() {
+    use prism_tools::session::{NOT_A_PLACEMENT, TEXTURE};
+    let mut d = Driver::empty();
+    paint_box(&mut d);
+    let (top, front) = (DVec3::new(1.0, 1.0, 2.0), DVec3::new(1.0, 0.0, 1.0));
+    d.s.load_image(None, "wood.png", png(40, 20, [150, 100, 50, 255]))
+        .expect("loads");
+    d.tool(prism_tools::session::PAINT);
+    d.click(top);
+    d.click(front);
+    let (ft, ff) = (face_at(&d, top), face_at(&d, front));
+    let map = |d: &Driver, f| d.s.model().face(f).unwrap().texture_map().unwrap();
+    let (t0, f0) = (map(&d, ft), map(&d, ff));
+    // Both selected, then the tool: both are positioned.
+    d.tool(SELECT);
+    d.click_px(d.screen(top), false, false);
+    d.click_px(d.screen(front), false, true);
+    assert_eq!(d.s.selection().faces.len(), 2);
+    d.tool(TEXTURE);
+    assert!(d.s.texture_pins().is_some(), "started on the selection");
+    // Moved a quarter metre along its width, turned a quarter, sized 2x.
+    d.typed("0.25,0");
+    let m = d.s.texture_map_now().expect("placing");
+    let p = DVec3::new(0.3, 1.2, 2.0);
+    let moved = m.at(p) - t0.at(p);
+    assert!(
+        (moved - prism_math::DVec2::new(-0.25, 0.0)).length() < 1e-9,
+        "{moved}"
+    );
+    d.typed("hello");
+    assert_eq!(d.s.hint(), NOT_A_PLACEMENT);
+    d.typed("90°");
+    d.typed("2x");
+    let by = d.s.texture_change_now().expect("placing");
+    let k = by.matrix2.determinant().sqrt();
+    assert!(
+        (k - 0.5).abs() < 1e-9,
+        "twice the size: places shrink by half ({k})"
+    );
+    // Enter with nothing typed keeps it: one step for both faces.
+    d.send(Input::Key { key: Key::Enter });
+    assert!(d.s.texture_pins().is_none());
+    assert_eq!(d.s.document().undo_name(), Some("Position Texture"));
+    for (f, before) in [(ft, t0), (ff, f0)] {
+        let after = map(&d, f);
+        for q in [top, front, p] {
+            let want = by.transform_point2(before.at(q));
+            assert!(after.at(q).distance(want) < 1e-9, "{f:?} at {q}");
+        }
+    }
+}
+
+/// Position Texture on a curved face: the pins sit on the surface, a drag
+/// along it moves the texture round, and the placement is kept with the
+/// face (View & Materials Polish part 5).
+#[test]
+fn position_texture_works_on_a_cylinder() {
+    use prism_tools::session::TEXTURE;
+    let mut m = prism_topo::Model::new();
+    prism_ops::add_circle(&mut m, DVec3::ZERO, DVec3::Z, 1.0);
+    let disc = m.faces().next().map(|(id, _)| id).expect("a disc");
+    let up = m.face(disc).unwrap().plane().unwrap().normal.z;
+    prism_ops::push_pull(&mut m, disc, 2.0 * up, false);
+    let mut d = Driver::new(Document::with_model(m));
+    d.look(Camera {
+        eye: DVec3::new(0.0, -6.0, 1.5),
+        target: DVec3::new(0.0, 0.0, 1.0),
+    });
+    let side = DVec3::new(0.0, -1.0, 1.0);
+    d.s.load_image(None, "wood.png", png(40, 20, [150, 100, 50, 255]))
+        .expect("loads");
+    d.tool(prism_tools::session::PAINT);
+    d.click(side);
+    let face =
+        d.s.model()
+            .faces()
+            .find(|(_, f)| f.is_curved() && f.paint.front.is_some())
+            .map(|(id, _)| id)
+            .expect("the painted side");
+    d.tool(TEXTURE);
+    d.click(side);
+    let (red, green) = d.s.texture_pins().expect("started on a curved face");
+    for p in [red, green] {
+        assert!(
+            (p.truncate().length() - 1.0).abs() < 0.01,
+            "on the surface: {p}"
+        );
+    }
+    // Drag the red pin a fifth of a radian round: the texture goes with it.
+    let turn = |p: DVec3, a: f64| {
+        let (s, c) = a.sin_cos();
+        DVec3::new(p.x * c - p.y * s, p.x * s + p.y * c, p.z)
+    };
+    press_at(&mut d, red);
+    d.hover(turn(red, 0.2));
+    release(&mut d);
+    let by = d.s.texture_change_now().expect("placing");
+    assert!(
+        (by.translation.x.abs() - 0.2).abs() < 0.01 && by.translation.y.abs() < 0.01,
+        "moved round by about 0.2 m: {}",
+        by.translation
+    );
+    let (red2, _) = d.s.texture_pins().unwrap();
+    assert!(red2.distance(turn(red, 0.2)) < 0.01, "the pin went along");
+    d.send(Input::Key { key: Key::Enter });
+    assert_eq!(d.s.model().face(face).unwrap().paint.place, Some(by));
+    // Reset puts the face's own coordinates back.
+    d.tool(SELECT);
+    d.click(side);
+    act(&mut d, "tex.reset");
+    assert_eq!(d.s.model().face(face).unwrap().paint.place, None);
+}
+
 /// Imported materials join the document in the same step as the geometry,
 /// after the ones already there (Basic Materials part 3).
 #[test]
