@@ -14,10 +14,12 @@ mod meeting;
 mod nurbs;
 mod patch;
 mod revolved;
+mod skin;
 pub use meeting::curves_meet;
 pub use nurbs::{MAX_DEGREE, Nurbs, Spline, knots_over, knots_over_corners};
 pub use patch::{NurbsSurface, Patch};
 pub use revolved::{Cone, Profile, Revolution, Sphere, Torus, axis_frame};
+pub use skin::SkinEnd;
 
 /// Segments per full turn when an arc is drawn or used as a polygon: the
 /// fixed fineness every geometry step uses.

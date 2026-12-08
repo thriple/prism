@@ -3,7 +3,7 @@
 //! active.
 
 use egui::{RichText, Ui};
-use prism_ops::sides::Style;
+use prism_ops::sides::{EndKind, Style};
 use prism_tools::session::LoftOp;
 use prism_ui::theme::{color, size};
 use prism_ui::widgets::{SideCard, SoftButton, SoftSlider, SoftToggle};
@@ -121,6 +121,50 @@ pub(super) fn card(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<
                     .changed()
                 {
                     ops.push(PanelOp::Loft(LoftOp::Tension(tension.round() as u8)));
+                }
+                for (end, name) in [(0, "Start"), (1, "Finish")] {
+                    let e = r.ends[end];
+                    let tip = if r.ends_apply {
+                        "Tangent leaves along the face the section bounds (square to the section if none); Curvature bends with it too"
+                    } else {
+                        "Only shapes a loft through sections: two of them, or more in a smooth style"
+                    };
+                    muted(ui, &format!("{name} end"));
+                    ui.horizontal(|ui| {
+                        for kind in EndKind::ALL {
+                            if ui
+                                .add_enabled(
+                                    r.ends_apply,
+                                    SoftButton::new(kind.label())
+                                        .small()
+                                        .selected(e.kind == kind),
+                                )
+                                .on_hover_text(tip)
+                                .on_disabled_hover_text(tip)
+                                .clicked()
+                            {
+                                ops.push(PanelOp::Loft(LoftOp::End { end, kind }));
+                            }
+                        }
+                    });
+                    if e.kind != EndKind::Free {
+                        let mut w = f32::from(e.weight) / 10.0;
+                        muted(ui, &format!("{name} weight: {w:.1}"));
+                        if ui
+                            .add_enabled(
+                                r.ends_apply,
+                                SoftSlider::new(&mut w, 0.1..=3.0, format!("{name} weight"))
+                                    .step(0.1),
+                            )
+                            .on_hover_text("How far the loft carries the end's direction (or drag the arrow's tip)")
+                            .changed()
+                        {
+                            ops.push(PanelOp::Loft(LoftOp::EndWeight {
+                                end,
+                                weight: (w * 10.0).round() as u8,
+                            }));
+                        }
+                    }
                 }
                 let mut ghosts = r.ghosts;
                 if ui

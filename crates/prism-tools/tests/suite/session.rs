@@ -6810,6 +6810,84 @@ fn loft_styles_tension_and_ghosts() {
     assert_eq!(d.faces(), 0);
 }
 
+/// Brief 66 part 2: an end held tangent to the face its section bounds,
+/// its arrow in the view, and the arrow's tip dragged to set its weight.
+#[test]
+fn loft_ends_held_and_their_arrows_dragged() {
+    use prism_ops::sides::{END_WEIGHT, EndKind};
+    use prism_tools::session::{LOFT, LoftOp};
+    let mut m = prism_topo::Model::new();
+    prism_ops::add_rect(&mut m, 0.0, -1.0, 3.0, 0.0, 0.0);
+    prism_ops::add_segment(&mut m, DVec3::new(0.0, 2.0, 2.0), DVec3::new(3.0, 2.0, 2.0));
+    let mut d = Driver::new(Document::with_model(m));
+    d.look(Camera {
+        eye: DVec3::new(9.0, -3.0, 4.0),
+        target: DVec3::new(1.5, 0.5, 0.5),
+    });
+    d.tool(LOFT);
+    d.click(DVec3::new(1.2, 0.0, 0.0));
+    key(&mut d, Key::Enter);
+    d.click(DVec3::new(1.2, 2.0, 2.0));
+    assert_eq!(
+        d.s.loft_panel().unwrap().makes.as_deref(),
+        Some("Loft through 2 sections")
+    );
+    let p = d.s.loft_panel().unwrap();
+    assert!(p.ends_apply, "two sections: the ends shape it");
+    assert_eq!(p.ends[0].kind, EndKind::Free);
+    key(&mut d, Key::Enter);
+    key(&mut d, Key::Enter);
+    assert_eq!(d.faces(), 2);
+    // Held tangent: the loft is made again in place, and its arrow shows.
+    let labels = |d: &Driver| -> Vec<String> {
+        d.s.overlay()
+            .labels
+            .iter()
+            .map(|l| l.text.clone())
+            .filter(|t| t.starts_with("tangent"))
+            .collect()
+    };
+    assert!(labels(&d).is_empty());
+    d.s.loft_input(LoftOp::End {
+        end: 0,
+        kind: EndKind::Tangent,
+    });
+    assert_eq!(d.faces(), 2);
+    valid(&d);
+    assert_eq!(labels(&d), vec!["tangent · 1.0".to_owned()]);
+    // Drag the tip (a quarter of the way along the arrow) twice as far.
+    let at = DVec3::new(1.5, 0.0, 0.0);
+    let len = 8.0_f64.sqrt() * 0.25;
+    let tip = d.screen(at + DVec3::Y * len);
+    let to = d.screen(at + DVec3::Y * len * 2.0);
+    d.send(Input::Move { x: tip.x, y: tip.y });
+    d.send(Input::Press {
+        button: Button::Left,
+        x: tip.x,
+        y: tip.y,
+        shift: false,
+        ctrl: false,
+        alt: false,
+    });
+    d.send(Input::Move { x: to.x, y: to.y });
+    assert_eq!(
+        labels(&d),
+        vec!["tangent · 2.0".to_owned()],
+        "shown while dragged"
+    );
+    d.send(Input::Release {
+        button: Button::Left,
+    });
+    let p = d.s.loft_panel().unwrap();
+    assert_eq!(p.ends[0].weight, 2 * END_WEIGHT);
+    assert_eq!(d.s.loft_sides().len(), 0, "no side was picked by the drag");
+    assert_eq!(d.faces(), 2);
+    valid(&d);
+    // Still one undo step for the loft.
+    undo(&mut d);
+    assert_eq!(d.faces(), 1);
+}
+
 /// Owner, 2026-12-03: the Loft tool takes the curves already selected as
 /// its sides (the old Draw > Surface > Loft left the menu). Curves apart are
 /// put in order by where they are; a selected square becomes a ring of

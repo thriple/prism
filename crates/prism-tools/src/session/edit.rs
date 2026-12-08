@@ -982,7 +982,7 @@ impl Session {
             super::unfolding::LAYFLAT_TOOL | super::unfolding::UNFOLD_TOOL => self.unfold_press(s),
             super::holing::HOLE_TOOL => self.hole_press(s),
             SHELL => self.shell_press(s, shift),
-            LOFT => self.loft_press(shift),
+            LOFT => self.loft_press(s, shift),
             FOLLOW => self.follow_press(s),
             PUSH => self.push_press(s, n_clicks),
             ERASE => {
@@ -1047,6 +1047,10 @@ impl Session {
         }
         if self.tool == TEXTURE {
             self.texpos_release();
+            return;
+        }
+        if self.tool == LOFT {
+            self.loft_release();
             return;
         }
         let view = self.view();

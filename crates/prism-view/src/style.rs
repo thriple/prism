@@ -209,6 +209,8 @@ pub struct Feedback {
     pub loft_close: Rgba,
     pub loft_preview: Rgba,
     pub loft_ghost: Rgba,
+    /// A held end's arrow (brief 66 part 2).
+    pub loft_end: Rgba,
 }
 
 impl Default for Feedback {
@@ -266,6 +268,7 @@ impl Default for Feedback {
             loft_close: Rgba::rgb(0xe8, 0x74, 0x2a),
             loft_preview: Rgba::rgb(0x1f, 0x5f, 0xe0).with_alpha(alpha(0.7)),
             loft_ghost: Rgba::rgb(0x8a, 0x5c, 0xe6).with_alpha(alpha(0.45)),
+            loft_end: Rgba::rgb(0x1b, 0x9a, 0x6e),
         }
     }
 }

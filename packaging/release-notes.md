@@ -1,3 +1,5 @@
+**New: loft end conditions** (Loft window). Set the start and finish of a loft to Free, Tangent or Curvature: a loft from the edge of a face now leaves it smoothly, along the face (and bending with it for Curvature). Each held end shows an arrow in the view; drag its tip, or use the weight slider, to set how far the loft carries that direction.
+
 **New: loft styles and tension** (Loft window). Pick how a loft runs between its sections: Normal, Loose (the sections pull it but it passes through the first and last only), Tight, Straight or Uniform. Tension pulls a smooth loft tighter between sections or lets it bulge. The other styles show as faint ghosts so you can compare, and right after a loft each change reshapes it in place.
 
 **New: curvature settings** (View Settings). With zebra stripes on, set the stripes' width and direction; with curvature combs on, set the combs' scale and density. Select a freeform face and its combs show on its sides and on lines across it. Saved with each style.

@@ -28,7 +28,7 @@ use std::collections::BTreeSet;
 use prism_doc::Command;
 use prism_geom::NurbsSurface;
 use prism_math::{DVec2, DVec3};
-use prism_ops::sides::{self, Preset, Shape, Side, Style};
+use prism_ops::sides::{self, End, EndArrow, EndKind, Preset, Shape, Side, Style};
 use prism_topo::EdgeId;
 use prism_view::overlay::{Label, Line, Overlay};
 use prism_view::{Hit, View};
@@ -68,6 +68,10 @@ pub enum LoftOp {
     Tension(u8),
     /// Show the other styles as ghosts.
     Ghosts(bool),
+    /// How end `end` (0 the first section, 1 the last) is held.
+    End { end: usize, kind: EndKind },
+    /// End `end`'s weight, in tenths.
+    EndWeight { end: usize, weight: u8 },
     /// Rows of faces.
     Rows(usize),
 }
@@ -85,6 +89,10 @@ pub struct LoftPanel {
     /// Style and tension change the loft (three or more sections).
     pub style_applies: bool,
     pub ghosts: bool,
+    pub ends: [End; 2],
+    /// The ends shape the loft: through sections, two of them or in a
+    /// smooth style.
+    pub ends_apply: bool,
     pub rows: usize,
     pub can_next: bool,
     pub can_make: bool,
@@ -134,7 +142,26 @@ pub(super) struct Lofting {
     cuts: Vec<Vec<DVec3>>,
     /// The other styles' surfaces, drawn faintly.
     ghosts: Vec<NurbsSurface>,
+    /// The held ends' arrows.
+    arrows: Vec<EndArrow>,
+    /// An arrow's tip being dragged.
+    drag: Option<ArrowDrag>,
 }
+
+/// An end arrow's tip being dragged to set its weight.
+#[derive(Clone, Copy, Debug)]
+struct ArrowDrag {
+    end: usize,
+    at: DVec3,
+    /// Along the arrow.
+    unit: DVec3,
+    /// How far the tip moves for a tenth of weight.
+    per_tenth: f64,
+    weight: u8,
+}
+
+/// How much of an end's derivative its arrow shows.
+const ARROW_SHOW: f64 = 0.25;
 
 impl Lofting {
     fn all(&self) -> Vec<Vec<EdgeId>> {
@@ -160,12 +187,18 @@ impl Session {
     }
 
     pub(super) fn loft_hover(&mut self, s: DVec2, view: &View) {
+        if self.loft_drag_arrow(s, view) {
+            return;
+        }
         let h = super::edit::edge_pick(&self.scene, view, s, self.settings.aperture);
         self.set_hover_pick(h);
     }
 
-    pub(super) fn loft_press(&mut self, shift: bool) {
+    pub(super) fn loft_press(&mut self, s: DVec2, shift: bool) {
         self.loft_notice = None;
+        if self.loft_grab_arrow(s) {
+            return;
+        }
         let Some(e) = self.hover.and_then(|p| match p.hit {
             Hit::Edge(e) => Some(e),
             _ => None,
@@ -388,8 +421,111 @@ impl Session {
         l.tip = found.tip;
         l.closing = found.closing;
         self.lofting.ghosts = self.loft_ghost_surfaces();
+        self.lofting.arrows = self.loft_end_arrows();
         self.overlay_dirty = true;
         self.dirty = true;
+    }
+
+    /// The sides the ghosts and arrows are for: those being picked when
+    /// they loft through sections, else the last loft's (with the faces it
+    /// made, to leave out).
+    fn loft_shown_sides(&self) -> Option<(Vec<Side>, BTreeSet<prism_topo::FaceId>)> {
+        let l = &self.lofting;
+        let (edges, made) = if l.is_empty() {
+            (
+                self.loft_last.clone()?,
+                self.loft_last_faces.iter().copied().collect(),
+            )
+        } else if l.valid && !l.ring {
+            (l.ordered.clone(), BTreeSet::new())
+        } else {
+            return None;
+        };
+        let model = self.work_model();
+        let list = edges
+            .iter()
+            .map(|e| sides::side(model, e))
+            .collect::<Result<Vec<Side>, _>>()
+            .ok()?;
+        Some((list, made))
+    }
+
+    /// The arrows of the held ends.
+    fn loft_end_arrows(&self) -> Vec<EndArrow> {
+        let Some((list, made)) = self.loft_shown_sides() else {
+            return Vec::new();
+        };
+        sides::end_arrows(self.work_model(), &list, self.loft_preset, &made)
+    }
+
+    /// How many sections the loft shown runs through (0 for a ring).
+    fn loft_sections(&self) -> usize {
+        let l = &self.lofting;
+        if l.is_empty() && self.loft_last.is_some() {
+            self.loft_last_sections
+        } else {
+            l.sections
+        }
+    }
+
+    fn loft_ends_apply(&self, p: Preset) -> bool {
+        let n = self.loft_sections();
+        n == 2 || (n > 2 && p.style.tensioned())
+    }
+
+    /// A press on an arrow's tip starts dragging it.
+    fn loft_grab_arrow(&mut self, s: DVec2) -> bool {
+        let view = self.view();
+        let grab = super::features::GRAB * self.settings.aperture;
+        let hit = self.lofting.arrows.iter().find(|a| {
+            view.to_screen(a.at + a.dir * ARROW_SHOW)
+                .is_some_and(|(q, _)| q.distance(s) < grab)
+        });
+        let Some(a) = hit.copied() else {
+            return false;
+        };
+        let weight = self.loft_preset.ends[a.end].weight.max(1);
+        self.lofting.drag = Some(ArrowDrag {
+            end: a.end,
+            at: a.at,
+            unit: a.dir.normalize(),
+            per_tenth: a.dir.length() * ARROW_SHOW / f64::from(weight),
+            weight,
+        });
+        self.overlay_dirty = true;
+        true
+    }
+
+    /// Dragging an arrow's tip: the weight follows the nearest point of
+    /// the arrow's line to the cursor.
+    fn loft_drag_arrow(&mut self, s: DVec2, view: &View) -> bool {
+        let Some(d) = self.lofting.drag.as_mut() else {
+            return false;
+        };
+        let (o, r) = view.ray(s);
+        // The closest point of the line at + unit * t to the ray.
+        let w = d.at - o;
+        let b = d.unit.dot(r);
+        let den = 1.0 - b * b;
+        if den > 1e-9 {
+            let t = (b * w.dot(r) - w.dot(d.unit)) / den;
+            d.weight = (t / d.per_tenth)
+                .round()
+                .clamp(1.0, f64::from(sides::MAX_END_WEIGHT)) as u8;
+        }
+        self.overlay_dirty = true;
+        self.dirty = true;
+        true
+    }
+
+    /// The button let go on a dragged arrow: the weight is set.
+    pub(super) fn loft_release(&mut self) {
+        if let Some(d) = self.lofting.drag.take() {
+            self.loft_set(LoftOp::EndWeight {
+                end: d.end,
+                weight: d.weight,
+            });
+        }
     }
 
     /// The other styles' lofts through the sections being picked, or
@@ -398,25 +534,10 @@ impl Session {
         if !self.loft_ghosts || !self.loft_straight_applies() {
             return Vec::new();
         }
-        let l = &self.lofting;
-        let edges = if l.is_empty() {
-            match &self.loft_last {
-                Some(last) => last.clone(),
-                None => return Vec::new(),
-            }
-        } else if l.valid && !l.ring {
-            l.ordered.clone()
-        } else {
+        let Some((list, made)) = self.loft_shown_sides() else {
             return Vec::new();
         };
         let model = self.work_model();
-        let Ok(list) = edges
-            .iter()
-            .map(|e| sides::side(model, e))
-            .collect::<Result<Vec<Side>, _>>()
-        else {
-            return Vec::new();
-        };
         Style::ALL
             .into_iter()
             .filter(|s| *s != self.loft_preset.style)
@@ -425,7 +546,10 @@ impl Session {
                     style,
                     ..self.loft_preset
                 };
-                sides::surfaces(model, &list, p).ok()?.into_iter().next()
+                sides::surfaces_besides(model, &list, p, &made)
+                    .ok()?
+                    .into_iter()
+                    .next()
             })
             .collect()
     }
@@ -563,6 +687,7 @@ impl Session {
             self.loft_last_sections = sections;
             self.loft_last_faces = self.new_faces(&before);
             self.lofting.ghosts = self.loft_ghost_surfaces();
+            self.lofting.arrows = self.loft_end_arrows();
             self.overlay_dirty = true;
             self.refresh();
         }
@@ -574,10 +699,15 @@ impl Session {
         if p == self.loft_preset {
             return;
         }
-        // Style and tension change nothing here: keep them for the next.
-        let only_straight = p.rows == self.loft_preset.rows;
+        // A style, tension or end that changes nothing here: keep it for
+        // the next.
+        let old = self.loft_preset;
+        let shapes = p.rows != old.rows
+            || ((p.style != old.style || p.tension != old.tension) && self.loft_straight_applies())
+            || ((p.ends != old.ends || p.style != old.style)
+                && (self.loft_ends_apply(p) || self.loft_ends_apply(old)));
         self.loft_preset = p;
-        if only_straight && !self.loft_straight_applies() {
+        if !shapes {
             self.loft_update();
             self.refresh();
             return;
@@ -638,6 +768,20 @@ impl Session {
                 tension: t.min(100),
                 ..self.loft_preset
             }),
+            LoftOp::End { end, kind } => {
+                let mut p = self.loft_preset;
+                if let Some(e) = p.ends.get_mut(end) {
+                    e.kind = kind;
+                }
+                self.loft_set_preset(p);
+            }
+            LoftOp::EndWeight { end, weight } => {
+                let mut p = self.loft_preset;
+                if let Some(e) = p.ends.get_mut(end) {
+                    e.weight = weight.clamp(1, sides::MAX_END_WEIGHT);
+                }
+                self.loft_set_preset(p);
+            }
             LoftOp::Ghosts(on) => {
                 self.loft_ghosts = on;
                 self.lofting.ghosts = self.loft_ghost_surfaces();
@@ -744,6 +888,8 @@ impl Session {
                 tension: self.loft_preset.tension,
                 style_applies: self.loft_straight_applies(),
                 ghosts: self.loft_ghosts,
+                ends: self.loft_preset.ends,
+                ends_apply: self.loft_ends_apply(self.loft_preset),
                 rows: self.loft_preset.rows,
                 can_next: !l.current.is_empty(),
                 can_make: l.valid,
@@ -864,6 +1010,42 @@ impl Session {
         }
         for s in &self.lofting.preview {
             surface_lines(o, s, fb.loft_preview, fb.guide_width, solid);
+        }
+        // The held ends' arrows; a dragged one at its new weight.
+        for a in &self.lofting.arrows {
+            let set = f64::from(self.loft_preset.ends[a.end].weight.max(1));
+            let now = match self.lofting.drag {
+                Some(d) if d.end == a.end => f64::from(d.weight),
+                _ => set,
+            };
+            let shaft = a.dir * ARROW_SHOW * now / set;
+            let tip = a.at + shaft;
+            let side =
+                shaft.cross(DVec3::Z).try_normalize().unwrap_or(DVec3::X) * shaft.length() * 0.12;
+            for (p, q) in [
+                (a.at, tip),
+                (tip, tip - shaft * 0.2 + side),
+                (tip, tip - shaft * 0.2 - side),
+            ] {
+                o.lines.push(Line {
+                    a: p,
+                    b: q,
+                    color: fb.loft_end,
+                    width: fb.target_width,
+                    dash: solid,
+                });
+            }
+            let kind = if a.kind == EndKind::Curvature {
+                "curvature"
+            } else {
+                "tangent"
+            };
+            o.labels.push(Label {
+                at: tip,
+                offset: [10.0, -4.0],
+                text: format!("{kind} · {:.1}", now / 10.0),
+                color: fb.loft_end,
+            });
         }
     }
 }

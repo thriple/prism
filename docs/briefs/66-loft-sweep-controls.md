@@ -1,6 +1,6 @@
 # Brief 66: Loft & Sweep Controls
 
-Status: **part 1 built** (2026-12-08, NOTES); parts 2 to 6 not started. Owner: "continue to Loft & Sweep Controls" (2026-12-08).
+Status: **parts 1 and 2 built** (2026-12-08, NOTES); parts 3 to 6 not started. Owner: "continue to Loft & Sweep Controls" (2026-12-08).
 
 Scope: the PLAN row "Loft & Sweep Controls", `docs/feature-map.md` rows B and C (loft styles, end conditions, guide curves, rails, start points, live loft, Sweep twist and scale, caps, closing chains, cusps).
 
@@ -33,6 +33,12 @@ Read first:
 
 - Start and Finish each pick **Free**, **Tangent** (to the faces the section bounds) or **Curvature**, with a weight.
 - In the viewport an arrow at each end shows the direction; dragging its tip sets the weight.
+- Defaults (2026-12-08):
+  - Tangent leaves along the face the section bounds, square to its edge, away from it. Where the section bounds several faces, the one it leaves most nearly toward the next section. Where it bounds none: square to a closed flat section, else square to the section toward the next one.
+  - Curvature also bends as that face bends there (none for a free section or a flat face).
+  - Weight 1.0 makes the loft leave about as fast as its length; 0.1 to 3.0.
+  - Ends shape a loft through two sections whatever the style, and through more in a smooth style (not Loose or Straight).
+  - The direction along a curved section is fitted to it (exact at its control points' Greville points), so tangency is within a small angle between them, as Loft's other fits.
 
 ## Part 3: Start points, guides, rails and a spine
 

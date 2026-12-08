@@ -5963,3 +5963,14 @@ The owner found the 89 cases too many and many alike, so step 5's review was mad
 - Default used: **Developable** is not offered yet; a true developable strip needs its own fit (a later part, or its own decision).
 - Not changed: DECISIONS #43 (the loft makes a new surface; the order of geometry rules is the same). The ghost toggle is not saved between sessions.
 - Tests: `sides::tests::loft_styles_and_tension`, `older_presets_read_as_styles`; tools `loft_styles_tension_and_ghosts`.
+
+## Loft & Sweep Controls part 2: end conditions (brief 66, 2026-12-08)
+
+- `sides::End { kind: EndKind (Free, Tangent, Curvature), weight }` (weight in tenths, 1.0 by default, 0.1 to 3.0) in `Preset.ends`. Older presets read both ends Free.
+- New `prism_geom::NurbsSurface::skin_ends` (`skin.rs`): a skin through rows, cubic across, its first and last row held to a first (and second) derivative row, solved with the end derivative formulas of a clamped spline. `Nurbs::field` turns a vector field along a row into control vectors (exact at the Greville points). Free at both ends still uses the kernel's skin, so old lofts replay the same.
+- `Held` in `sides.rs` works out each end: the face the section bounds (the one leaving most nearly toward the next section), its edge direction from the face's loop points, away from the face in its surface; or square to a closed flat section; or square to the section toward the next one. Curvature adds the face's bend along that direction (from projecting a small step onto the surface). Defaults in the brief.
+- Ends shape two-section lofts whatever the style, and smooth styles through more. Tension with held ends fits the pulled rows with the ends held too.
+- Tool: `LoftOp::End`, `LoftOp::EndWeight`; arrows (`sides::end_arrows`, `Feedback::loft_end`) a quarter of the derivative long with a "tangent · 1.0" label; a press near a tip drags it (weight follows the arrow's line), and the release sets the weight (the last loft is made again in place). Window: Start end and Finish end rows, a weight slider for each held end.
+- Not changed: DECISIONS #43.
+- Left: a held end on a closed smooth (periodic) section is refused ("no start point yet") until part 3's start points; the arrow tip has no hover highlight.
+- Tests: `skin::tests` (2), `sides::tests::a_held_end_leaves_the_face_it_bounds_along_it`, tools `loft_ends_held_and_their_arrows_dragged`.

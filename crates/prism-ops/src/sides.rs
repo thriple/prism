@@ -19,7 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use prism_geom::{Curve, Nurbs, NurbsSurface};
+use prism_geom::{Curve, Nurbs, NurbsSurface, SkinEnd};
 use prism_math::{DVec3, newell};
 use prism_topo::{EdgeId, FaceId, Model, VertexId};
 
@@ -104,6 +104,58 @@ impl Style {
 /// The tension a loft starts with (0 to 100).
 pub const TENSION: u8 = 50;
 
+/// How a loft leaves its first section or arrives at its last (brief 66
+/// part 2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum EndKind {
+    /// However the loft runs.
+    #[default]
+    Free,
+    /// Along the face the section bounds (smooth into it), or square to
+    /// the section where it bounds none.
+    Tangent,
+    /// Tangent, and bending as the face bends there.
+    Curvature,
+}
+
+impl EndKind {
+    pub const ALL: [EndKind; 3] = [EndKind::Free, EndKind::Tangent, EndKind::Curvature];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            EndKind::Free => "Free",
+            EndKind::Tangent => "Tangent",
+            EndKind::Curvature => "Curvature",
+        }
+    }
+}
+
+/// The weight an end starts with, in tenths.
+pub const END_WEIGHT: u8 = 10;
+/// The most an end's weight can be, in tenths.
+pub const MAX_END_WEIGHT: u8 = 30;
+
+/// One end of a loft: how it leaves, and how strongly (in tenths: 10 is
+/// 1.0, about the length of the loft).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct End {
+    pub kind: EndKind,
+    pub weight: u8,
+}
+
+impl Default for End {
+    fn default() -> End {
+        End {
+            kind: EndKind::Free,
+            weight: END_WEIGHT,
+        }
+    }
+}
+
+/// Said for an end held on a smooth closed section.
+pub const END_CLOSED: &str =
+    "An end can only be held on a section with a start point; this closed curve has none yet.";
+
 /// How the surface runs between sections, and how many rows of faces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(from = "PresetRead")]
@@ -115,6 +167,8 @@ pub struct Preset {
     /// Rows of faces between each pair of sections, or in each patch of a
     /// fill (1 for none added).
     pub rows: usize,
+    /// The first section's end and the last's.
+    pub ends: [End; 2],
 }
 
 /// A preset as read: older files say only straight or smooth.
@@ -127,6 +181,8 @@ struct PresetRead {
     #[serde(default = "tension")]
     tension: u8,
     rows: usize,
+    #[serde(default)]
+    ends: [End; 2],
 }
 
 fn tension() -> u8 {
@@ -144,6 +200,7 @@ impl From<PresetRead> for Preset {
             style,
             tension: r.tension.min(100),
             rows: r.rows,
+            ends: r.ends,
         }
     }
 }
@@ -163,6 +220,7 @@ impl Default for Preset {
             style: Style::Normal,
             tension: TENSION,
             rows: 1,
+            ends: [End::default(); 2],
         }
     }
 }
@@ -761,8 +819,10 @@ fn ring_surfaces(sides: &[Side], turned: &[bool]) -> Result<Vec<NurbsSurface>, &
 /// The loft through the sections, the values across where each section's
 /// row falls, and whether it passes through them all (not Loose).
 fn loft_surface(
+    model: &Model,
     sides: &[Side],
     preset: Preset,
+    exclude: &BTreeSet<FaceId>,
 ) -> Result<(NurbsSurface, Vec<f64>, bool), &'static str> {
     let mut curves: Vec<Nurbs> = sides.iter().map(|s| s.curve.clone()).collect();
     let closed = curves[0].is_closed();
@@ -807,10 +867,21 @@ fn loft_surface(
     if preset.style == Style::Uniform {
         params = (0..n).map(|k| k as f64 / (n - 1) as f64).collect();
     }
+    let held = holds(model, sides, &alike, preset, total, exclude);
+    let skin = |rows: &[Nurbs], at: &[f64]| -> Result<NurbsSurface, &'static str> {
+        match &held {
+            None => prism_kernel::kernel().skin(rows, at),
+            Some([a, b]) => {
+                let e0 = a.skin_end(&rows[0])?;
+                let e1 = b.skin_end(&rows[rows.len() - 1])?;
+                NurbsSurface::skin_ends(rows, at, [&e0, &e1]).ok_or(DEGENERATE)
+            }
+        }
+    };
     let mut through = true;
-    let surface = if preset.style == Style::Straight || n == 2 {
+    let surface = if held.is_none() && (preset.style == Style::Straight || n == 2) {
         straight_through(&alike, &params)?
-    } else if preset.style == Style::Loose {
+    } else if held.is_none() && preset.style == Style::Loose {
         // The sections are the control rows; the rows of faces sit where
         // each pulls hardest.
         through = false;
@@ -825,15 +896,247 @@ fn loft_surface(
             .collect();
         rows_surface(&alike, q, knots)?
     } else {
-        let smooth = prism_kernel::kernel().skin(&alike, &params)?;
-        let pull = preset.pull();
+        let smooth = skin(&alike, &params)?;
+        let pull = if n == 2 { 0.0 } else { preset.pull() };
         if pull == 0.0 {
             smooth
         } else {
-            pulled(&alike, &params, &smooth, pull)?
+            pulled(&alike, &params, &smooth, pull, &skin)?
         }
     };
     Ok((surface, params, through))
+}
+
+/// Whether the ends shape this loft: held ends on a smooth style, or on
+/// two sections whatever the style.
+fn ends_apply(preset: Preset, sections: usize) -> bool {
+    preset.ends.iter().any(|e| e.kind != EndKind::Free)
+        && (sections == 2 || preset.style.tensioned())
+}
+
+/// The two ends' holds, if either end is held and they shape it.
+fn holds(
+    model: &Model,
+    sides: &[Side],
+    alike: &[Nurbs],
+    preset: Preset,
+    length: f64,
+    exclude: &BTreeSet<FaceId>,
+) -> Option<[Held; 2]> {
+    let n = alike.len();
+    if !ends_apply(preset, n) {
+        return None;
+    }
+    let faces = model.edge_faces();
+    let hold = |k: usize, other: usize, sign: f64| {
+        Held::new(
+            model,
+            &faces,
+            &sides[k],
+            &alike[k],
+            &alike[other],
+            preset.ends[if k == 0 { 0 } else { 1 }],
+            sign,
+            length,
+            exclude,
+        )
+    };
+    Some([hold(0, 1, 1.0), hold(n - 1, n - 2, -1.0)])
+}
+
+/// What holds one end of a loft, worked out once and then asked at points
+/// along the end row.
+struct Held {
+    kind: EndKind,
+    /// 1 at the first section, -1 at the last: the loft runs from first to
+    /// last.
+    sign: f64,
+    /// How long the derivative across is.
+    size: f64,
+    /// From this section's middle toward the next section's.
+    toward: DVec3,
+    /// A closed flat section's normal, toward the next.
+    normal: Option<DVec3>,
+    /// The face it runs on from: its surface and its loops' points.
+    face: Option<(prism_geom::Surface, Vec<Vec<DVec3>>)>,
+}
+
+impl Held {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        model: &Model,
+        faces: &BTreeMap<EdgeId, Vec<FaceId>>,
+        side: &Side,
+        row: &Nurbs,
+        other: &Nurbs,
+        end: End,
+        sign: f64,
+        length: f64,
+        exclude: &BTreeSet<FaceId>,
+    ) -> Held {
+        let toward = middle(other) - middle(row);
+        let flat = newell(row.cage());
+        let normal = (row.is_closed() && flat.length() > 1e-12 * length * length)
+            .then(|| flat.normalize() * flat.dot(toward).signum());
+        let (lo, hi) = row.domain();
+        let mid = row.eval((lo + hi) / 2.0);
+        // Of the faces the section bounds, the one it runs on from most
+        // nearly toward the next section.
+        let mut found: Vec<FaceId> = side
+            .edges
+            .iter()
+            .flat_map(|e| faces.get(e).cloned().unwrap_or_default())
+            .filter(|f| !exclude.contains(f))
+            .collect();
+        found.sort();
+        found.dedup();
+        let face = found
+            .into_iter()
+            .filter_map(|f| {
+                let x = model.face(f)?;
+                let held = (x.surface.clone(), model.face_loop_points(x));
+                let lean = away(&held, mid)?.dot(toward);
+                Some((lean, held))
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, h)| h);
+        Held {
+            kind: end.kind,
+            sign,
+            size: length * f64::from(end.weight) / 10.0,
+            toward,
+            normal,
+            face,
+        }
+    }
+
+    /// The way the loft runs at `p` (with `t` the section's direction
+    /// there), as a unit vector toward the other sections.
+    fn lead(&self, p: DVec3, t: DVec3) -> DVec3 {
+        if let Some(d) = self.face.as_ref().and_then(|f| away(f, p)) {
+            return d;
+        }
+        if let Some(n) = self.normal {
+            return n;
+        }
+        let t = t.normalize_or_zero();
+        (self.toward - t * self.toward.dot(t)).normalize_or_zero()
+    }
+
+    /// The first and second derivative across the loft at `p`.
+    fn at(&self, p: DVec3, t: DVec3) -> (DVec3, DVec3) {
+        let lead = self.lead(p, t);
+        let d = lead * self.size * self.sign;
+        let a = match (&self.face, self.kind) {
+            (Some((surface, _)), EndKind::Curvature) => {
+                // The face's bend along `lead`: how far it falls from the
+                // straight line a small step along.
+                let h = self.size * 1e-3;
+                let q = surface.project(p + lead * h);
+                (q - p - lead * h) * (2.0 / (h * h)) * self.size * self.size
+            }
+            _ => DVec3::ZERO,
+        };
+        (d, a)
+    }
+
+    /// The end as the skin takes it, on `row`.
+    fn skin_end(&self, row: &Nurbs) -> Result<SkinEnd, &'static str> {
+        let field = |second: bool| {
+            row.field(&|t| {
+                let (p, dt) = row.eval_d(t);
+                let (d, a) = self.at(p, dt);
+                if second { a } else { d }
+            })
+            .ok_or(END_CLOSED)
+        };
+        Ok(match self.kind {
+            EndKind::Free => SkinEnd::Free,
+            EndKind::Tangent => SkinEnd::Tangent(field(false)?),
+            EndKind::Curvature => SkinEnd::Curvature(field(false)?, field(true)?),
+        })
+    }
+}
+
+/// Leaving a face at `p` on its edge: along its surface, square to the
+/// edge, away from the face.
+fn away(face: &(prism_geom::Surface, Vec<Vec<DVec3>>), p: DVec3) -> Option<DVec3> {
+    let (surface, loops) = face;
+    let mut best: Option<(f64, DVec3)> = None;
+    for l in loops {
+        for i in 0..l.len() {
+            let (a, b) = (l[i], l[(i + 1) % l.len()]);
+            let ab = b - a;
+            if ab.length_squared() == 0.0 {
+                continue;
+            }
+            let t = ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0);
+            let d = (a + ab * t).distance(p);
+            if best.is_none_or(|(x, _)| d < x) {
+                best = Some((d, ab));
+            }
+        }
+    }
+    let (_, dir) = best?;
+    // The face lies to the left of its loops, seen from its normal.
+    dir.cross(surface.normal_at(p)).try_normalize()
+}
+
+/// An arrow for a held end: where it starts, the way and how long (the
+/// loft's derivative across there), and its kind (brief 66 part 2).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EndArrow {
+    pub at: DVec3,
+    pub dir: DVec3,
+    pub kind: EndKind,
+    /// 0 for the first section, 1 for the last.
+    pub end: usize,
+}
+
+/// The arrows of a loft's held ends, at the middle of each end section,
+/// held against faces other than `exclude`. Empty where the ends do not
+/// shape it.
+pub fn end_arrows(
+    model: &Model,
+    sides: &[Side],
+    preset: Preset,
+    exclude: &BTreeSet<FaceId>,
+) -> Vec<EndArrow> {
+    if sides.len() < 2 || shape(sides, model.tol().dist * 10.0) != Shape::Sections {
+        return Vec::new();
+    }
+    let n = sides.len();
+    let (first, last) = (&sides[0].curve, &sides[n - 1].curve);
+    let length: f64 = sides
+        .windows(2)
+        .map(|w| middle(&w[0].curve).distance(middle(&w[1].curve)))
+        .sum();
+    if !ends_apply(preset, n) || length <= 0.0 {
+        return Vec::new();
+    }
+    let faces = model.edge_faces();
+    let mut out = Vec::new();
+    for (k, row, other, sign) in [
+        (0, first, &sides[1].curve, 1.0),
+        (n - 1, last, &sides[n - 2].curve, -1.0),
+    ] {
+        let end = preset.ends[if k == 0 { 0 } else { 1 }];
+        if end.kind == EndKind::Free {
+            continue;
+        }
+        let h = Held::new(
+            model, &faces, &sides[k], row, other, end, sign, length, exclude,
+        );
+        let (lo, hi) = row.domain();
+        let (p, t) = row.eval_d((lo + hi) / 2.0);
+        out.push(EndArrow {
+            at: p,
+            dir: h.at(p, t).0,
+            kind: end.kind,
+            end: usize::from(k != 0),
+        });
+    }
+    out
 }
 
 /// The surface whose control rows across are the sections, `q` the
@@ -868,6 +1171,9 @@ fn straight_through(alike: &[Nurbs], params: &[f64]) -> Result<NurbsSurface, &'s
     rows_surface(alike, 1, knots)
 }
 
+/// How a loft is fitted through its rows at their values across.
+type Skin<'a> = dyn Fn(&[Nurbs], &[f64]) -> Result<NurbsSurface, &'static str> + 'a;
+
 /// A smooth loft with tension: through the sections and through a row
 /// halfway between each pair, that row pulled by `pull` from where the
 /// smooth loft runs toward the straight band (away for less than 0). So it
@@ -877,6 +1183,7 @@ fn pulled(
     params: &[f64],
     smooth: &NurbsSurface,
     pull: f64,
+    skin: &Skin<'_>,
 ) -> Result<NurbsSurface, &'static str> {
     let mut rows = Vec::with_capacity(2 * alike.len());
     let mut at = Vec::with_capacity(2 * alike.len());
@@ -931,7 +1238,7 @@ fn pulled(
         at.push(v);
     }
     let rows = Nurbs::alike(&rows).ok_or(crate::loft::NOT_ALIKE)?;
-    prism_kernel::kernel().skin(&rows, &at)
+    skin(&rows, &at)
 }
 
 /// The surfaces the sides make, for a preview: the patches of a ring, or
@@ -941,9 +1248,20 @@ pub fn surfaces(
     sides: &[Side],
     preset: Preset,
 ) -> Result<Vec<NurbsSurface>, &'static str> {
+    surfaces_besides(model, sides, preset, &BTreeSet::new())
+}
+
+/// [`surfaces`], the ends held against faces other than `exclude` (the
+/// loft itself, once made).
+pub fn surfaces_besides(
+    model: &Model,
+    sides: &[Side],
+    preset: Preset,
+    exclude: &BTreeSet<FaceId>,
+) -> Result<Vec<NurbsSurface>, &'static str> {
     match shape(sides, model.tol().dist * 10.0) {
         Shape::Ring { turned } => ring_surfaces(sides, &turned),
-        Shape::Sections => Ok(vec![loft_surface(sides, preset)?.0]),
+        Shape::Sections => Ok(vec![loft_surface(model, sides, preset, exclude)?.0]),
         Shape::Few => Err(TOO_FEW),
         Shape::Open { .. } | Shape::Mixed => Err(OPEN),
     }
@@ -1078,7 +1396,7 @@ pub fn made(
             }
         }
         Shape::Sections => {
-            let (surface, params, through) = loft_surface(sides, preset)?;
+            let (surface, params, through) = loft_surface(model, sides, preset, &BTreeSet::new())?;
             let last = params.len() - 1;
             let mut vs = Vec::new();
             for k in 0..params.len() {
@@ -1407,7 +1725,7 @@ mod tests {
         let p = Preset {
             style,
             tension,
-            rows: 1,
+            ..Preset::default()
         };
         let s = &surfaces(&m, &sides, p).unwrap()[0];
         // The surface where it crosses y (the sections run along x).
@@ -1458,6 +1776,77 @@ mod tests {
     }
 
     #[test]
+    fn a_held_end_leaves_the_face_it_bounds_along_it() {
+        // A flat face in z = 0 below y = 0; its edge at y = 0 lofted to a
+        // line above and beyond.
+        let mut m = Model::new();
+        crate::add_rect(&mut m, 0.0, -1.0, 3.0, 0.0, 0.0);
+        let edge = m
+            .edges()
+            .find(|(_, e)| [e.a, e.b].iter().all(|v| m.vertex(*v).y.abs() < 1e-9))
+            .map(|(id, _)| id)
+            .unwrap();
+        let far = add_segment(&mut m, DVec3::new(0.0, 2.0, 2.0), DVec3::new(3.0, 2.0, 2.0)).edges;
+        let sides = vec![side(&m, &[edge]).unwrap(), side(&m, &far).unwrap()];
+        // How steeply it rises just past the edge, along the middle.
+        let rise = |p: Preset| {
+            let s = &surfaces(&m, &sides, p).unwrap()[0];
+            let [(u0, u1), (v0, v1)] = s.domain();
+            let u = (u0 + u1) / 2.0;
+            let (a, b) = (s.eval(u, v0), s.eval(u, v0 + (v1 - v0) * 0.01));
+            let start = if a.y.abs() < 1e-9 {
+                (a, b)
+            } else {
+                (s.eval(u, v1), s.eval(u, v1 - (v1 - v0) * 0.01))
+            };
+            let d = start.1 - start.0;
+            d.z / d.y
+        };
+        let free = Preset::default();
+        assert!((rise(free) - 1.0).abs() < 1e-6, "straight up the slope");
+        let held = |kind| Preset {
+            ends: [
+                End {
+                    kind,
+                    weight: END_WEIGHT,
+                },
+                End::default(),
+            ],
+            ..Preset::default()
+        };
+        assert!(
+            rise(held(EndKind::Tangent)).abs() < 0.05,
+            "{}",
+            rise(held(EndKind::Tangent))
+        );
+        assert!(rise(held(EndKind::Curvature)).abs() < 0.01);
+        // Its arrow points away from the face, as long as the loft.
+        let arrows = end_arrows(&m, &sides, held(EndKind::Tangent), &BTreeSet::new());
+        assert_eq!(arrows.len(), 1);
+        let a = arrows[0];
+        assert_eq!(a.end, 0);
+        assert!(a.dir.normalize().distance(DVec3::Y) < 1e-9, "{}", a.dir);
+        assert!((a.dir.length() - 8.0_f64.sqrt()).abs() < 1e-9);
+        // A heavier weight carries it further along the face's direction.
+        let heavy = Preset {
+            ends: [
+                End {
+                    kind: EndKind::Tangent,
+                    weight: 25,
+                },
+                End::default(),
+            ],
+            ..Preset::default()
+        };
+        assert!(rise(heavy).abs() < 0.05);
+        // It makes faces, and a loft between two free sections without a
+        // face holds square to the section.
+        let (w, faces) = made(&m, &sides, held(EndKind::Curvature)).unwrap();
+        assert_eq!(faces.len(), 1);
+        assert!(crate::check::problems(&w).is_empty());
+    }
+
+    #[test]
     fn older_presets_read_as_styles() {
         let p: Preset = serde_json::from_str(r#"{"straight":true,"rows":2}"#).unwrap();
         assert_eq!(
@@ -1465,7 +1854,8 @@ mod tests {
             Preset {
                 style: Style::Straight,
                 tension: TENSION,
-                rows: 2
+                rows: 2,
+                ends: [End::default(); 2],
             }
         );
         let p: Preset = serde_json::from_str(r#"{"straight":false,"rows":1}"#).unwrap();
@@ -1475,6 +1865,7 @@ mod tests {
                 style: Style::Loose,
                 tension: 80,
                 rows: 3,
+                ..Preset::default()
             })
             .unwrap(),
         )
