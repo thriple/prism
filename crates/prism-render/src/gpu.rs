@@ -1799,7 +1799,7 @@ impl Renderer {
                 self.opaque_count = end;
             } else {
                 self.clear_tris
-                    .extend(tris.chunks_exact(3).map(|t| ClearTri {
+                    .extend(tris.as_chunks::<3>().0.iter().map(|t| ClearTri {
                         centre: (scene.mesh.positions[t[0] as usize]
                             + scene.mesh.positions[t[1] as usize]
                             + scene.mesh.positions[t[2] as usize])
