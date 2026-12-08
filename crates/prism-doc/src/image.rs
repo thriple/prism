@@ -145,6 +145,18 @@ impl Image {
             .as_ref()
     }
 
+    /// A square picture of it, `side` pixels a side, cut from its middle
+    /// (the Materials window's swatches). sRGB with straight alpha.
+    pub fn thumbnail(&self, side: u32) -> Option<Vec<u8>> {
+        let side = side.max(1);
+        let img = decode(&self.bytes, self.kind)?.resize_to_fill(
+            side,
+            side,
+            image::imageops::FilterType::Triangle,
+        );
+        Some(img.to_rgba8().into_raw())
+    }
+
     /// Its average colour, sRGB with alpha (what the Shaded style without
     /// textures draws).
     pub fn average(&self) -> Option<[u8; 4]> {
@@ -221,6 +233,27 @@ mod tests {
         assert_eq!(a.average(), Some([200, 100, 50, 255]));
         assert_eq!(Texture::of(&a).size, [1.0, 0.5]);
         assert_eq!(Image::read(b"not an image".to_vec()), Err(NOT_AN_IMAGE));
+    }
+
+    #[test]
+    fn a_thumbnail_is_square_and_cut_from_the_middle() {
+        // Wide: red on the left and right quarters, blue in the middle.
+        let mut img = image::RgbaImage::from_pixel(40, 10, image::Rgba([0, 0, 255, 255]));
+        for x in (0..10).chain(30..40) {
+            for y in 0..10 {
+                img.put_pixel(x, y, image::Rgba([255, 0, 0, 255]));
+            }
+        }
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png)
+            .expect("png");
+        let a = Image::read(out.into_inner()).unwrap();
+        let t = a.thumbnail(8).expect("decodes");
+        assert_eq!(t.len(), 8 * 8 * 4);
+        assert!(
+            t.chunks(4).all(|p| p[2] > 200 && p[0] < 60),
+            "only the blue middle shows"
+        );
     }
 
     #[test]

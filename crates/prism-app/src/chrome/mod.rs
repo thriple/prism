@@ -138,6 +138,9 @@ pub struct Chrome {
     /// Each style's picture in View Settings, by name (View & Materials
     /// Polish part 1).
     pub style_pictures: std::collections::BTreeMap<String, egui::TextureId>,
+    /// Each texture image's picture in the Materials window (View &
+    /// Materials Polish part 5).
+    pub image_pictures: std::collections::BTreeMap<prism_doc::ImageId, egui::TextureHandle>,
     /// The components library as last listed (brief 62 part C).
     pub library: crate::library::Library,
     /// The extra library folders (Preferences).
@@ -258,6 +261,7 @@ impl Chrome {
             component_rows: Vec::new(),
             component_pictures: Default::default(),
             style_pictures: Default::default(),
+            image_pictures: Default::default(),
             library: Default::default(),
             library_folders: Vec::new(),
             component_ops: Vec::new(),

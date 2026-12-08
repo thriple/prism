@@ -431,6 +431,23 @@ impl App {
             }
             chrome.style_pictures = gpu.style_thumb_ids();
         }
+        // The Materials window's texture pictures, made once per image.
+        if chrome.panels.materials {
+            for row in &chrome.panel_data.materials {
+                let Some(id) = &row.image else { continue };
+                if chrome.image_pictures.contains_key(id) {
+                    continue;
+                }
+                let Some(px) = viewport.session.image(id).and_then(|i| i.thumbnail(64)) else {
+                    continue;
+                };
+                let pic = egui::ColorImage::from_rgba_unmultiplied([64, 64], &px);
+                let tex =
+                    self.egui_ctx
+                        .load_texture(format!("image {}", id.0), pic, Default::default());
+                chrome.image_pictures.insert(id.clone(), tex);
+            }
+        }
         viewport.session.reduce_motion = motion.reduce_motion;
         let mut viewport_px = [1u32, 1u32];
         let output = self.egui_ctx.run_ui(raw_input, |ui| {
@@ -571,6 +588,7 @@ impl App {
                     style_changed: s.style_changed(),
                     style_overridden: s.styles().overridden(&s.view_style().name),
                     materials: s.material_rows(),
+                    purge: s.purge_counts(),
                     brush: s.brush(),
                     default_colour: s.style.face_front.0,
                     round: s.round_panel(),

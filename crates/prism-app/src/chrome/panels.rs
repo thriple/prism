@@ -130,6 +130,8 @@ pub struct PanelData {
     /// The Materials window: the document's materials, the Paint Bucket's
     /// brush, and Default's colour (the style's front colour).
     pub materials: Vec<prism_tools::session::MaterialRow>,
+    /// The materials and images Purge Unused would remove.
+    pub purge: (usize, usize),
     pub brush: prism_tools::session::Brush,
     pub default_colour: [u8; 4],
     /// The Fillet window (while its tool is active).
@@ -302,6 +304,11 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
     };
     let data = chrome.panel_data.clone();
     let style_pictures = chrome.style_pictures.clone();
+    let image_pictures: std::collections::BTreeMap<_, _> = chrome
+        .image_pictures
+        .iter()
+        .map(|(k, t)| (k.clone(), t.id()))
+        .collect();
     let mut p = chrome.panels.clone();
     let mut ops = Vec::new();
     egui::Area::new(egui::Id::unique("side-column"))
@@ -354,7 +361,7 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
                     super::hints::card(chrome, ui, &mut p);
                     super::inspector::card(ui, &mut p, &data, &mut ops);
                     info(ui, &mut p, &data, &mut ops);
-                    super::materials::card(ui, &mut p, &data, &mut ops);
+                    super::materials::card(ui, &mut p, &data, &image_pictures, &mut ops);
                     outliner(ui, &mut p, &data, &mut ops);
                     super::components::card(chrome, ui, &mut p.folded);
                     tags(ui, &mut p, &data, &mut ops);

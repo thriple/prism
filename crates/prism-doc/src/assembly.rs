@@ -3679,6 +3679,25 @@ impl Assembly {
             .collect()
     }
 
+    /// How many materials and images Purge Unused removes: the unused
+    /// materials, and the images no material uses once they are gone.
+    pub fn purge_counts(&self) -> (usize, usize) {
+        let gone = self.unused_materials();
+        let used: BTreeSet<&crate::image::ImageId> = self
+            .materials
+            .iter()
+            .filter(|(id, _)| !gone.contains(*id))
+            .filter_map(|(_, m)| m.texture.as_ref().map(|t| &t.image))
+            .chain(
+                self.defs
+                    .values()
+                    .filter_map(|d| d.wheel.as_ref().and_then(|w| w.map.as_ref())),
+            )
+            .collect();
+        let images = self.images.keys().filter(|i| !used.contains(i)).count();
+        (gone.len(), images)
+    }
+
     /// Remove every image no material uses.
     pub fn purge_images(&mut self) {
         for i in self.unused_images() {

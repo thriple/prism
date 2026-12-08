@@ -26,6 +26,8 @@ pub struct MaterialRow {
     pub material: Material,
     /// Its texture, if it has one.
     pub texture: Option<TextureRow>,
+    /// Its texture's image, for the window's picture of it.
+    pub image: Option<prism_doc::ImageId>,
 }
 
 /// A material's texture in the window.
@@ -127,6 +129,16 @@ impl Session {
             .map(|(id, _)| *id)
     }
 
+    /// How many materials and images Purge Unused would remove.
+    pub fn purge_counts(&self) -> (usize, usize) {
+        self.doc.assembly().purge_counts()
+    }
+
+    /// A texture image, for its picture in the Materials window.
+    pub fn image(&self, id: &prism_doc::ImageId) -> Option<&Image> {
+        self.doc.assembly().image(id)
+    }
+
     /// The document's materials, used ones first, then by name.
     pub fn material_rows(&self) -> Vec<MaterialRow> {
         let asm = self.doc.assembly();
@@ -149,6 +161,11 @@ impl Session {
                     srgba = [a[0], a[1], a[2], srgba[3]];
                 }
                 MaterialRow {
+                    image: m
+                        .texture
+                        .as_ref()
+                        .map(|t| t.image.clone())
+                        .filter(|_| image.is_some()),
                     id: *id,
                     name: m.name.clone(),
                     srgba,

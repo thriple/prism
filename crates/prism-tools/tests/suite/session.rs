@@ -4604,6 +4604,11 @@ fn the_materials_window_loads_sizes_and_removes_textures() {
     assert_eq!(row(&d.s).count, 3, "both images unused");
     act(&mut d, "edit.undo");
     assert!(d.s.material_rows()[0].texture.is_some());
+    // The window shows its image, and its Purge Unused counts the
+    // material and both images (the one in use goes with the material).
+    let image = d.s.material_rows()[0].image.clone().expect("its image");
+    assert_eq!(d.s.image(&image).map(|i| i.width), Some(10));
+    assert_eq!(d.s.purge_counts(), (1, 2));
     // Painted on nothing, it goes with Purge, and its images with it.
     d.s.health_fix("materials");
     assert!(d.s.material_rows().is_empty());

@@ -10,7 +10,7 @@ use egui::{RichText, Ui};
 use prism_doc::material::PALETTE;
 use prism_tools::session::{Brush, MaterialOp, MaterialRow};
 use prism_ui::theme::{self, color, size};
-use prism_ui::widgets::{SideCard, SoftButton, SoftSlider, field, swatch};
+use prism_ui::widgets::{SideCard, SoftButton, SoftSlider, field, image_swatch, swatch};
 
 use super::panels::{PanelData, PanelOp, Panels, after_card};
 
@@ -37,7 +37,13 @@ pub fn image_loaded(
     }
 }
 
-pub(super) fn card(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<PanelOp>) {
+pub(super) fn card(
+    ui: &mut Ui,
+    p: &mut Panels,
+    data: &PanelData,
+    pictures: &std::collections::BTreeMap<prism_doc::ImageId, egui::TextureId>,
+    ops: &mut Vec<PanelOp>,
+) {
     if !p.materials {
         return;
     }
@@ -63,11 +69,12 @@ pub(super) fn card(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<
                     pick(ops, Brush::Default);
                 }
                 for m in &data.materials {
-                    let resp = swatch(
-                        ui,
-                        theme::srgba(m.srgba),
-                        data.brush == Brush::Material(m.id),
-                    )
+                    let chosen = data.brush == Brush::Material(m.id);
+                    // A textured material shows its image (part 5).
+                    let resp = match m.image.as_ref().and_then(|i| pictures.get(i)) {
+                        Some(t) => image_swatch(ui, *t, chosen),
+                        None => swatch(ui, theme::srgba(m.srgba), chosen),
+                    }
                     .on_hover_text(if m.used {
                         m.name.clone()
                     } else {
@@ -123,10 +130,11 @@ pub(super) fn card(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<
                         ops.push(PanelOp::Material(MaterialOp::Delete(m.id)));
                     }
                 }
-                let unused = data.materials.iter().filter(|m| !m.used).count();
-                if unused > 0
+                let (mats, images) = data.purge;
+                if mats + images > 0
                     && ui
-                        .add(SoftButton::new(format!("Purge Unused ({unused})")).small())
+                        .add(SoftButton::new(format!("Purge Unused ({})", mats + images)).small())
+                        .on_hover_text(purge_text(mats, images))
                         .clicked()
                 {
                     ops.push(PanelOp::Material(MaterialOp::Purge));
@@ -140,6 +148,20 @@ pub(super) fn card(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<
         });
     if after_card(ui, &mut p.folded, "Materials", r) {
         p.materials = false;
+    }
+}
+
+/// What Purge Unused removes, in words.
+fn purge_text(mats: usize, images: usize) -> String {
+    let n = |k: usize, one: &str, many: &str| format!("{k} {}", if k == 1 { one } else { many });
+    match (mats, images) {
+        (m, 0) => n(m, "material", "materials"),
+        (0, i) => n(i, "image", "images"),
+        (m, i) => format!(
+            "{} and {}",
+            n(m, "material", "materials"),
+            n(i, "image", "images")
+        ),
     }
 }
 
