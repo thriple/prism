@@ -1195,6 +1195,12 @@ fn textured_and_see_through_faces() {
         dark_near(&img, DVec3::new(0.0, 1.0, 1.0)) > 0,
         "the far edge shows"
     );
+    // Built again with the same textures: the texture batches are kept
+    // (View & Materials Polish part 5).
+    let made = g.renderer.texture_groups_made();
+    g.renderer.set_scene(&g.device, &g.queue, &scene, &style);
+    g.renderer.set_scene(&g.device, &g.queue, &scene, &style);
+    assert_eq!(g.renderer.texture_groups_made(), made, "none made again");
 }
 
 /// Freeform NURBS: a lofted surface shades smoothly, and Zebra Stripes

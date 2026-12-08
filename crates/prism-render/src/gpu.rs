@@ -123,11 +123,29 @@ struct Batch {
     group: usize,
 }
 
-/// A see-through face: drawn after the solid ones, sorted back to front.
-struct ClearFace {
+/// A see-through triangle: drawn after the solid faces, sorted back to
+/// front by its middle (View & Materials Polish part 5: per triangle, so
+/// crossing see-through faces sort right where they overlap).
+struct ClearTri {
     centre: DVec3,
-    indices: Vec<u32>,
+    indices: [u32; 3],
     group: usize,
+}
+
+/// The textures a bind group holds: front and back image keys.
+type TexturePair = (Option<String>, Option<String>);
+
+/// See-through triangles from the farthest to the nearest.
+fn clear_order(tris: &[ClearTri], eye: DVec3) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..tris.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (da, db) = (
+            tris[a].centre.distance_squared(eye),
+            tris[b].centre.distance_squared(eye),
+        );
+        db.total_cmp(&da)
+    });
+    order
 }
 
 /// Put an image on the GPU, with its mipmaps.
@@ -524,7 +542,7 @@ pub struct Renderer {
     batches: Vec<Batch>,
     /// How many indices the solid faces take (the rest are see-through).
     opaque_count: u32,
-    clear_faces: Vec<ClearFace>,
+    clear_tris: Vec<ClearTri>,
     clear_indices: Option<wgpu::Buffer>,
     /// See-through faces, blended over what is behind.
     clear: [wgpu::RenderPipeline; 2],
@@ -535,6 +553,11 @@ pub struct Renderer {
     tex_sampler: wgpu::Sampler,
     white: wgpu::TextureView,
     tex_groups: Vec<wgpu::BindGroup>,
+    /// The bind groups of texture pairs, kept from one scene to the next
+    /// while their images are in use (View & Materials Polish part 5).
+    kept_groups: std::collections::HashMap<TexturePair, wgpu::BindGroup>,
+    /// How many texture bind groups have been made (for tests).
+    groups_made: u64,
     hover_faces: Indices,
     /// The Paint Bucket's preview, and its colour.
     preview_faces: Indices,
@@ -1243,7 +1266,9 @@ impl Renderer {
             },
             batches: Vec::new(),
             opaque_count: 0,
-            clear_faces: Vec::new(),
+            clear_tris: Vec::new(),
+            kept_groups: Default::default(),
+            groups_made: 0,
             clear_indices: None,
             images: Default::default(),
             tex_groups: vec![device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1624,7 +1649,7 @@ impl Renderer {
             style.materials.then(|| side(face, k)).flatten()
         };
         // Each face's texture pair, as a bind group number.
-        let mut keys: Vec<(Option<String>, Option<String>)> = vec![(None, None)];
+        let mut keys: Vec<TexturePair> = vec![(None, None)];
         let mut face_group = Vec::with_capacity(scene.faces.len());
         for face in &scene.faces {
             let key = |k: usize| {
@@ -1653,8 +1678,14 @@ impl Renderer {
                 self.images.insert(t.key.clone(), view);
             }
         }
+        self.kept_groups.retain(|k, _| keys.contains(k));
         self.tex_groups.truncate(1);
-        for (a, b) in &keys[1..] {
+        for key in &keys[1..] {
+            if let Some(g) = self.kept_groups.get(key) {
+                self.tex_groups.push(g.clone());
+                continue;
+            }
+            let (a, b) = key;
             let view = |k: &Option<String>| {
                 k.as_ref()
                     .and_then(|k| self.images.get(k))
@@ -1678,6 +1709,8 @@ impl Renderer {
                     },
                 ],
             });
+            self.groups_made += 1;
+            self.kept_groups.insert(key.clone(), group.clone());
             self.tex_groups.push(group);
         }
         // Texture places in repeats, shifted by whole repeats per face so
@@ -1753,7 +1786,7 @@ impl Renderer {
         order.sort_by_key(|&k| (clear[k], face_group[k]));
         let mut indices: Vec<u32> = Vec::with_capacity(scene.mesh.indices.len());
         self.batches.clear();
-        self.clear_faces.clear();
+        self.clear_tris.clear();
         self.opaque_count = 0;
         let mut last: Option<(bool, usize)> = None;
         for k in order {
@@ -1765,11 +1798,15 @@ impl Renderer {
             if !clear[k] {
                 self.opaque_count = end;
             } else {
-                self.clear_faces.push(ClearFace {
-                    centre: (face.lo + face.hi) * 0.5,
-                    indices: tris.to_vec(),
-                    group: face_group[k],
-                });
+                self.clear_tris
+                    .extend(tris.chunks_exact(3).map(|t| ClearTri {
+                        centre: (scene.mesh.positions[t[0] as usize]
+                            + scene.mesh.positions[t[1] as usize]
+                            + scene.mesh.positions[t[2] as usize])
+                            / 3.0,
+                        indices: [t[0], t[1], t[2]],
+                        group: face_group[k],
+                    }));
             }
             match self.batches.last_mut() {
                 Some(b) if last == Some((clear[k], face_group[k])) => b.range.end = end,
@@ -1781,7 +1818,7 @@ impl Renderer {
             last = Some((clear[k], face_group[k]));
         }
         self.face_indices.set(device, "face indices", &indices);
-        let n_clear: usize = self.clear_faces.iter().map(|c| c.indices.len()).sum();
+        let n_clear = self.clear_tris.len() * 3;
         self.clear_indices = (n_clear > 0).then(|| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("see-through face indices"),
@@ -2198,6 +2235,13 @@ impl Renderer {
     }
 
     /// Draw one frame into the viewport texture.
+    /// How many texture bind groups have been made so far: a scene built
+    /// again with the same textures makes none (View & Materials Polish
+    /// part 5).
+    pub fn texture_groups_made(&self) -> u64 {
+        self.groups_made
+    }
+
     pub fn render(
         &mut self,
         device: &wgpu::Device,
@@ -2436,30 +2480,29 @@ impl Renderer {
                 }
             }
             if let (false, Some(cb)) = (xray, &self.clear_indices) {
-                let mut order: Vec<&ClearFace> = self.clear_faces.iter().collect();
-                order.sort_by(|a, b| {
-                    let (da, db) = (
-                        a.centre.distance_squared(view.eye),
-                        b.centre.distance_squared(view.eye),
-                    );
-                    db.total_cmp(&da)
-                });
+                let order = clear_order(&self.clear_tris, view.eye);
                 let idx: Vec<u32> = order
                     .iter()
-                    .flat_map(|c| c.indices.iter().copied())
+                    .flat_map(|&k| self.clear_tris[k].indices)
                     .collect();
                 queue.write_buffer(cb, 0, bytemuck::cast_slice(&idx));
                 pass.set_index_buffer(cb.slice(..), wgpu::IndexFormat::Uint32);
-                let mut at = 0u32;
-                for c in order {
-                    let range = at..at + c.indices.len() as u32;
-                    at = range.end;
-                    pass.set_bind_group(2, &self.tex_groups[c.group], &[]);
-                    // Its far side, then its near side.
+                // Runs of triangles with the same textures, each drawn far
+                // sides then near sides.
+                let mut at = 0usize;
+                while at < order.len() {
+                    let group = self.clear_tris[order[at]].group;
+                    let end = order[at..]
+                        .iter()
+                        .position(|&k| self.clear_tris[k].group != group)
+                        .map_or(order.len(), |n| at + n);
+                    let range = (at * 3) as u32..(end * 3) as u32;
+                    pass.set_bind_group(2, &self.tex_groups[group], &[]);
                     for p in self.clear.iter().rev() {
                         pass.set_pipeline(p);
                         pass.draw_indexed(range.clone(), 0, 0..1);
                     }
+                    at = end;
                 }
             }
             if !accurate {
@@ -2567,5 +2610,24 @@ impl Renderer {
             pass.set_pipeline(&self.line);
         }
         self.overlay.draw(&mut pass);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two see-through faces crossing: their triangles interleave from the
+    /// back to the front, rather than one face wholly before the other.
+    #[test]
+    fn see_through_triangles_sort_one_by_one() {
+        let tri = |y: f64, group: usize| ClearTri {
+            centre: DVec3::new(0.0, y, 0.0),
+            indices: [0; 3],
+            group,
+        };
+        // Face A's triangles at 1 and 4 m, face B's at 2 and 3 m.
+        let tris = [tri(1.0, 1), tri(4.0, 1), tri(2.0, 2), tri(3.0, 2)];
+        assert_eq!(clear_order(&tris, DVec3::ZERO), vec![1, 3, 2, 0]);
     }
 }
