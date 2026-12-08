@@ -117,6 +117,9 @@ pub enum Command {
         /// (brief 66 part 3); empty for none set.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         starts: Vec<Option<f64>>,
+        /// Spots pulled by hand (brief 66 part 3).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        guides: Vec<prism_ops::sides::Guide>,
     },
     /// Round the corner at `corner` with an arc of `radius` (the Arc tools'
     /// double-click).
@@ -1809,7 +1812,8 @@ impl Command {
                 sides,
                 preset,
                 starts,
-            } => prism_ops::sides::made_from(m, sides, *preset, starts).err(),
+                guides,
+            } => prism_ops::sides::made_from(m, sides, *preset, starts, guides).err(),
             Command::PushPull {
                 face,
                 distance,
@@ -1935,8 +1939,9 @@ impl Command {
                 sides,
                 preset,
                 starts,
+                guides,
             } => {
-                let _ = prism_ops::sides::make(m, sides, *preset, starts);
+                let _ = prism_ops::sides::make(m, sides, *preset, starts, guides);
             }
             Command::Fillet { corner, radius } => {
                 prism_ops::fillet::fillet(m, *corner, *radius);

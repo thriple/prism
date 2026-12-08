@@ -729,6 +729,8 @@ pub struct Session {
     loft_starts: std::collections::BTreeMap<prism_topo::EdgeId, f64>,
     /// The model before the last loft was made: its sections as picked.
     loft_before: Option<prism_topo::Model>,
+    /// Spots the last loft was pulled at (brief 66 part 3).
+    loft_guides: Vec<prism_ops::sides::Guide>,
     loft_last: Option<Vec<Vec<prism_topo::EdgeId>>>,
     /// How many sections the last loft went through (0 for a ring).
     loft_last_sections: usize,
@@ -1122,6 +1124,7 @@ impl Session {
             loft_ghosts: true,
             loft_starts: std::collections::BTreeMap::new(),
             loft_before: None,
+            loft_guides: Vec::new(),
             loft_last: None,
             loft_last_sections: 0,
             loft_last_faces: Vec::new(),

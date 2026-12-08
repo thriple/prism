@@ -5982,3 +5982,12 @@ The owner found the 89 cases too many and many alike, so step 5's review was mad
 - The dots, arrows and ghosts of the last loft are worked out on the model from before it was made (`loft_before`), since the loft's seams may cut its sections' edges.
 - Default: a smooth closed (periodic) section starts at its nearest control point, not anywhere.
 - Test: `sides::tests::a_start_point_set_by_hand_twists_the_loft_there`, tools `loft_start_dots_dragged_round_a_section`.
+
+## Loft & Sweep Controls part 3b: pulling a loft (brief 66, 2026-12-08)
+
+- `sides::Guide { u, v, by }` (shares along and across the loft, and how far) and `Command::LoftSides.guides`. `surfaces_guided`, `made_guided`; `made_from` and `make` take starts and guides. `guide_rows` takes the row of the loft at each pulled spot, cuts it at 16 knots, moves its control points by a cosine bump a quarter of the length each way (scaled so the spot moves exactly), and fits the loft through the sections and those rows (ends held, tension kept).
+- Tool: a press on the last loft's faces (not an edge, dot or arrow) drags the spot in the plane square to the view; the release adds the pull and makes the loft again in place. The window says how many spots and has Clear. The hint after a loft says what can be dragged.
+- Rails and a spine moved to part 5 (with Sweep's rail). Brief updated.
+- Not changed: DECISIONS #43.
+- Left: pulls are not shown once made (no handle to drag a pull again; drag the spot again instead); the preview while dragging is a line to where the spot goes, not the surface.
+- Tests: `sides::tests::a_pulled_spot_moves_there_and_the_sections_stay`, tools `a_loft_dragged_is_pulled_there`.

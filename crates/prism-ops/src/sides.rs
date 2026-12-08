@@ -908,7 +908,7 @@ fn loft_surface(
     model: &Model,
     sides: &[Side],
     preset: Preset,
-    exclude: &BTreeSet<FaceId>,
+    guides: &[Guide],
 ) -> Result<(NurbsSurface, Vec<f64>, bool), &'static str> {
     let curves = aligned(sides)?;
     let alike = Nurbs::alike(&curves).ok_or(crate::loft::NOT_ALIKE)?;
@@ -928,7 +928,7 @@ fn loft_surface(
     if preset.style == Style::Uniform {
         params = (0..n).map(|k| k as f64 / (n - 1) as f64).collect();
     }
-    let held = holds(model, sides, &alike, preset, total, exclude);
+    let held = holds(model, sides, &alike, preset, total, &BTreeSet::new());
     let skin = |rows: &[Nurbs], at: &[f64]| -> Result<NurbsSurface, &'static str> {
         match &held {
             None => prism_kernel::kernel().skin(rows, at),
@@ -963,6 +963,20 @@ fn loft_surface(
             smooth
         } else {
             pulled(&alike, &params, &smooth, pull, &skin)?
+        }
+    };
+    // Guides pulled in by hand: rows of the surface as it is, moved, and
+    // fitted through with the sections.
+    let surface = if guides.is_empty() || !through || (preset.style == Style::Straight && n > 2) {
+        surface
+    } else {
+        let (rows, at) = guide_rows(&surface, &alike, &params, guides)?;
+        let smooth = skin(&rows, &at)?;
+        let pull = if n == 2 { 0.0 } else { preset.pull() };
+        if pull == 0.0 {
+            smooth
+        } else {
+            pulled(&rows, &at, &smooth, pull, &skin)?
         }
     };
     Ok((surface, params, through))
@@ -1200,6 +1214,119 @@ pub fn end_arrows(
     out
 }
 
+/// A loft pulled by hand (brief 66 part 3): the surface at a spot (shares
+/// of the way along the sections, `u`, and across them, `v`, from 0 to 1)
+/// moved by `by`, and the loft fitted through it. It adds a guide across
+/// the loft there.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Guide {
+    pub u: f64,
+    pub v: f64,
+    pub by: DVec3,
+}
+
+/// How wide a pull spreads along the sections, a share of their length
+/// each way.
+const PULL_WIDTH: f64 = 0.25;
+/// Knots a pulled row is cut at first, so a pull can bend a straight one.
+const PULL_KNOTS: usize = 16;
+
+/// The rows a guided loft is fitted through, and where across: the
+/// sections, and for each spot pulled, the row of `surface` there moved.
+fn guide_rows(
+    surface: &NurbsSurface,
+    alike: &[Nurbs],
+    params: &[f64],
+    guides: &[Guide],
+) -> Result<(Vec<Nurbs>, Vec<f64>), &'static str> {
+    let [(u0, u1), (v0, v1)] = surface.domain();
+    let mut rows: Vec<(f64, Nurbs)> = params.iter().copied().zip(alike.iter().cloned()).collect();
+    // Pulls at one place across share a row.
+    let mut spots: Vec<(f64, Vec<Guide>)> = Vec::new();
+    for g in guides {
+        let v = v0 + (v1 - v0) * g.v.clamp(0.0, 1.0);
+        if params
+            .iter()
+            .any(|p| (v0 + (v1 - v0) * p - v).abs() < (v1 - v0) * 0.02)
+        {
+            continue;
+        }
+        match spots
+            .iter_mut()
+            .find(|(x, _)| (x - v).abs() < (v1 - v0) * 0.02)
+        {
+            Some((_, list)) => list.push(*g),
+            None => spots.push((v, vec![*g])),
+        }
+    }
+    for (v, list) in spots {
+        let mut row = surface.iso(0, v).ok_or(DEGENERATE)?;
+        let (lo, hi) = row.domain();
+        for k in 1..PULL_KNOTS {
+            let t = lo + (hi - lo) * k as f64 / PULL_KNOTS as f64;
+            if !row.knots().iter().any(|x| (x - t).abs() < (hi - lo) * 1e-9) {
+                row = row.insert_knot(t).ok_or(DEGENERATE)?;
+            }
+        }
+        let mut moved = row.clone();
+        for g in &list {
+            let at = u0 + (u1 - u0) * g.u.clamp(0.0, 1.0);
+            // Move by a bump round the spot, then scale it so the spot
+            // itself moves by `by`.
+            let bumped = bump(&moved, at, g.by);
+            let got = (bumped.eval(at) - moved.eval(at)).dot(g.by);
+            let want = g.by.length_squared();
+            moved = if got > 1e-12 * want.max(1e-300) {
+                bump(&moved, at, g.by * (want / got))
+            } else {
+                bumped
+            };
+        }
+        rows.push((v, moved));
+    }
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let at: Vec<f64> = rows.iter().map(|r| r.0).collect();
+    let curves: Vec<Nurbs> = rows.into_iter().map(|r| r.1).collect();
+    let curves = Nurbs::alike(&curves).ok_or(crate::loft::NOT_ALIKE)?;
+    Ok((curves, at))
+}
+
+/// `row` with its control points moved by `by`, the most at `at` and
+/// less further off, none past [`PULL_WIDTH`] (round the seam of a
+/// closed row).
+fn bump(row: &Nurbs, at: f64, by: DVec3) -> Nurbs {
+    let (lo, hi) = row.domain();
+    let width = (hi - lo) * PULL_WIDTH;
+    let p = row.degree();
+    let knots = row.knots();
+    let points: Vec<DVec3> = row
+        .points()
+        .iter()
+        .enumerate()
+        .map(|(i, q)| {
+            let g = knots[i + 1..=i + p].iter().sum::<f64>() / p as f64;
+            let mut d = (g - at).abs();
+            if row.is_closed() {
+                d = d.min(hi - lo - d);
+            }
+            let k = if d < width {
+                0.5 * (1.0 + (std::f64::consts::PI * d / width).cos())
+            } else {
+                0.0
+            };
+            *q + by * k
+        })
+        .collect();
+    Nurbs::new(
+        p,
+        knots.to_vec(),
+        points,
+        row.weights().to_vec(),
+        row.is_periodic(),
+    )
+    .unwrap_or_else(|| row.clone())
+}
+
 /// The surface whose control rows across are the sections, `q` the
 /// degree across and `knots` its knots that way.
 fn rows_surface(alike: &[Nurbs], q: usize, knots: Vec<f64>) -> Result<NurbsSurface, &'static str> {
@@ -1309,20 +1436,19 @@ pub fn surfaces(
     sides: &[Side],
     preset: Preset,
 ) -> Result<Vec<NurbsSurface>, &'static str> {
-    surfaces_besides(model, sides, preset, &BTreeSet::new())
+    surfaces_guided(model, sides, preset, &[])
 }
 
-/// [`surfaces`], the ends held against faces other than `exclude` (the
-/// loft itself, once made).
-pub fn surfaces_besides(
+/// [`surfaces`], a loft pulled by `guides`.
+pub fn surfaces_guided(
     model: &Model,
     sides: &[Side],
     preset: Preset,
-    exclude: &BTreeSet<FaceId>,
+    guides: &[Guide],
 ) -> Result<Vec<NurbsSurface>, &'static str> {
     match shape(sides, model.tol().dist * 10.0) {
         Shape::Ring { turned } => ring_surfaces(sides, &turned),
-        Shape::Sections => Ok(vec![loft_surface(model, sides, preset, exclude)?.0]),
+        Shape::Sections => Ok(vec![loft_surface(model, sides, preset, guides)?.0]),
         Shape::Few => Err(TOO_FEW),
         Shape::Open { .. } | Shape::Mixed => Err(OPEN),
     }
@@ -1375,6 +1501,16 @@ pub fn made(
     model: &Model,
     sides: &[Side],
     preset: Preset,
+) -> Result<(Model, Vec<FaceId>), &'static str> {
+    made_guided(model, sides, preset, &[])
+}
+
+/// [`made`], a loft pulled by `guides`.
+pub fn made_guided(
+    model: &Model,
+    sides: &[Side],
+    preset: Preset,
+    guides: &[Guide],
 ) -> Result<(Model, Vec<FaceId>), &'static str> {
     let tol10 = model.tol().dist * 10.0;
     let picked: BTreeSet<EdgeId> = sides.iter().flat_map(|s| s.edges.clone()).collect();
@@ -1457,7 +1593,7 @@ pub fn made(
             }
         }
         Shape::Sections => {
-            let (surface, params, through) = loft_surface(model, sides, preset, &BTreeSet::new())?;
+            let (surface, params, through) = loft_surface(model, sides, preset, guides)?;
             let last = params.len() - 1;
             let mut vs = Vec::new();
             for k in 0..params.len() {
@@ -1524,12 +1660,13 @@ pub fn made_from(
     sides: &[Vec<EdgeId>],
     preset: Preset,
     starts: &[Option<f64>],
+    guides: &[Guide],
 ) -> Result<(Model, Vec<FaceId>), &'static str> {
     let list: Vec<Side> = sides
         .iter()
         .map(|e| side(model, e))
         .collect::<Result<_, _>>()?;
-    made(model, &with_starts(list, starts), preset)
+    made_guided(model, &with_starts(list, starts), preset, guides)
 }
 
 /// Make the surface the sides make ([`made_from`]). The model is left
@@ -1539,8 +1676,9 @@ pub fn make(
     sides: &[Vec<EdgeId>],
     preset: Preset,
     starts: &[Option<f64>],
+    guides: &[Guide],
 ) -> Result<Vec<FaceId>, &'static str> {
-    let (w, faces) = made_from(model, sides, preset, starts)?;
+    let (w, faces) = made_from(model, sides, preset, starts, guides)?;
     *model = w;
     Ok(faces)
 }
@@ -1949,6 +2087,40 @@ mod tests {
         let dots = start_points(&m, &both);
         assert!(dots[0].unwrap().distance(-DVec3::X) < 1e-9);
         assert!(dots[1].unwrap().distance(DVec3::new(-1.0, 0.0, 2.0)) < 1e-9);
+    }
+
+    #[test]
+    fn a_pulled_spot_moves_there_and_the_sections_stay() {
+        let mut m = Model::new();
+        let a = add_segment(&mut m, DVec3::ZERO, DVec3::new(3.0, 0.0, 0.0)).edges;
+        let b = add_segment(&mut m, DVec3::new(0.0, 3.0, 0.0), DVec3::new(3.0, 3.0, 0.0)).edges;
+        let sides = vec![side(&m, &a).unwrap(), side(&m, &b).unwrap()];
+        let pull = Guide {
+            u: 0.5,
+            v: 0.5,
+            by: DVec3::new(0.0, 0.0, 1.0),
+        };
+        let s = &surfaces_guided(&m, &sides, Preset::default(), &[pull]).unwrap()[0];
+        let [(u0, u1), (v0, v1)] = s.domain();
+        let at = |u: f64, v: f64| s.eval(u0 + (u1 - u0) * u, v0 + (v1 - v0) * v);
+        assert!(
+            at(0.5, 0.5).distance(DVec3::new(1.5, 1.5, 1.0)) < 1e-6,
+            "{}",
+            at(0.5, 0.5)
+        );
+        for u in [0.0, 0.3, 0.5, 1.0] {
+            assert!(
+                at(u, 0.0).z.abs() < 1e-9 && at(u, 1.0).z.abs() < 1e-9,
+                "the sections stay"
+            );
+        }
+        assert!(at(0.0, 0.5).z.abs() < 1e-9, "past the pull's reach along");
+        let (w, faces) = made_guided(&m, &sides, Preset::default(), &[pull]).unwrap();
+        assert_eq!(faces.len(), 1);
+        assert!(crate::check::problems(&w).is_empty());
+        // A Guide reads back.
+        let back: Guide = serde_json::from_str(&serde_json::to_string(&pull).unwrap()).unwrap();
+        assert_eq!(back, pull);
     }
 
     #[test]

@@ -28,7 +28,7 @@ use std::collections::BTreeSet;
 use prism_doc::Command;
 use prism_geom::NurbsSurface;
 use prism_math::{DVec2, DVec3};
-use prism_ops::sides::{self, End, EndArrow, EndKind, Preset, Shape, Side, Style};
+use prism_ops::sides::{self, End, EndArrow, EndKind, Guide, Preset, Shape, Side, Style};
 use prism_topo::EdgeId;
 use prism_view::overlay::{Label, Line, Overlay};
 use prism_view::{Hit, View};
@@ -40,6 +40,7 @@ pub const LOFT: &str = "tool.loft";
 
 const HOW: &str = "Click an edge to pick a side, then edges that join it to add them · Alt+click takes one edge alone · Shift adds or removes one edge · Enter or Next Side when the side is done · Esc steps back";
 const READY: &str = "Enter or Loft makes it · click an edge to pick another side";
+const AFTER: &str = "Drag the loft to pull it into shape · drag a blue dot to move a section's start · drag an arrow's tip to set its weight · click an edge to start another";
 const TAKEN: &str =
     "That edge is already in a side. Esc steps back, or remove the side in the window.";
 
@@ -75,6 +76,10 @@ pub enum LoftOp {
     /// Where closed section `section` starts, as a share of the way round
     /// its curve (brief 66 part 3).
     Start { section: usize, at: f64 },
+    /// The last loft pulled at a spot (brief 66 part 3).
+    Pull(Guide),
+    /// Take out the pulls.
+    ClearPulls,
     /// Rows of faces.
     Rows(usize),
 }
@@ -96,6 +101,8 @@ pub struct LoftPanel {
     /// The ends shape the loft: through sections, two of them or in a
     /// smooth style.
     pub ends_apply: bool,
+    /// Spots the last loft was pulled at.
+    pub pulls: usize,
     pub rows: usize,
     pub can_next: bool,
     pub can_make: bool,
@@ -153,6 +160,21 @@ pub(super) struct Lofting {
     dots: Vec<(usize, DVec3)>,
     /// A start dot being dragged.
     start_drag: Option<StartDrag>,
+    /// The loft being pulled at a spot.
+    pull: Option<PullDrag>,
+}
+
+/// A spot on the last loft being dragged.
+#[derive(Clone, Copy, Debug)]
+struct PullDrag {
+    at: DVec3,
+    /// The spot as shares of the loft's way along and across.
+    u: f64,
+    v: f64,
+    /// Square to the view where it was grabbed: the drag moves in the
+    /// plane through the spot.
+    normal: DVec3,
+    by: DVec3,
 }
 
 /// A section's start dot being dragged round it.
@@ -205,7 +227,10 @@ impl Session {
     }
 
     pub(super) fn loft_hover(&mut self, s: DVec2, view: &View) {
-        if self.loft_drag_arrow(s, view) || self.loft_drag_start(s, view) {
+        if self.loft_drag_arrow(s, view)
+            || self.loft_drag_start(s, view)
+            || self.loft_drag_surface(s, view)
+        {
             return;
         }
         let h = super::edit::edge_pick(&self.scene, view, s, self.settings.aperture);
@@ -214,7 +239,7 @@ impl Session {
 
     pub(super) fn loft_press(&mut self, s: DVec2, shift: bool) {
         self.loft_notice = None;
-        if self.loft_grab_arrow(s) || self.loft_grab_start(s) {
+        if self.loft_grab_arrow(s) || self.loft_grab_start(s) || self.loft_grab_surface(s) {
             return;
         }
         let Some(e) = self.hover.and_then(|p| match p.hit {
@@ -228,6 +253,7 @@ impl Session {
             self.loft_last = None;
             self.loft_before = None;
             self.loft_starts.clear();
+            self.loft_guides.clear();
         }
         let joins = self.loft_joins(e);
         let alt = self.press_alt;
@@ -346,6 +372,9 @@ impl Session {
             order.push(rest.remove(k));
         }
         self.loft_last = None;
+        self.loft_before = None;
+        self.loft_starts.clear();
+        self.loft_guides.clear();
         self.lofting.sides = order.into_iter().map(|i| picked[i].clone()).collect();
         self.loft_update();
     }
@@ -482,7 +511,65 @@ impl Session {
             starts: self.loft_starts_for(&edges),
             sides: edges,
             preset,
+            guides: self.loft_guides.clone(),
         }
+    }
+
+    /// A press on the last loft (not on an edge) starts pulling it there.
+    fn loft_grab_surface(&mut self, s: DVec2) -> bool {
+        if !self.lofting.is_empty() || self.loft_last.is_none() {
+            return false;
+        }
+        if matches!(self.hover.map(|p| p.hit), Some(Hit::Edge(_))) {
+            return false;
+        }
+        let (o, d) = self.view().ray(s);
+        let Some((f, t)) = self.scene.ray_face(o, d) else {
+            return false;
+        };
+        if !self.loft_last_faces.contains(&f) {
+            return false;
+        }
+        let at = o + d * t;
+        let Some((list, model)) = self.loft_shown_sides() else {
+            return false;
+        };
+        let Some(surface) =
+            sides::surfaces_guided(model, &list, self.loft_preset, &self.loft_guides)
+                .ok()
+                .and_then(|x| x.into_iter().next())
+        else {
+            return false;
+        };
+        let range = surface.domain();
+        let (u, v) = surface.closest(at, range);
+        let [(u0, u1), (v0, v1)] = range;
+        self.lofting.pull = Some(PullDrag {
+            at,
+            u: (u - u0) / (u1 - u0),
+            v: (v - v0) / (v1 - v0),
+            normal: d,
+            by: DVec3::ZERO,
+        });
+        self.overlay_dirty = true;
+        true
+    }
+
+    /// Dragging a spot of the loft: it follows the cursor in the plane
+    /// square to the view through it.
+    fn loft_drag_surface(&mut self, s: DVec2, view: &View) -> bool {
+        let Some(p) = self.lofting.pull.as_mut() else {
+            return false;
+        };
+        let (o, d) = view.ray(s);
+        let den = d.dot(p.normal);
+        if den.abs() > 1e-12 {
+            let t = (p.at - o).dot(p.normal) / den;
+            p.by = o + d * t - p.at;
+        }
+        self.overlay_dirty = true;
+        self.dirty = true;
+        true
     }
 
     /// The closed sections' start dots.
@@ -682,6 +769,15 @@ impl Session {
 
     /// The button let go on a dragged arrow: the weight is set.
     pub(super) fn loft_release(&mut self) {
+        if let Some(p) = self.lofting.pull.take()
+            && p.by.length() > 0.0
+        {
+            self.loft_set(LoftOp::Pull(Guide {
+                u: p.u,
+                v: p.v,
+                by: p.by,
+            }));
+        }
         if let Some(d) = self.lofting.start_drag.take() {
             self.loft_set(LoftOp::Start {
                 section: d.section,
@@ -937,6 +1033,22 @@ impl Session {
                     self.refresh();
                 }
             }
+            LoftOp::Pull(g) => {
+                if self.lofting.is_empty() && self.loft_last.is_some() {
+                    self.loft_guides.push(g);
+                    self.loft_remake();
+                    self.loft_update();
+                    self.refresh();
+                }
+            }
+            LoftOp::ClearPulls => {
+                if !self.loft_guides.is_empty() {
+                    self.loft_guides.clear();
+                    self.loft_remake();
+                    self.loft_update();
+                    self.refresh();
+                }
+            }
             LoftOp::Ghosts(on) => {
                 self.loft_ghosts = on;
                 self.lofting.ghosts = self.loft_ghost_surfaces();
@@ -1045,6 +1157,7 @@ impl Session {
                 ghosts: self.loft_ghosts,
                 ends: self.loft_preset.ends,
                 ends_apply: self.loft_ends_apply(self.loft_preset),
+                pulls: self.loft_guides.len(),
                 rows: self.loft_preset.rows,
                 can_next: !l.current.is_empty(),
                 can_make: l.valid,
@@ -1076,6 +1189,9 @@ impl Session {
         let l = &self.lofting;
         if let Some(n) = self.loft_notice.or(l.tip) {
             return n;
+        }
+        if l.is_empty() && self.loft_last.is_some() {
+            return AFTER;
         }
         if l.valid && (l.current.is_empty() || l.ring) {
             return READY;
@@ -1165,6 +1281,22 @@ impl Session {
         }
         for s in &self.lofting.preview {
             surface_lines(o, s, fb.loft_preview, fb.guide_width, solid);
+        }
+        // A spot being pulled: where it goes.
+        if let Some(p) = &self.lofting.pull {
+            o.lines.push(Line {
+                a: p.at,
+                b: p.at + p.by,
+                color: fb.loft_preview,
+                width: fb.target_width,
+                dash: fb.guide_dash,
+            });
+            o.marks.push(prism_view::overlay::Mark {
+                at: p.at + p.by,
+                shape: prism_view::overlay::Shape::Circle,
+                color: fb.loft_preview,
+                size: 4.0,
+            });
         }
         // The closed sections' start dots; a dragged one where it is now.
         for (i, p) in &self.lofting.dots {

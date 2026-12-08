@@ -1,6 +1,6 @@
 # Brief 66: Loft & Sweep Controls
 
-Status: **parts 1 and 2 built** (2026-12-08, NOTES); parts 3 to 6 not started. Owner: "continue to Loft & Sweep Controls" (2026-12-08).
+Status: **parts 1 to 3 built** (2026-12-08, NOTES; rails and a spine moved to part 5); parts 4 to 6 not started. Owner: "continue to Loft & Sweep Controls" (2026-12-08).
 
 Scope: the PLAN row "Loft & Sweep Controls", `docs/feature-map.md` rows B and C (loft styles, end conditions, guide curves, rails, start points, live loft, Sweep twist and scale, caps, closing chains, cusps).
 
@@ -40,11 +40,14 @@ Read first:
   - Ends shape a loft through two sections whatever the style, and through more in a smooth style (not Loose or Straight).
   - The direction along a curved section is fitted to it (exact at its control points' Greville points), so tangency is within a small angle between them, as Loft's other fits.
 
-## Part 3: Start points, guides, rails and a spine
+## Part 3: Start points and guides
 
 - A blue dot on each closed section is its start point; dragging it along the section untwists the loft.
 - Dragging across the surface adds a guide curve that the loft must pass through.
-- A rail or a spine can be picked to steer the sections.
+- Defaults (2026-12-08):
+  - A drag on the last loft (not on an edge, dot or arrow) pulls that spot, in the plane through it square to the view. The loft is fitted through a row across it there, moved by a smooth bump a quarter of the sections' length each way, so the spot goes exactly where it was dragged. Several pulls add up; "Clear" in the window takes them out. Each is one undo step with the loft (it is made again in place).
+  - A Straight loft through three or more sections, and a Loose one, are not pulled.
+  - Rails and a spine move to part 5: they steer sections the way Sweep's upright rail does, so they are built with it.
 
 ## Part 4: Live loft and closed lofts
 
@@ -54,6 +57,7 @@ Read first:
 ## Part 5: Sweep, caps and closing chains
 
 - Sweep: twist along the path, scale at the end, keep the profile upright (rail).
+- Loft: a rail or a spine picked to steer the sections (moved from part 3).
 - Caps on lofts and the pipe.
 - The closing-edge hint finds a chain of several runs; thin corners at cusps.
 

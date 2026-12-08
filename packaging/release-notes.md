@@ -1,3 +1,5 @@
+**New: shape a loft by hand.** After a loft, drag any spot on it to pull the surface there into shape (Clear in the Loft window takes the pulls out). Closed sections show a blue dot where they start: drag it round the section to untwist (or twist) the loft.
+
 **New: loft end conditions** (Loft window). Set the start and finish of a loft to Free, Tangent or Curvature: a loft from the edge of a face now leaves it smoothly, along the face (and bending with it for Curvature). Each held end shows an arrow in the view; drag its tip, or use the weight slider, to set how far the loft carries that direction.
 
 **New: loft styles and tension** (Loft window). Pick how a loft runs between its sections: Normal, Loose (the sections pull it but it passes through the first and last only), Tight, Straight or Uniform. Tension pulls a smooth loft tighter between sections or lets it bulge. The other styles show as faint ghosts so you can compare, and right after a loft each change reshapes it in place.

@@ -6969,6 +6969,77 @@ fn loft_start_dots_dragged_round_a_section() {
     assert_eq!(d.faces(), discs);
 }
 
+/// Brief 66 part 3: the last loft dragged at a spot is pulled there, and
+/// Clear takes the pull out.
+#[test]
+fn a_loft_dragged_is_pulled_there() {
+    use prism_tools::session::{LOFT, LoftOp};
+    let mut m = prism_topo::Model::new();
+    prism_ops::add_segment(&mut m, DVec3::ZERO, DVec3::new(3.0, 0.0, 0.0));
+    prism_ops::add_segment(&mut m, DVec3::new(0.0, 3.0, 0.0), DVec3::new(3.0, 3.0, 0.0));
+    let mut d = Driver::new(Document::with_model(m));
+    d.look(Camera {
+        eye: DVec3::new(1.5, -8.0, 5.0),
+        target: DVec3::new(1.5, 1.5, 0.0),
+    });
+    d.tool(SELECT);
+    act(&mut d, "edit.selall");
+    d.tool(LOFT);
+    key(&mut d, Key::Enter);
+    assert_eq!(d.faces(), 1);
+    assert!(d.s.hint().contains("pull"), "{}", d.s.hint());
+    // The loft's surface, and how far it passes from a point.
+    let off = |d: &Driver, p: DVec3| {
+        let m = d.s.model();
+        m.faces()
+            .filter_map(|(_, f)| match &f.surface {
+                prism_geom::Surface::Nurbs(x) => Some(x.surface.clone()),
+                _ => None,
+            })
+            .map(|s| {
+                let (u, v) = s.closest(p, s.domain());
+                s.eval(u, v).distance(p)
+            })
+            .fold(f64::MAX, f64::min)
+    };
+    let spot = DVec3::new(1.5, 1.5, 0.0);
+    let (from, to) = (d.screen(spot), d.screen(spot + DVec3::Z));
+    d.send(Input::Move {
+        x: from.x,
+        y: from.y,
+    });
+    d.send(Input::Press {
+        button: Button::Left,
+        x: from.x,
+        y: from.y,
+        shift: false,
+        ctrl: false,
+        alt: false,
+    });
+    d.send(Input::Move { x: to.x, y: to.y });
+    d.send(Input::Release {
+        button: Button::Left,
+    });
+    assert_eq!(d.s.loft_panel().unwrap().pulls, 1);
+    assert_eq!(d.faces(), 1);
+    valid(&d);
+    // It now passes through where the spot was dragged to (in the plane
+    // through the spot square to the view), well above where it was.
+    let (o, r) = d.s.view().ray(to);
+    let n = d.s.view().ray(from).1;
+    let goal = o + r * ((spot - o).dot(n) / r.dot(n));
+    assert!(goal.z > 0.5, "{goal}");
+    assert!(off(&d, goal) < 1e-3, "{}", off(&d, goal));
+    assert!(off(&d, spot) > 0.4);
+    assert_eq!(d.s.loft_sides().len(), 0, "no side was picked");
+    // Clear takes it out; one undo step takes the loft away.
+    d.s.loft_input(LoftOp::ClearPulls);
+    assert_eq!(d.s.loft_panel().unwrap().pulls, 0);
+    assert!(off(&d, spot) < 1e-9);
+    undo(&mut d);
+    assert_eq!(d.faces(), 0);
+}
+
 /// Owner, 2026-12-03: the Loft tool takes the curves already selected as
 /// its sides (the old Draw > Surface > Loft left the menu). Curves apart are
 /// put in order by where they are; a selected square becomes a ring of

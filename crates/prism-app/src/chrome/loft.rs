@@ -166,6 +166,19 @@ pub(super) fn card(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<
                         }
                     }
                 }
+                if r.pulls > 0 {
+                    ui.horizontal(|ui| {
+                        let spots = if r.pulls == 1 { "spot" } else { "spots" };
+                        muted(ui, &format!("Pulled at {} {spots}", r.pulls));
+                        if ui
+                            .add(SoftButton::new("Clear").small())
+                            .on_hover_text("Take the pulls out of the last loft")
+                            .clicked()
+                        {
+                            ops.push(PanelOp::Loft(LoftOp::ClearPulls));
+                        }
+                    });
+                }
                 let mut ghosts = r.ghosts;
                 if ui
                     .add(SoftToggle::new(&mut ghosts, "Show other styles as ghosts"))
