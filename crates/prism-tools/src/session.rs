@@ -724,6 +724,11 @@ pub struct Session {
     loft_preset: prism_ops::sides::Preset,
     /// Show the other loft styles as ghosts (brief 66).
     loft_ghosts: bool,
+    /// Where closed loft sections start, set by hand: by each section's
+    /// lowest edge, a share of the way round (brief 66 part 3).
+    loft_starts: std::collections::BTreeMap<prism_topo::EdgeId, f64>,
+    /// The model before the last loft was made: its sections as picked.
+    loft_before: Option<prism_topo::Model>,
     loft_last: Option<Vec<Vec<prism_topo::EdgeId>>>,
     /// How many sections the last loft went through (0 for a ring).
     loft_last_sections: usize,
@@ -1115,6 +1120,8 @@ impl Session {
             loft_turn: prism_ops::sides::TURN_DEG,
             loft_preset: prism_ops::sides::Preset::default(),
             loft_ghosts: true,
+            loft_starts: std::collections::BTreeMap::new(),
+            loft_before: None,
             loft_last: None,
             loft_last_sections: 0,
             loft_last_faces: Vec::new(),

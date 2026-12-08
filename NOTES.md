@@ -5974,3 +5974,11 @@ The owner found the 89 cases too many and many alike, so step 5's review was mad
 - Not changed: DECISIONS #43.
 - Left: a held end on a closed smooth (periodic) section is refused ("no start point yet") until part 3's start points; the arrow tip has no hover highlight.
 - Tests: `skin::tests` (2), `sides::tests::a_held_end_leaves_the_face_it_bounds_along_it`, tools `loft_ends_held_and_their_arrows_dragged`.
+
+## Loft & Sweep Controls part 3a: start points (brief 66, 2026-12-08)
+
+- `Side.start` (a share of the way round the side's curve) and `Command::LoftSides.starts` (empty when none set; older journals read none). `sides::aligned` turns and starts the sections (a section with a start set keeps it; the rest start beside the one before), `start_points` gives the dots, `with_starts` sets them.
+- Tool: a blue dot on each closed section (`Feedback::loft_start`); dragging it goes round the section (the nearest of 360 points on screen); the release sets it and the last loft is made again in place. Starts are kept by each section's lowest edge and cleared when a new loft is started.
+- The dots, arrows and ghosts of the last loft are worked out on the model from before it was made (`loft_before`), since the loft's seams may cut its sections' edges.
+- Default: a smooth closed (periodic) section starts at its nearest control point, not anywhere.
+- Test: `sides::tests::a_start_point_set_by_hand_twists_the_loft_there`, tools `loft_start_dots_dragged_round_a_section`.

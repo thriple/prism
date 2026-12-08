@@ -113,6 +113,10 @@ pub enum Command {
     LoftSides {
         sides: Vec<Vec<prism_topo::EdgeId>>,
         preset: prism_ops::sides::Preset,
+        /// Where each closed section starts, as a share of the way round
+        /// (brief 66 part 3); empty for none set.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        starts: Vec<Option<f64>>,
     },
     /// Round the corner at `corner` with an arc of `radius` (the Arc tools'
     /// double-click).
@@ -1801,9 +1805,11 @@ impl Command {
                 prism_ops::shelling::slab_preview(m, faces, open, *thickness, &Default::default())
                     .err()
             }
-            Command::LoftSides { sides, preset } => {
-                prism_ops::sides::made_from(m, sides, *preset).err()
-            }
+            Command::LoftSides {
+                sides,
+                preset,
+                starts,
+            } => prism_ops::sides::made_from(m, sides, *preset, starts).err(),
             Command::PushPull {
                 face,
                 distance,
@@ -1925,8 +1931,12 @@ impl Command {
             Command::Patch { edges } => {
                 let _ = prism_ops::sweep::patch(m, edges);
             }
-            Command::LoftSides { sides, preset } => {
-                let _ = prism_ops::sides::make(m, sides, *preset);
+            Command::LoftSides {
+                sides,
+                preset,
+                starts,
+            } => {
+                let _ = prism_ops::sides::make(m, sides, *preset, starts);
             }
             Command::Fillet { corner, radius } => {
                 prism_ops::fillet::fillet(m, *corner, *radius);

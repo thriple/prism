@@ -232,9 +232,37 @@ pub struct Side {
     /// From the first edge's free end to the last's (for a closed run,
     /// round from the first vertex).
     pub curve: Nurbs,
+    /// For a closed section of a loft: where it starts, as a share of the
+    /// way round `curve` (0 to 1), set by hand (brief 66 part 3). None
+    /// starts it beside the section before.
+    pub start: Option<f64>,
 }
 
 impl Side {
+    /// The curve, started where it was set to.
+    fn started(&self) -> Nurbs {
+        let c = &self.curve;
+        let Some(f) = self.start.filter(|_| c.is_closed()) else {
+            return c.clone();
+        };
+        let (lo, hi) = c.domain();
+        let t = lo + (hi - lo) * f.clamp(0.0, 1.0);
+        if c.is_periodic() {
+            // A smooth closed curve starts at a control point: the nearest.
+            let at = c.eval(t);
+            let first = |x: &Nurbs| x.eval(x.domain().0);
+            let k = (0..c.cage().len())
+                .min_by(|a, b| {
+                    first(&c.started_at(*a))
+                        .distance(at)
+                        .total_cmp(&first(&c.started_at(*b)).distance(at))
+                })
+                .unwrap_or(0);
+            return c.started_at(k);
+        }
+        c.restarted(t).unwrap_or_else(|| c.clone())
+    }
+
     pub fn ends(&self) -> (DVec3, DVec3) {
         let (a, b) = self.curve.domain();
         (self.curve.eval(a), self.curve.eval(b))
@@ -380,6 +408,7 @@ pub fn side(model: &Model, edges: &[EdgeId]) -> Result<Side, &'static str> {
             return Ok(Side {
                 edges: vec![*e],
                 curve: piece(model, *e, x.a)?,
+                start: None,
             });
         }
         *count.entry(x.a).or_default() += 1;
@@ -420,6 +449,7 @@ pub fn side(model: &Model, edges: &[EdgeId]) -> Result<Side, &'static str> {
     Ok(Side {
         edges: order,
         curve,
+        start: None,
     })
 }
 
@@ -816,21 +846,15 @@ fn ring_surfaces(sides: &[Side], turned: &[bool]) -> Result<Vec<NurbsSurface>, &
 
 /// The surface through sections, in the order given, and the parameter
 /// of each section across it.
-/// The loft through the sections, the values across where each section's
-/// row falls, and whether it passes through them all (not Loose).
-fn loft_surface(
-    model: &Model,
-    sides: &[Side],
-    preset: Preset,
-    exclude: &BTreeSet<FaceId>,
-) -> Result<(NurbsSurface, Vec<f64>, bool), &'static str> {
-    let mut curves: Vec<Nurbs> = sides.iter().map(|s| s.curve.clone()).collect();
+/// The sections' curves as the loft runs through them: each turned to run
+/// the same way as the one before and, where they are closed, started
+/// where it was set to or else beside the one before.
+fn aligned(sides: &[Side]) -> Result<Vec<Nurbs>, &'static str> {
+    let mut curves: Vec<Nurbs> = sides.iter().map(Side::started).collect();
     let closed = curves[0].is_closed();
     if curves.iter().any(|c| c.is_closed() != closed) {
         return Err(crate::loft::MIXED);
     }
-    // Each turned to run the same way as the one before and, where they
-    // are closed, started beside it.
     for j in 1..curves.len() {
         let prev = curves[j - 1].clone();
         let c = &mut curves[j];
@@ -838,7 +862,9 @@ fn loft_surface(
             if newell(c.cage()).dot(newell(prev.cage())) < 0.0 {
                 *c = c.reversed();
             }
-            *c = crate::loft::beside(&prev, c);
+            if sides[j].start.is_none() {
+                *c = crate::loft::beside(&prev, c);
+            }
         } else {
             let ends = |x: &Nurbs| {
                 let (a, b) = x.domain();
@@ -850,6 +876,41 @@ fn loft_surface(
             }
         }
     }
+    Ok(curves)
+}
+
+/// Where each closed section of a loft starts (None for an open one, or
+/// sides that loft nothing): the points its start dot shows at.
+pub fn start_points(model: &Model, sides: &[Side]) -> Vec<Option<DVec3>> {
+    if sides.len() < 2 || shape(sides, model.tol().dist * 10.0) != Shape::Sections {
+        return Vec::new();
+    }
+    let Ok(curves) = aligned(sides) else {
+        return Vec::new();
+    };
+    curves
+        .iter()
+        .map(|c| c.is_closed().then(|| c.eval(c.domain().0)))
+        .collect()
+}
+
+/// `sides` with the start points `starts` (one for each, or none).
+pub fn with_starts(mut sides: Vec<Side>, starts: &[Option<f64>]) -> Vec<Side> {
+    for (s, f) in sides.iter_mut().zip(starts) {
+        s.start = *f;
+    }
+    sides
+}
+
+/// The loft through the sections, the values across where each section's
+/// row falls, and whether it passes through them all (not Loose).
+fn loft_surface(
+    model: &Model,
+    sides: &[Side],
+    preset: Preset,
+    exclude: &BTreeSet<FaceId>,
+) -> Result<(NurbsSurface, Vec<f64>, bool), &'static str> {
+    let curves = aligned(sides)?;
     let alike = Nurbs::alike(&curves).ok_or(crate::loft::NOT_ALIKE)?;
     let n = alike.len();
     let mut params = vec![0.0];
@@ -1462,12 +1523,13 @@ pub fn made_from(
     model: &Model,
     sides: &[Vec<EdgeId>],
     preset: Preset,
+    starts: &[Option<f64>],
 ) -> Result<(Model, Vec<FaceId>), &'static str> {
     let list: Vec<Side> = sides
         .iter()
         .map(|e| side(model, e))
         .collect::<Result<_, _>>()?;
-    made(model, &list, preset)
+    made(model, &with_starts(list, starts), preset)
 }
 
 /// Make the surface the sides make ([`made_from`]). The model is left
@@ -1476,8 +1538,9 @@ pub fn make(
     model: &mut Model,
     sides: &[Vec<EdgeId>],
     preset: Preset,
+    starts: &[Option<f64>],
 ) -> Result<Vec<FaceId>, &'static str> {
-    let (w, faces) = made_from(model, sides, preset)?;
+    let (w, faces) = made_from(model, sides, preset, starts)?;
     *model = w;
     Ok(faces)
 }
@@ -1844,6 +1907,48 @@ mod tests {
         let (w, faces) = made(&m, &sides, held(EndKind::Curvature)).unwrap();
         assert_eq!(faces.len(), 1);
         assert!(crate::check::problems(&w).is_empty());
+    }
+
+    #[test]
+    fn a_start_point_set_by_hand_twists_the_loft_there() {
+        let mut m = Model::new();
+        let tau = std::f64::consts::TAU;
+        let a = crate::add_arc(&mut m, DVec3::ZERO, DVec3::Z, 1.0, DVec3::X, tau).edges;
+        let b = crate::add_arc(
+            &mut m,
+            DVec3::new(0.0, 0.0, 2.0),
+            DVec3::Z,
+            1.0,
+            DVec3::X,
+            tau,
+        )
+        .edges;
+        let sides = vec![side(&m, &a).unwrap(), side(&m, &b).unwrap()];
+        let dots = start_points(&m, &sides);
+        assert!(dots[0].unwrap().distance(DVec3::X) < 1e-9);
+        assert!(dots[1].unwrap().distance(DVec3::new(1.0, 0.0, 2.0)) < 1e-9);
+        // The top one started a quarter of the way round.
+        let twisted = with_starts(sides.clone(), &[None, Some(0.25)]);
+        let dots = start_points(&m, &twisted);
+        let top = dots[1].unwrap();
+        assert!((top.z - 2.0).abs() < 1e-9);
+        assert!(
+            top.truncate().distance(DVec3::X.truncate()) > 1.0,
+            "moved round: {top}"
+        );
+        let s = &surfaces(&m, &twisted, Preset::default()).unwrap()[0];
+        let [(u0, _), (v0, v1)] = s.domain();
+        assert!(s.eval(u0, v0).distance(DVec3::X) < 1e-9);
+        assert!(s.eval(u0, v1).distance(top) < 1e-9, "the seam runs to it");
+        let (w, faces) = made(&m, &twisted, Preset::default()).unwrap();
+        assert!(!faces.is_empty());
+        assert!(crate::check::problems(&w).is_empty());
+        // A start on the first section moves the next too (it starts
+        // beside it).
+        let both = with_starts(sides, &[Some(0.5)]);
+        let dots = start_points(&m, &both);
+        assert!(dots[0].unwrap().distance(-DVec3::X) < 1e-9);
+        assert!(dots[1].unwrap().distance(DVec3::new(-1.0, 0.0, 2.0)) < 1e-9);
     }
 
     #[test]

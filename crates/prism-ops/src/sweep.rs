@@ -274,7 +274,7 @@ pub fn patched(
     edges: &BTreeSet<EdgeId>,
 ) -> Result<(Model, Vec<FaceId>), &'static str> {
     let ring = ring_sides(model, edges).ok_or(FOUR_FOR_PATCH)?;
-    sides::made_from(model, &ring, sides::Preset::default())
+    sides::made_from(model, &ring, sides::Preset::default(), &[])
 }
 
 /// The selected edges in order round the one ring they make, cut into

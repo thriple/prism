@@ -72,6 +72,9 @@ pub enum LoftOp {
     End { end: usize, kind: EndKind },
     /// End `end`'s weight, in tenths.
     EndWeight { end: usize, weight: u8 },
+    /// Where closed section `section` starts, as a share of the way round
+    /// its curve (brief 66 part 3).
+    Start { section: usize, at: f64 },
     /// Rows of faces.
     Rows(usize),
 }
@@ -146,7 +149,22 @@ pub(super) struct Lofting {
     arrows: Vec<EndArrow>,
     /// An arrow's tip being dragged.
     drag: Option<ArrowDrag>,
+    /// Each closed section's start dot: the section and where it is.
+    dots: Vec<(usize, DVec3)>,
+    /// A start dot being dragged.
+    start_drag: Option<StartDrag>,
 }
+
+/// A section's start dot being dragged round it.
+#[derive(Clone, Debug)]
+struct StartDrag {
+    section: usize,
+    curve: prism_geom::Nurbs,
+    at: f64,
+}
+
+/// Points tried round a section for a dragged start dot.
+const START_STEPS: usize = 360;
 
 /// An end arrow's tip being dragged to set its weight.
 #[derive(Clone, Copy, Debug)]
@@ -187,7 +205,7 @@ impl Session {
     }
 
     pub(super) fn loft_hover(&mut self, s: DVec2, view: &View) {
-        if self.loft_drag_arrow(s, view) {
+        if self.loft_drag_arrow(s, view) || self.loft_drag_start(s, view) {
             return;
         }
         let h = super::edit::edge_pick(&self.scene, view, s, self.settings.aperture);
@@ -196,7 +214,7 @@ impl Session {
 
     pub(super) fn loft_press(&mut self, s: DVec2, shift: bool) {
         self.loft_notice = None;
-        if self.loft_grab_arrow(s) {
+        if self.loft_grab_arrow(s) || self.loft_grab_start(s) {
             return;
         }
         let Some(e) = self.hover.and_then(|p| match p.hit {
@@ -208,6 +226,8 @@ impl Session {
         if self.lofting.is_empty() {
             // Starting again: the presets now shape the new one.
             self.loft_last = None;
+            self.loft_before = None;
+            self.loft_starts.clear();
         }
         let joins = self.loft_joins(e);
         let alt = self.press_alt;
@@ -422,40 +442,182 @@ impl Session {
         l.closing = found.closing;
         self.lofting.ghosts = self.loft_ghost_surfaces();
         self.lofting.arrows = self.loft_end_arrows();
+        self.lofting.dots = self.loft_start_dots();
         self.overlay_dirty = true;
         self.dirty = true;
+    }
+
+    /// The sides `edges` make, with the start points set for them.
+    fn loft_side_list(&self, edges: &[Vec<EdgeId>]) -> Result<Vec<Side>, &'static str> {
+        let model = self.loft_shown_model();
+        let list = edges
+            .iter()
+            .map(|e| sides::side(model, e))
+            .collect::<Result<Vec<Side>, _>>()?;
+        Ok(sides::with_starts(list, &self.loft_starts_for(edges)))
+    }
+
+    /// The start points set for sections `edges` (each found by its
+    /// lowest edge), or none.
+    fn loft_starts_for(&self, edges: &[Vec<EdgeId>]) -> Vec<Option<f64>> {
+        let starts: Vec<Option<f64>> = edges
+            .iter()
+            .map(|s| {
+                s.iter()
+                    .min()
+                    .and_then(|e| self.loft_starts.get(e))
+                    .copied()
+            })
+            .collect();
+        if starts.iter().all(Option::is_none) {
+            Vec::new()
+        } else {
+            starts
+        }
+    }
+
+    /// The loft command for `edges`.
+    fn loft_command(&self, edges: Vec<Vec<EdgeId>>, preset: Preset) -> Command {
+        Command::LoftSides {
+            starts: self.loft_starts_for(&edges),
+            sides: edges,
+            preset,
+        }
+    }
+
+    /// The closed sections' start dots.
+    fn loft_start_dots(&self) -> Vec<(usize, DVec3)> {
+        let Some((list, model)) = self.loft_shown_sides() else {
+            return Vec::new();
+        };
+        sides::start_points(model, &list)
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, p)| Some((i, p?)))
+            .collect()
+    }
+
+    /// The edges of the sections shown (being picked, or the last loft's).
+    fn loft_shown_edges(&self) -> Option<Vec<Vec<EdgeId>>> {
+        let l = &self.lofting;
+        if l.is_empty() {
+            self.loft_last.clone()
+        } else if l.valid && !l.ring {
+            Some(l.ordered.clone())
+        } else {
+            None
+        }
+    }
+
+    /// A press on a start dot starts dragging it round its section.
+    fn loft_grab_start(&mut self, s: DVec2) -> bool {
+        let view = self.view();
+        let grab = super::features::GRAB * self.settings.aperture;
+        let Some(&(section, at)) = self.lofting.dots.iter().find(|(_, p)| {
+            view.to_screen(*p)
+                .is_some_and(|(q, _)| q.distance(s) < grab)
+        }) else {
+            return false;
+        };
+        let Some(edges) = self.loft_shown_edges() else {
+            return false;
+        };
+        let Some(side) = edges
+            .get(section)
+            .and_then(|e| sides::side(self.loft_shown_model(), e).ok())
+        else {
+            return false;
+        };
+        let c = side.curve;
+        let (lo, hi) = c.domain();
+        let f = (c.closest(at, lo, hi) - lo) / (hi - lo);
+        self.lofting.start_drag = Some(StartDrag {
+            section,
+            curve: c,
+            at: f,
+        });
+        self.overlay_dirty = true;
+        true
+    }
+
+    /// Dragging a start dot: it goes to the point of its section nearest
+    /// the cursor on screen.
+    fn loft_drag_start(&mut self, s: DVec2, view: &View) -> bool {
+        let Some(d) = self.lofting.start_drag.as_mut() else {
+            return false;
+        };
+        let (lo, hi) = d.curve.domain();
+        let best = (0..START_STEPS)
+            .filter_map(|k| {
+                let f = k as f64 / START_STEPS as f64;
+                let (q, _) = view.to_screen(d.curve.eval(lo + (hi - lo) * f))?;
+                Some((q.distance(s), f))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, f)) = best {
+            d.at = f;
+        }
+        self.overlay_dirty = true;
+        self.dirty = true;
+        true
+    }
+
+    /// Make the last loft again in place (one undo step), as it is now
+    /// set; if that is refused, keep it as it was and say why.
+    fn loft_remake(&mut self) {
+        let Some(last) = self.loft_last.clone() else {
+            return;
+        };
+        if !self.lofting.is_empty() {
+            return;
+        }
+        if self.doc.undo() {
+            self.model_changed();
+        }
+        let c = self.loft_command(last, self.loft_preset);
+        match c.refusal(self.work_model()) {
+            None => {
+                let before = self.face_ids();
+                self.loft_before = Some(self.work_model().clone());
+                self.run(c);
+                self.loft_last_faces = self.new_faces(&before);
+            }
+            Some(why) => {
+                if self.doc.redo() {
+                    self.model_changed();
+                }
+                self.loft_notice = Some(why);
+            }
+        }
     }
 
     /// The sides the ghosts and arrows are for: those being picked when
     /// they loft through sections, else the last loft's (with the faces it
     /// made, to leave out).
-    fn loft_shown_sides(&self) -> Option<(Vec<Side>, BTreeSet<prism_topo::FaceId>)> {
-        let l = &self.lofting;
-        let (edges, made) = if l.is_empty() {
-            (
-                self.loft_last.clone()?,
-                self.loft_last_faces.iter().copied().collect(),
-            )
-        } else if l.valid && !l.ring {
-            (l.ordered.clone(), BTreeSet::new())
-        } else {
-            return None;
-        };
-        let model = self.work_model();
-        let list = edges
-            .iter()
-            .map(|e| sides::side(model, e))
-            .collect::<Result<Vec<Side>, _>>()
-            .ok()?;
-        Some((list, made))
+    fn loft_shown_sides(&self) -> Option<(Vec<Side>, &prism_topo::Model)> {
+        let edges = self.loft_shown_edges()?;
+        Some((self.loft_side_list(&edges).ok()?, self.loft_shown_model()))
+    }
+
+    /// The model the sections shown are in: for the last loft, the model
+    /// before it was made (its edges may since be cut where the loft's
+    /// seams meet them).
+    fn loft_shown_model(&self) -> &prism_topo::Model {
+        match (
+            &self.loft_before,
+            self.lofting.is_empty() && self.loft_last.is_some(),
+        ) {
+            (Some(m), true) => m,
+            _ => self.work_model(),
+        }
     }
 
     /// The arrows of the held ends.
     fn loft_end_arrows(&self) -> Vec<EndArrow> {
-        let Some((list, made)) = self.loft_shown_sides() else {
+        let Some((list, model)) = self.loft_shown_sides() else {
             return Vec::new();
         };
-        sides::end_arrows(self.work_model(), &list, self.loft_preset, &made)
+        sides::end_arrows(model, &list, self.loft_preset, &BTreeSet::new())
     }
 
     /// How many sections the loft shown runs through (0 for a ring).
@@ -520,6 +682,12 @@ impl Session {
 
     /// The button let go on a dragged arrow: the weight is set.
     pub(super) fn loft_release(&mut self) {
+        if let Some(d) = self.lofting.start_drag.take() {
+            self.loft_set(LoftOp::Start {
+                section: d.section,
+                at: d.at,
+            });
+        }
         if let Some(d) = self.lofting.drag.take() {
             self.loft_set(LoftOp::EndWeight {
                 end: d.end,
@@ -534,10 +702,9 @@ impl Session {
         if !self.loft_ghosts || !self.loft_straight_applies() {
             return Vec::new();
         }
-        let Some((list, made)) = self.loft_shown_sides() else {
+        let Some((list, model)) = self.loft_shown_sides() else {
             return Vec::new();
         };
-        let model = self.work_model();
         Style::ALL
             .into_iter()
             .filter(|s| *s != self.loft_preset.style)
@@ -546,10 +713,7 @@ impl Session {
                     style,
                     ..self.loft_preset
                 };
-                sides::surfaces_besides(model, &list, p, &made)
-                    .ok()?
-                    .into_iter()
-                    .next()
+                sides::surfaces(model, &list, p).ok()?.into_iter().next()
             })
             .collect()
     }
@@ -574,6 +738,7 @@ impl Session {
             list = order.iter().map(|i| list[*i].clone()).collect();
             all = order.iter().map(|i| all[*i].clone()).collect();
         }
+        let list = sides::with_starts(list, &self.loft_starts_for(&all));
         let shape = sides::shape(&list, tol);
         let ring = matches!(shape, Shape::Ring { .. }) && list.len() > 2;
         let sections = if shape == Shape::Sections {
@@ -672,22 +837,22 @@ impl Session {
         }
         let all = self.lofting.ordered.clone();
         let sections = self.lofting.sections;
-        let c = Command::LoftSides {
-            sides: all.clone(),
-            preset: self.loft_preset,
-        };
+        let c = self.loft_command(all.clone(), self.loft_preset);
         if let Some(why) = c.refusal(self.work_model()) {
             self.loft_notice = Some(why);
             return;
         }
         let before = self.face_ids();
+        let model = self.work_model().clone();
         if self.run(c) {
+            self.loft_before = Some(model);
             self.lofting = Lofting::default();
             self.loft_last = Some(all);
             self.loft_last_sections = sections;
             self.loft_last_faces = self.new_faces(&before);
             self.lofting.ghosts = self.loft_ghost_surfaces();
             self.lofting.arrows = self.loft_end_arrows();
+            self.lofting.dots = self.loft_start_dots();
             self.overlay_dirty = true;
             self.refresh();
         }
@@ -712,28 +877,7 @@ impl Session {
             self.refresh();
             return;
         }
-        if let (Some(last), true) = (self.loft_last.clone(), self.lofting.is_empty()) {
-            if self.doc.undo() {
-                self.model_changed();
-            }
-            let c = Command::LoftSides {
-                sides: last,
-                preset: p,
-            };
-            match c.refusal(self.work_model()) {
-                None => {
-                    let before = self.face_ids();
-                    self.run(c);
-                    self.loft_last_faces = self.new_faces(&before);
-                }
-                Some(why) => {
-                    if self.doc.redo() {
-                        self.model_changed();
-                    }
-                    self.loft_notice = Some(why);
-                }
-            }
-        }
+        self.loft_remake();
         self.loft_update();
         self.refresh();
     }
@@ -781,6 +925,17 @@ impl Session {
                     e.weight = weight.clamp(1, sides::MAX_END_WEIGHT);
                 }
                 self.loft_set_preset(p);
+            }
+            LoftOp::Start { section, at } => {
+                if let Some(key) = self
+                    .loft_shown_edges()
+                    .and_then(|e| e.get(section).and_then(|s| s.iter().min().copied()))
+                {
+                    self.loft_starts.insert(key, at.rem_euclid(1.0));
+                    self.loft_remake();
+                    self.loft_update();
+                    self.refresh();
+                }
             }
             LoftOp::Ghosts(on) => {
                 self.loft_ghosts = on;
@@ -1010,6 +1165,22 @@ impl Session {
         }
         for s in &self.lofting.preview {
             surface_lines(o, s, fb.loft_preview, fb.guide_width, solid);
+        }
+        // The closed sections' start dots; a dragged one where it is now.
+        for (i, p) in &self.lofting.dots {
+            let at = match &self.lofting.start_drag {
+                Some(d) if d.section == *i => {
+                    let (lo, hi) = d.curve.domain();
+                    d.curve.eval(lo + (hi - lo) * d.at)
+                }
+                _ => *p,
+            };
+            o.marks.push(prism_view::overlay::Mark {
+                at,
+                shape: prism_view::overlay::Shape::Circle,
+                color: fb.loft_start,
+                size: 5.0,
+            });
         }
         // The held ends' arrows; a dragged one at its new weight.
         for a in &self.lofting.arrows {

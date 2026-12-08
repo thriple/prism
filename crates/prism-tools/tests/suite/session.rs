@@ -6888,6 +6888,87 @@ fn loft_ends_held_and_their_arrows_dragged() {
     assert_eq!(d.faces(), 1);
 }
 
+/// Brief 66 part 3: a closed section's start dot dragged round it remakes
+/// the loft started there.
+#[test]
+fn loft_start_dots_dragged_round_a_section() {
+    use prism_tools::session::LOFT;
+    let tau = std::f64::consts::TAU;
+    let mut m = prism_topo::Model::new();
+    prism_ops::add_arc(&mut m, DVec3::ZERO, DVec3::Z, 1.0, DVec3::X, tau);
+    prism_ops::add_arc(
+        &mut m,
+        DVec3::new(0.0, 0.0, 2.0),
+        DVec3::Z,
+        1.0,
+        DVec3::X,
+        tau,
+    );
+    let mut d = Driver::new(Document::with_model(m));
+    d.look(Camera {
+        eye: DVec3::new(5.0, -7.0, 9.0),
+        target: DVec3::new(0.0, 0.0, 1.0),
+    });
+    d.tool(SELECT);
+    act(&mut d, "edit.selall");
+    d.tool(LOFT);
+    let blue = d.s.style.feedback.loft_start;
+    let dots = |d: &Driver| -> Vec<DVec3> {
+        d.s.overlay()
+            .marks
+            .iter()
+            .filter(|m| m.color == blue)
+            .map(|m| m.at)
+            .collect()
+    };
+    assert_eq!(dots(&d).len(), 2, "a dot on each circle before the loft");
+    // The circles fill as discs.
+    let discs = d.faces();
+    key(&mut d, Key::Enter);
+    assert!(d.faces() > discs);
+    let top = dots(&d)
+        .into_iter()
+        .find(|p| p.z > 1.0)
+        .expect("the top dot");
+    assert!(top.distance(DVec3::new(1.0, 0.0, 2.0)) < 1e-6, "{top}");
+    // Drag it a quarter of the way round.
+    let (from, to) = (d.screen(top), d.screen(DVec3::new(0.0, 1.0, 2.0)));
+    d.send(Input::Move {
+        x: from.x,
+        y: from.y,
+    });
+    d.send(Input::Press {
+        button: Button::Left,
+        x: from.x,
+        y: from.y,
+        shift: false,
+        ctrl: false,
+        alt: false,
+    });
+    d.send(Input::Move { x: to.x, y: to.y });
+    d.send(Input::Release {
+        button: Button::Left,
+    });
+    let moved = dots(&d)
+        .into_iter()
+        .find(|p| p.z > 1.0)
+        .expect("the top dot");
+    assert!(moved.distance(DVec3::new(0.0, 1.0, 2.0)) < 0.05, "{moved}");
+    assert!(d.faces() > discs);
+    valid(&d);
+    // The loft runs from the bottom dot up to it: a seam edge joins them.
+    let m = d.s.model();
+    let seam = m.edges().any(|(_, e)| {
+        let (a, b) = (m.vertex(e.a), m.vertex(e.b));
+        (a.distance(DVec3::X) < 1e-6 && b.distance(moved) < 1e-6)
+            || (b.distance(DVec3::X) < 1e-6 && a.distance(moved) < 1e-6)
+    });
+    assert!(seam, "a seam from the start to the moved start");
+    // Still one undo step for the loft.
+    undo(&mut d);
+    assert_eq!(d.faces(), discs);
+}
+
 /// Owner, 2026-12-03: the Loft tool takes the curves already selected as
 /// its sides (the old Draw > Surface > Loft left the menu). Curves apart are
 /// put in order by where they are; a selected square becomes a ring of
