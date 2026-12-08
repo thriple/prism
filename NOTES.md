@@ -5871,4 +5871,4 @@ The owner found the 89 cases too many and many alike, so step 5's review was mad
 - **No grips on a small part:** opposite grips must be four grip reaches apart on screen, or they would cover the face and Move could not grab the part (two joint tests clicked a small selected box with Move and turned it instead). Zoom in for them.
 - Geometry rules (DECISIONS #42/#43) unchanged: the grips start the existing Rotate.
 - **Left over:** the grips sit on the world-aligned box, not the group's own axes, so on a turned group they are on its outer box (SketchUp uses the group's own box).
-
+- **Owner, 2026-12-08:** guides (pick, delete, carry along) dropped from the chunk; a Soften Edges window with an angle slider added as part 3 (brief 64). The Eraser's keys stay as SketchUp's: Ctrl softens, Ctrl+Shift un-softens, Shift hides.

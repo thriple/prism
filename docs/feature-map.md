@@ -94,7 +94,7 @@ Done since and left out: the camera items (Everyday Commands), Intersect within 
 | Loops that touch themselves at one corner ("pinched"), and the property test's rare failures (Core Model, the solid rule), moved 2026-12-06 | Solids & CAD |
 | The coplanar and solid rules after Offset, Import, Move, Rotate and Scale; an opening an edit did not close (Push/Pull edge by edge, the solid rule), moved 2026-12-06 | Solids & CAD |
 | The Eraser can step over an edge on a fast drag (Edit Tools 1; Shift to hide is done, brief 62) | Drawing & Edit Polish |
-| Guides: select and delete them (the Eraser already erases them); Move and Rotate take them along (Edit Tools 2) | Drawing & Edit Polish |
+| A Soften Edges window: a slider for the angle below which the selected edges soften (owner, 2026-12-08). Guides picked, deleted and carried by Move was dropped the same day (owner: not needed; the Eraser still erases them) | Drawing & Edit Polish |
 | Offset of edge chains; Tape Measure's "type a length to resize the model" (Edit Tools 2) | Drawing & Edit Polish |
 | Retyping the previous segment while a line chains; measurement-box arithmetic (the parser is built) and `[x,y,z]` / `<dx,dy,dz>`; a bare number in the document's unit (Inference & Drawing, Inspector & Features 1) | Drawing & Edit Polish |
 | Smart Guides: equal sizes, chains of more than two, Rotate and Scale, hidden behind faces, overlapping labels, settings in View Settings (Everyday Commands 4), moved 2026-12-06 | Input & Feel |

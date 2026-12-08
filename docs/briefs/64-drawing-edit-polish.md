@@ -14,9 +14,13 @@ Read first: PLAN row "Drawing & Edit Polish"; `crates/prism-infer/src/lib.rs` (g
 
 Arithmetic (`NumberFormat::expression` is built); a bare number in the document's unit (default: the unit shown in Model Info, not metres); `[x,y,z]` (an absolute point) and `<dx,dy,dz>` (relative to the start); retyping the previous segment while a line chains.
 
-## Part 3: Guides
+## Part 3: Soften Edges window (owner, 2026-12-08)
 
-Guides picked with Select, deleted (Delete, and Edit > Delete Guides for all), and taken along by Move and Rotate when selected.
+Edit > Soften/Smooth opens a side card, as SketchUp's Soften Edges: a slider for the angle between faces (0° to 180°, default 20°) below which the selected edges are soft, the rest plain, updated live as one undo step per drag; a "Soften coplanar" switch (on: edges between faces in one plane soften whatever the angle). With nothing selected the card says to select edges or faces (a selected face brings its edges). Today's toggle (all soft, or all plain) stays as the card's two buttons.
+
+Dropped (owner, 2026-12-08: "not sure we need guides"): guides picked, deleted and carried by Move and Rotate. The Eraser still erases them.
+
+The Eraser's keys stay as they are (owner, 2026-12-08): Ctrl+click softens, Ctrl+Shift un-softens, Shift hides.
 
 ## Part 4: Small tool gaps
 
