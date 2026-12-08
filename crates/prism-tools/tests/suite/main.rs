@@ -18,6 +18,7 @@ mod probe30;
 mod replay_time;
 mod session;
 mod slow_cases;
+mod soften;
 mod solids;
 mod timing;
 mod turned;

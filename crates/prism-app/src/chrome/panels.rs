@@ -65,6 +65,7 @@ pub enum PanelOp {
     WheelText(prism_tools::session::WheelField, String),
     Fit(prism_tools::session::FitOp),
     FitHelper(prism_tools::session::FitHelperOp),
+    Soften(prism_tools::session::SoftenOp),
     FitText(prism_tools::session::ProfileField, String),
     /// The Text window: a change to its settings.
     Text(prism_tools::session::TextSet),
@@ -130,6 +131,7 @@ pub struct PanelData {
     pub wheel: prism_tools::session::WheelPanel,
     pub fit: prism_tools::session::FitPanel,
     pub fit_helper: prism_tools::session::FitHelperPanel,
+    pub soften: prism_tools::session::SoftenPanel,
     /// The Draft Angle window (while its tool is active).
     pub draft: Option<prism_tools::session::DraftPanel>,
     /// The Bend / Twist / Taper window (while its tool is active).
@@ -232,6 +234,8 @@ pub struct Panels {
     pub fit_typing: Option<(prism_tools::session::ProfileField, String)>,
     /// The Fit Helper window (part 5).
     pub fit_helper: bool,
+    /// The Soften Edges window (Drawing & Edit Polish part 3).
+    pub soften: bool,
     /// Model Health's problems not drawn in the model (its switch off).
     pub health_marks_off: bool,
     /// The name field in Entity Info, and which instance it is for.
@@ -267,6 +271,7 @@ impl Panels {
             || self.wheel
             || self.fit
             || self.fit_helper
+            || self.soften
     }
 }
 
@@ -322,6 +327,7 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
                     super::wheels::card(ui, &mut p, &data, &mut ops);
                     super::fitting::card(ui, &mut p, &data, &mut ops);
                     super::fit_helper::card(ui, &mut p, &data, &mut ops);
+                    super::softening::card(ui, &mut p, &data, &mut ops);
                     super::placing::distribute_card(ui, &mut p, &data, &mut ops);
                     super::hints::card(chrome, ui, &mut p);
                     super::inspector::card(ui, &mut p, &data, &mut ops);

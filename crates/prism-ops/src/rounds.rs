@@ -3283,7 +3283,7 @@ fn soften_tangent(model: &mut Model, before: &BTreeSet<EdgeId>) {
 }
 
 /// A point halfway along an edge.
-fn middle(model: &Model, e: &prism_topo::Edge) -> DVec3 {
+pub(crate) fn middle(model: &Model, e: &prism_topo::Edge) -> DVec3 {
     let (a, b) = (model.vertex(e.a), model.vertex(e.b));
     match &e.curve {
         prism_geom::Curve::Line => (a + b) * 0.5,

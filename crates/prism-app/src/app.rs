@@ -560,6 +560,11 @@ impl App {
                     shell: s.shell_panel(),
                     wheel: s.wheel_panel(),
                     fit: s.fit_panel(),
+                    soften: if chrome.panels.soften {
+                        s.soften_panel()
+                    } else {
+                        Default::default()
+                    },
                     fit_helper: if chrome.panels.fit_helper {
                         s.fit_helper_panel()
                     } else {
@@ -620,6 +625,7 @@ impl App {
                     crate::chrome::PanelOp::WheelText(f, text) => s.wheel_text(f, &text),
                     crate::chrome::PanelOp::Fit(op) => s.fit_input(op),
                     crate::chrome::PanelOp::FitHelper(op) => s.fit_helper_input(op),
+                    crate::chrome::PanelOp::Soften(op) => s.soften_input(op),
                     crate::chrome::PanelOp::FitText(f, text) => s.fit_text(f, &text),
                     crate::chrome::PanelOp::Text(op) => s.text_input(op),
                     crate::chrome::PanelOp::Array(op) => s.array_input(op),

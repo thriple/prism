@@ -32,6 +32,7 @@ mod mcp_window;
 mod menus;
 mod palette;
 mod prefs;
+mod softening;
 mod toolbar_list;
 pub(crate) mod updates;
 mod wheels;
@@ -559,6 +560,10 @@ impl Chrome {
                     "tol.mod" => {
                         self.panels.fit = true;
                         self.panels.folded.remove(fitting::TITLE);
+                    }
+                    "win.soften" => {
+                        self.panels.soften = true;
+                        self.panels.folded.remove(softening::TITLE);
                     }
                     "fit.helper" => {
                         self.panels.fit_helper = true;

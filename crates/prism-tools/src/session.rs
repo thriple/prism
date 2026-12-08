@@ -68,6 +68,7 @@ mod sections;
 mod shapes;
 mod shelling;
 mod smart;
+mod softening;
 mod solids;
 mod steps;
 mod surfacing;
@@ -120,6 +121,7 @@ pub use sections::{SECTION_TOOL, line_param};
 pub use shapes::{CIRCLE, DEFAULT_SIDES, POLYGON, polygon_points};
 pub use shelling::{JOB_RUNNING, JOB_STOPPED, SHELL, ShellPanel, ShellSet};
 pub use smart::BUDGET_MS as SMART_BUDGET_MS;
+pub use softening::{SoftenOp, SoftenPanel};
 pub use solids::{SolidOf, SolidRow};
 pub use sweeping::{
     SWEEP_FIXED, SWEEP_NO_JOINT, SWEEP_NO_RANGE, SWEEP_STOPPED, SWEEPING, SweepIsland,
@@ -748,6 +750,12 @@ pub struct Session {
     /// A line segment was just typed and the mouse has not moved since:
     /// typing again changes it (Drawing & Edit Polish part 2).
     line_typed: bool,
+    /// The Soften Edges window's angle (degrees) and coplanar switch, and
+    /// the document's revision after its last change (Drawing & Edit
+    /// Polish part 3).
+    soften_angle: f64,
+    soften_coplanar: bool,
+    soften_live: Option<u64>,
     scale_centre: bool,
     shape_radius: Option<f64>,
     /// The circle or polygon just drawn, its radius, and the document's
@@ -1111,6 +1119,9 @@ impl Session {
             scale_grip: None,
             turn_grips: None,
             line_typed: false,
+            soften_angle: softening::DEFAULT_ANGLE,
+            soften_coplanar: true,
+            soften_live: None,
             scale_centre: false,
             shape_radius: None,
             last_shape: None,

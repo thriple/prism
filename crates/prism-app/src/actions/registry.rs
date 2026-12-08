@@ -115,7 +115,9 @@ pub struct Context {
 }
 
 /// Actions Rust runs in this chunk (opens a window, toggles a panel).
-const COMMANDS: [&str; 38] = [
+const COMMANDS: [&str; 39] = [
+    // The Soften Edges window (Drawing & Edit Polish part 3).
+    "win.soften",
     // The Tolerance window (Fit & Mechanisms part 4).
     "tol.mod",
     // The Fit Helper window (part 5).
@@ -694,7 +696,7 @@ pub fn context_menu(sel: Selection) -> Vec<Entry> {
         ]);
     }
     if sel.edges > 0 {
-        items.extend([A("edit.soften"), A("edit.weld")]);
+        items.extend([A("edit.soften"), A("win.soften"), A("edit.weld")]);
     }
     items.extend([
         Sub("Cage", vec![A("cage.edit"), A("cage.add")]),

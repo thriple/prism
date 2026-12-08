@@ -45,6 +45,7 @@ pub mod settle;
 mod shell;
 pub mod shelling;
 pub mod sides;
+pub mod soften;
 pub mod solid;
 pub mod sticky;
 pub mod sweep;

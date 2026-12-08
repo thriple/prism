@@ -5881,3 +5881,11 @@ The owner found the 89 cases too many and many alike, so step 5's review was mad
 - **Retyping while a line chains:** typing again before the mouse moves changes the segment just typed (undo and redraw), and the chain goes on from its new end; once the mouse moves, typing draws the next segment, as before. After the line stops, the old retype of the last line still works.
 - **Left over:** Rotate and the Protractor read degrees with their own parser, so no sums there; `[x,y,z]` is not taken by Rectangle, Circle or the other drawing tools yet.
 
+## Drawing & Edit Polish part 3: Soften Edges window (brief 64, 2026-12-08)
+
+- **Window > Soften Edges** (`win.soften`; also in the Edit menu and the edge context menu, beside Soften/Smooth): a side card with a slider for the angle between faces (0° to 180°, 20° to start, as SketchUp), a "Soften coplanar" switch, and Soften all / Unsoften all. It works on the selected edges and the edges of the selected faces.
+- An edge softens where the normals of its two faces, at its middle, are no more than the angle apart (`prism_ops::soften::by_angle`); the rest of the selection goes plain. Coplanar off keeps edges between faces in one plane plain whatever the angle. Edges with one face or three or more are left alone by the slider.
+- **Live, one undo step:** each slider change runs at once; a change right after the window's last one (the document's revision unchanged) undoes it first, so a drag, or a run of slider and switch changes, is one undo step.
+- Edit > Soften/Smooth stays the quick toggle (all soft, or all plain); the assistant's `run_action` uses it.
+- The angle and switch are kept for the session, not in the file.
+

@@ -16,7 +16,7 @@ Arithmetic (`NumberFormat::expression` is built); a bare number in the document'
 
 ## Part 3: Soften Edges window (owner, 2026-12-08)
 
-Edit > Soften/Smooth opens a side card, as SketchUp's Soften Edges: a slider for the angle between faces (0° to 180°, default 20°) below which the selected edges are soft, the rest plain, updated live as one undo step per drag; a "Soften coplanar" switch (on: edges between faces in one plane soften whatever the angle). With nothing selected the card says to select edges or faces (a selected face brings its edges). Today's toggle (all soft, or all plain) stays as the card's two buttons.
+Window > Soften Edges (also in the Edit menu and the edge context menu) opens a side card, as SketchUp's Soften Edges tray; Edit > Soften/Smooth stays the quick toggle (the assistant's `run_action` uses it). The card has a slider for the angle between faces (0° to 180°, default 20°) below which the selected edges are soft, the rest plain, updated live, a run of changes one undo step; a "Soften coplanar" switch (on: edges between faces in one plane soften whatever the angle). With nothing selected the card says to select edges or faces (a selected face brings its edges). Today's toggle (all soft, or all plain) stays as the card's two buttons.
 
 Dropped (owner, 2026-12-08: "not sure we need guides"): guides picked, deleted and carried by Move and Rotate. The Eraser still erases them.
 
