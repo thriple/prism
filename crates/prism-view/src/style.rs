@@ -213,6 +213,9 @@ pub struct Feedback {
     pub loft_end: Rgba,
     /// A closed section's start dot (brief 66 part 3).
     pub loft_start: Rgba,
+    /// A spot a loft or fill was pulled at, and a spot to pull it at.
+    pub loft_pull: Rgba,
+    pub loft_spot: Rgba,
 }
 
 impl Default for Feedback {
@@ -272,6 +275,8 @@ impl Default for Feedback {
             loft_ghost: Rgba::rgb(0x8a, 0x5c, 0xe6).with_alpha(alpha(0.45)),
             loft_end: Rgba::rgb(0x1b, 0x9a, 0x6e),
             loft_start: Rgba::rgb(0x1f, 0x6f, 0xf0),
+            loft_pull: Rgba::rgb(0xe8, 0x74, 0x2a),
+            loft_spot: Rgba::rgb(0xe8, 0x74, 0x2a).with_alpha(alpha(0.55)),
         }
     }
 }

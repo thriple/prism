@@ -7092,6 +7092,78 @@ fn a_loft_follows_its_section_during_a_move() {
     }
 }
 
+/// A four-sided fill is pulled by its spot's dot; the pull's own dot
+/// moves it again, and Shift-click on it takes it out.
+#[test]
+fn a_fill_is_pulled_by_its_dots() {
+    use prism_tools::session::LOFT;
+    let c = [
+        DVec3::ZERO,
+        DVec3::new(2.0, 0.0, 0.0),
+        DVec3::new(2.0, 2.0, 0.6),
+        DVec3::new(0.0, 2.0, 0.0),
+    ];
+    let mut m = prism_topo::Model::new();
+    for i in 0..4 {
+        prism_ops::add_segment(&mut m, c[i], c[(i + 1) % 4]);
+    }
+    let mut d = Driver::new(Document::with_model(m));
+    d.look(Camera {
+        eye: DVec3::new(1.0, -7.0, 5.0),
+        target: DVec3::new(1.0, 1.0, 0.0),
+    });
+    d.tool(SELECT);
+    act(&mut d, "edit.selall");
+    d.tool(LOFT);
+    key(&mut d, Key::Enter);
+    assert_eq!(d.faces(), 1, "{}", d.s.hint());
+    let marks = |d: &Driver, color| -> Vec<DVec3> {
+        d.s.overlay()
+            .marks
+            .iter()
+            .filter(|m| m.color == color)
+            .map(|m| m.at)
+            .collect()
+    };
+    let (pull, spot) = (d.s.style.feedback.loft_pull, d.s.style.feedback.loft_spot);
+    let spots = marks(&d, spot);
+    assert_eq!(spots.len(), 1, "a spot to pull the fill at");
+    assert!(marks(&d, pull).is_empty());
+    let drag = |d: &mut Driver, from: DVec3, to: DVec3, shift: bool| {
+        let (a, b) = (d.screen(from), d.screen(to));
+        d.send(Input::Move { x: a.x, y: a.y });
+        d.send(Input::Press {
+            button: Button::Left,
+            x: a.x,
+            y: a.y,
+            shift,
+            ctrl: false,
+            alt: false,
+        });
+        d.send(Input::Move { x: b.x, y: b.y });
+        d.send(Input::Release {
+            button: Button::Left,
+        });
+    };
+    let lift = DVec3::new(0.0, 0.0, 0.5);
+    drag(&mut d, spots[0], spots[0] + lift, false);
+    assert_eq!(d.s.loft_panel().unwrap().pulls, 1);
+    let first = marks(&d, pull);
+    assert_eq!(first.len(), 1, "the pull's own dot");
+    assert!(first[0].z > spots[0].z + 0.3, "{first:?} {spots:?}");
+    valid(&d);
+    // Its dot moves it again, still one pull.
+    drag(&mut d, first[0], first[0] + lift, false);
+    assert_eq!(d.s.loft_panel().unwrap().pulls, 1);
+    let second = marks(&d, pull);
+    assert!(second[0].z > first[0].z + 0.3, "{second:?} {first:?}");
+    // Shift-click on it takes it out.
+    drag(&mut d, second[0], second[0], true);
+    assert_eq!(d.s.loft_panel().unwrap().pulls, 0);
+    assert!(marks(&d, pull).is_empty());
+    assert_eq!(d.faces(), 1);
+}
+
 /// Brief 66 part 3: the last loft dragged at a spot is pulled there, and
 /// Clear takes the pull out.
 #[test]

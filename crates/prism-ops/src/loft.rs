@@ -410,16 +410,21 @@ fn grid_faces(
         }
         Ok(made)
     };
-    let mut along: Vec<Vec<EdgeId>> = Vec::new();
+    let mut along: Vec<Vec<Option<EdgeId>>> = Vec::new();
     for i in 0..nu - 1 {
         let mut col = Vec::new();
         for (j, c) in row_curves.iter().enumerate() {
+            // A row shrunk to a point (a fill's tip) has no edge.
+            if grid[i][j] == grid[i + 1][j] {
+                col.push(None);
+                continue;
+            }
             let side = Spline {
                 curve: c.clone(),
                 t0: us[i],
                 t1: us[i + 1],
             };
-            col.push(edge(model, grid[i][j], grid[i + 1][j], side, false)?);
+            col.push(Some(edge(model, grid[i][j], grid[i + 1][j], side, false)?));
         }
         along.push(col);
     }
@@ -461,7 +466,12 @@ fn grid_faces(
                         grid[i][j + 1],
                         grid[i + 1][j + 1],
                     ],
-                    vec![along[i][j], across[i][j], along[i][j + 1], across[i + 1][j]],
+                    vec![
+                        along[i][j],
+                        Some(across[i][j]),
+                        along[i][j + 1],
+                        Some(across[i + 1][j]),
+                    ],
                 )
             } else {
                 (
@@ -477,11 +487,22 @@ fn grid_faces(
                         grid[i + 1][j + 1],
                         grid[i][j + 1],
                     ],
-                    vec![along[i][j], across[i + 1][j], along[i][j + 1], across[i][j]],
+                    vec![
+                        along[i][j],
+                        Some(across[i + 1][j]),
+                        along[i][j + 1],
+                        Some(across[i][j]),
+                    ],
                 )
             };
+            // A side shrunk to a point leaves a three-sided face.
+            let (outer, edges): (Vec<VertexId>, Vec<EdgeId>) = outer
+                .iter()
+                .zip(&edges)
+                .filter_map(|(v, e)| e.map(|e| (*v, e)))
+                .unzip();
             let distinct: BTreeSet<VertexId> = outer.iter().copied().collect();
-            if distinct.len() != 4 {
+            if distinct.len() != outer.len() || outer.len() < 3 {
                 return Err(DEGENERATE);
             }
             faces.push(model.add_face(Face::with_edges(

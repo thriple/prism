@@ -40,7 +40,7 @@ pub const LOFT: &str = "tool.loft";
 
 const HOW: &str = "Click an edge to pick a side, then edges that join it to add them · Alt+click takes one edge alone · Shift adds or removes one edge · Enter or Next Side when the side is done · Esc steps back";
 const READY: &str = "Enter or Loft makes it · click an edge to pick another side";
-const AFTER: &str = "Drag the loft to pull it into shape · drag a blue dot to move a section's start · drag an arrow's tip to set its weight · click an edge to start another";
+const AFTER: &str = "Drag the surface (or an orange dot) to pull it into shape · Shift-click a pull's dot to take it out · drag a blue dot to move a section's start · drag an arrow's tip to set its weight · click an edge to start another";
 const TAKEN: &str =
     "That edge is already in a side. Esc steps back, or remove the side in the window.";
 
@@ -80,6 +80,10 @@ pub enum LoftOp {
     Start { section: usize, at: f64 },
     /// The last loft pulled at a spot (brief 66 part 3).
     Pull(Guide),
+    /// Pull `index` of the last loft moved on by `by`.
+    MovePull { index: usize, by: DVec3 },
+    /// Pull `index` taken out.
+    RemovePull(usize),
     /// Take out the pulls.
     ClearPulls,
     /// Rows of faces.
@@ -166,7 +170,15 @@ pub(super) struct Lofting {
     start_drag: Option<StartDrag>,
     /// The loft being pulled at a spot.
     pull: Option<PullDrag>,
+    /// The last loft's handles to pull it by: each pull made (its index
+    /// and where it is now), and spots it can be pulled at.
+    pulls: Vec<(usize, DVec3)>,
+    spots: Vec<(f64, f64, DVec3)>,
 }
+
+/// Each pull made (its index and where it is now), and spots a loft can
+/// be pulled at (shares along and across, and the point).
+type PullHandles = (Vec<(usize, DVec3)>, Vec<(f64, f64, DVec3)>);
 
 /// A spot on the last loft being dragged.
 #[derive(Clone, Copy, Debug)]
@@ -179,6 +191,8 @@ struct PullDrag {
     /// plane through the spot.
     normal: DVec3,
     by: DVec3,
+    /// The pull being moved again, if it is one already made.
+    index: Option<usize>,
 }
 
 /// A section's start dot being dragged round it.
@@ -243,7 +257,11 @@ impl Session {
 
     pub(super) fn loft_press(&mut self, s: DVec2, shift: bool) {
         self.loft_notice = None;
-        if self.loft_grab_arrow(s) || self.loft_grab_start(s) || self.loft_grab_surface(s) {
+        if self.loft_grab_arrow(s)
+            || self.loft_grab_start(s)
+            || self.loft_grab_pull(s, shift)
+            || self.loft_grab_surface(s)
+        {
             return;
         }
         let Some(e) = self.hover.and_then(|p| match p.hit {
@@ -476,6 +494,7 @@ impl Session {
         self.lofting.ghosts = self.loft_ghost_surfaces();
         self.lofting.arrows = self.loft_end_arrows();
         self.lofting.dots = self.loft_start_dots();
+        (self.lofting.pulls, self.lofting.spots) = self.loft_pull_handles();
         self.overlay_dirty = true;
         self.dirty = true;
     }
@@ -538,11 +557,12 @@ impl Session {
         let Some((list, model)) = self.loft_shown_sides() else {
             return false;
         };
-        let Some(surface) =
-            sides::surfaces_guided(model, &list, self.loft_preset, &self.loft_guides)
-                .ok()
-                .and_then(|x| x.into_iter().next())
-        else {
+        // Only a surface of one patch can be pulled (not a fill split
+        // round a centre point).
+        if sides::pull_spots(model, &list, self.loft_preset).is_empty() {
+            return false;
+        }
+        let Some(surface) = self.loft_pulled_surface() else {
             return false;
         };
         let range = surface.domain();
@@ -554,7 +574,80 @@ impl Session {
             v: (v - v0) / (v1 - v0),
             normal: d,
             by: DVec3::ZERO,
+            index: None,
         });
+        self.overlay_dirty = true;
+        true
+    }
+
+    /// The last loft's surface as it is now, pulls and all (one patch).
+    fn loft_pulled_surface(&self) -> Option<NurbsSurface> {
+        let (list, model) = self.loft_shown_sides()?;
+        let mut all =
+            sides::surfaces_guided(model, &list, self.loft_preset, &self.loft_guides).ok()?;
+        (all.len() == 1).then(|| all.remove(0))
+    }
+
+    /// The last loft's pull handles: where each pull is now, and the spots
+    /// it can be pulled at.
+    fn loft_pull_handles(&self) -> PullHandles {
+        if !self.lofting.is_empty() || self.loft_last.is_none() {
+            return (Vec::new(), Vec::new());
+        }
+        let Some((list, model)) = self.loft_shown_sides() else {
+            return (Vec::new(), Vec::new());
+        };
+        let spots = sides::pull_spots(model, &list, self.loft_preset);
+        let Some(surface) = spots.first().and_then(|_| self.loft_pulled_surface()) else {
+            return (Vec::new(), Vec::new());
+        };
+        let [(u0, u1), (v0, v1)] = surface.domain();
+        let at = |u: f64, v: f64| surface.eval(u0 + (u1 - u0) * u, v0 + (v1 - v0) * v);
+        let pulls = self
+            .loft_guides
+            .iter()
+            .enumerate()
+            .map(|(i, g)| (i, at(g.u, g.v)))
+            .collect();
+        let spots = spots.into_iter().map(|(u, v)| (u, v, at(u, v))).collect();
+        (pulls, spots)
+    }
+
+    /// A press on a pull's dot starts moving that pull (with Shift, takes
+    /// it out); on a spot's dot, starts a pull there.
+    fn loft_grab_pull(&mut self, s: DVec2, shift: bool) -> bool {
+        let view = self.view();
+        let grab = super::features::GRAB * self.settings.aperture;
+        let near = |p: DVec3| view.to_screen(p).is_some_and(|(q, _)| q.distance(s) < grab);
+        let d = view.ray(s).1;
+        if let Some(&(index, at)) = self.lofting.pulls.iter().find(|(_, p)| near(*p)) {
+            if shift {
+                self.loft_set(LoftOp::RemovePull(index));
+                return true;
+            }
+            let Some(g) = self.loft_guides.get(index) else {
+                return false;
+            };
+            self.lofting.pull = Some(PullDrag {
+                at,
+                u: g.u,
+                v: g.v,
+                normal: d,
+                by: DVec3::ZERO,
+                index: Some(index),
+            });
+        } else if let Some(&(u, v, at)) = self.lofting.spots.iter().find(|(_, _, p)| near(*p)) {
+            self.lofting.pull = Some(PullDrag {
+                at,
+                u,
+                v,
+                normal: d,
+                by: DVec3::ZERO,
+                index: None,
+            });
+        } else {
+            return false;
+        }
         self.overlay_dirty = true;
         true
     }
@@ -776,11 +869,14 @@ impl Session {
         if let Some(p) = self.lofting.pull.take()
             && p.by.length() > 0.0
         {
-            self.loft_set(LoftOp::Pull(Guide {
-                u: p.u,
-                v: p.v,
-                by: p.by,
-            }));
+            self.loft_set(match p.index {
+                Some(index) => LoftOp::MovePull { index, by: p.by },
+                None => LoftOp::Pull(Guide {
+                    u: p.u,
+                    v: p.v,
+                    by: p.by,
+                }),
+            });
         }
         if let Some(d) = self.lofting.start_drag.take() {
             self.loft_set(LoftOp::Start {
@@ -953,6 +1049,7 @@ impl Session {
             self.lofting.ghosts = self.loft_ghost_surfaces();
             self.lofting.arrows = self.loft_end_arrows();
             self.lofting.dots = self.loft_start_dots();
+            (self.lofting.pulls, self.lofting.spots) = self.loft_pull_handles();
             self.overlay_dirty = true;
             self.refresh();
         }
@@ -1044,6 +1141,24 @@ impl Session {
             LoftOp::Pull(g) => {
                 if self.lofting.is_empty() && self.loft_last.is_some() {
                     self.loft_guides.push(g);
+                    self.loft_remake();
+                    self.loft_update();
+                    self.refresh();
+                }
+            }
+            LoftOp::MovePull { index, by } => {
+                if self.lofting.is_empty()
+                    && let Some(g) = self.loft_guides.get_mut(index)
+                {
+                    g.by += by;
+                    self.loft_remake();
+                    self.loft_update();
+                    self.refresh();
+                }
+            }
+            LoftOp::RemovePull(index) => {
+                if self.lofting.is_empty() && index < self.loft_guides.len() {
+                    self.loft_guides.remove(index);
                     self.loft_remake();
                     self.loft_update();
                     self.refresh();
@@ -1304,6 +1419,27 @@ impl Session {
                 at: p.at + p.by,
                 shape: prism_view::overlay::Shape::Circle,
                 color: fb.loft_preview,
+                size: 4.0,
+            });
+        }
+        // Where the last loft was pulled (orange), and spots to pull it
+        // at (faint); one being moved shows where it goes, above.
+        for (i, p) in &self.lofting.pulls {
+            if self.lofting.pull.is_some_and(|d| d.index == Some(*i)) {
+                continue;
+            }
+            o.marks.push(prism_view::overlay::Mark {
+                at: *p,
+                shape: prism_view::overlay::Shape::Circle,
+                color: fb.loft_pull,
+                size: 5.0,
+            });
+        }
+        for (_, _, p) in &self.lofting.spots {
+            o.marks.push(prism_view::overlay::Mark {
+                at: *p,
+                shape: prism_view::overlay::Shape::Circle,
+                color: fb.loft_spot,
                 size: 4.0,
             });
         }

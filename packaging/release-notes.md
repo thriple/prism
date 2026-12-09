@@ -1,3 +1,7 @@
+**Fixed: three-sided fills with a sharp tip** (like a hull's bottom running to the bow) no longer bend into a Y. They fill as one smooth surface, the curve of the wide end fading out toward the tip.
+
+**New: pull fills into shape, with handles.** Fills of four sides (or three with a tip) can now be dragged into shape like lofts. After a loft or fill, faint orange dots show where to grab it, and each pull you make gets its own orange dot: drag it to move that pull again, or Shift-click it to take it out.
+
 **New: live lofts.** A loft now stays live: move, turn or scale one of its sections and the loft follows, while you drag and when you let go. It shows as "Loft" in the Inspector's features, where Explode or Bake makes it plain geometry.
 
 **New: closed lofts** (Loft window > Closed). A loft through three sections or more can run on from the last back to the first, smooth all the way round, for rings and loops.
