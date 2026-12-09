@@ -171,7 +171,7 @@ pub(super) fn card(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<
                 let tip = if r.fill_sides_apply {
                     "Tangent carries the faces beside the fill's sides smoothly into it; Curvature bends with them too. A side with no face stays free"
                 } else {
-                    "Only shapes a fill of four sides (or three with one sharp tip)"
+                    "Only shapes a fill (a ring of sides)"
                 };
                 muted(ui, "Fill sides");
                 ui.horizontal(|ui| {
@@ -199,7 +199,7 @@ pub(super) fn card(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<
                             r.fill_sides_apply,
                             SoftSlider::new(&mut w, 0.1..=3.0, "Sides weight").step(0.1),
                         )
-                        .on_hover_text("How far the fill carries the faces' direction in")
+                        .on_hover_text("How far the fill carries the faces' direction in (or drag an arrow's tip)")
                         .changed()
                     {
                         ops.push(PanelOp::Loft(LoftOp::Sides(End {

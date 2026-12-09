@@ -1,3 +1,5 @@
+**Fill sides on every fill, with arrows.** Fill sides (Tangent or Curvature) now work on fills of three, five or more sides too. Each held side shows an arrow: drag its tip to set how far the face's direction carries in. Pulling a fill no longer undoes its held sides, and pulling a fill of three, five or more sides keeps it smooth where its parts meet.
+
 **New: fills carry on from the faces beside them** (Loft window > Fill sides). Set a fill's sides to Tangent and it leaves each face beside it smoothly, with no crease along the edge; Curvature bends with the face too. The weight sets how far the face's direction carries in. Works on fills of four sides, or three with a sharp tip.
 
 **New: pull fills of three, five or more sides.** Fills split round a centre point can now be pulled too: drag the dot at the centre (or anywhere on the fill), and every part moves together.

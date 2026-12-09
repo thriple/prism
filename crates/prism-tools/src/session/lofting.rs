@@ -824,12 +824,14 @@ impl Session {
         }
     }
 
-    /// The arrows of the held ends.
+    /// The arrows of the held ends, or of a fill's held sides.
     fn loft_end_arrows(&self) -> Vec<EndArrow> {
         let Some((list, model)) = self.loft_shown_sides() else {
             return Vec::new();
         };
-        sides::end_arrows(model, &list, self.loft_preset, &BTreeSet::new())
+        let mut arrows = sides::end_arrows(model, &list, self.loft_preset, &BTreeSet::new());
+        arrows.extend(sides::fill_arrows(model, &list, self.loft_preset));
+        arrows
     }
 
     /// How many sections the loft shown runs through (0 for a ring).
@@ -873,7 +875,7 @@ impl Session {
         let Some(a) = hit.copied() else {
             return false;
         };
-        let weight = self.loft_preset.ends[a.end].weight.max(1);
+        let weight = self.loft_preset.end(a.end).weight.max(1);
         self.lofting.drag = Some(ArrowDrag {
             end: a.end,
             at: a.at,
@@ -929,9 +931,16 @@ impl Session {
             });
         }
         if let Some(d) = self.lofting.drag.take() {
-            self.loft_set(LoftOp::EndWeight {
-                end: d.end,
-                weight: d.weight,
+            self.loft_set(if d.end == sides::FILL_SIDES {
+                LoftOp::Sides(End {
+                    weight: d.weight,
+                    ..self.loft_preset.sides
+                })
+            } else {
+                LoftOp::EndWeight {
+                    end: d.end,
+                    weight: d.weight,
+                }
             });
         }
     }
@@ -1515,7 +1524,7 @@ impl Session {
         }
         // The held ends' arrows; a dragged one at its new weight.
         for a in &self.lofting.arrows {
-            let set = f64::from(self.loft_preset.ends[a.end].weight.max(1));
+            let set = f64::from(self.loft_preset.end(a.end).weight.max(1));
             let now = match self.lofting.drag {
                 Some(d) if d.end == a.end => f64::from(d.weight),
                 _ => set,

@@ -226,6 +226,11 @@ impl From<PresetRead> for Preset {
 }
 
 impl Preset {
+    /// End `end`: 0 the first, 1 the last, [`FILL_SIDES`] a fill's sides.
+    pub fn end(self, end: usize) -> End {
+        self.ends.get(end).copied().unwrap_or(self.sides)
+    }
+
     /// How far the rows halfway between sections are pulled toward the
     /// straight band (0 for none, less than 0 away from it).
     fn pull(self) -> f64 {
@@ -912,6 +917,7 @@ fn ring_surfaces(
     }
     let ring = round(sides, turned);
     // Which side each edge of the patch lies on: v = 0, u = 1, v = 1, u = 0.
+    // Pulled first, so the rows held at the sides stay as held.
     let (one, on) = if let Some((t, four_sides)) = tipped(&ring) {
         (
             four(&four_sides),
@@ -920,19 +926,81 @@ fn ring_surfaces(
     } else if sides.len() == 4 {
         (four(&ring), [Some(0), Some(1), Some(2), Some(3)])
     } else {
-        return Ok(split_pulled(split(&ring).ok_or(DEGENERATE)?, guides));
+        let mut patches = split_pulled(split(&ring).ok_or(DEGENERATE)?, guides);
+        if preset.sides.kind != EndKind::Free {
+            // Cut alike, so the points the patches share stay shared.
+            patches = patches.into_iter().map(refined).collect::<Result<_, _>>()?;
+        }
+        // Patch i runs along side i (v = 0) and back along side i - 1
+        // (u = 0); its other two edges are inner curves.
+        let n = sides.len();
+        return patches
+            .into_iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let on = [Some(i), None, None, Some((i + n - 1) % n)];
+                held_fill(
+                    model,
+                    p,
+                    sides,
+                    on,
+                    [false, true, true, false],
+                    preset.sides,
+                )
+            })
+            .collect();
     };
-    let one = held_fill(model, one.ok_or(DEGENERATE)?, sides, on, preset.sides)?;
-    Ok(vec![fill_pulled(one, guides)?])
+    let one = fill_pulled(one.ok_or(DEGENERATE)?, guides)?;
+    Ok(vec![held_fill(
+        model,
+        one,
+        sides,
+        on,
+        [false; 4],
+        preset.sides,
+    )?])
 }
 
-/// Whether the sides make a fill of one patch (four sides, or three with
-/// a tip), which [`Preset::sides`] can hold to the faces beside it.
+/// Whether the sides make a fill (a ring), which [`Preset::sides`] can
+/// hold to the faces beside it.
 pub fn fill_sides_apply(model: &Model, sides: &[Side]) -> bool {
-    match shape(sides, model.tol().dist * 10.0) {
-        Shape::Ring { turned } => sides.len() == 4 || tipped(&round(sides, &turned)).is_some(),
-        _ => false,
+    matches!(shape(sides, model.tol().dist * 10.0), Shape::Ring { .. })
+}
+
+/// [`EndArrow::end`] for a fill's held sides.
+pub const FILL_SIDES: usize = 2;
+
+/// The arrows of a fill's held sides: at the middle of each side with a
+/// face beside it, along the face away from it, as long as from there to
+/// the fill's middle times the weight. Empty where the sides are free or
+/// the sides make no fill.
+pub fn fill_arrows(model: &Model, sides: &[Side], preset: Preset) -> Vec<EndArrow> {
+    if preset.sides.kind == EndKind::Free || !fill_sides_apply(model, sides) {
+        return Vec::new();
     }
+    let mids: Vec<DVec3> = sides
+        .iter()
+        .map(|s| {
+            let (lo, hi) = s.curve.domain();
+            s.curve.eval(0.5 * (lo + hi))
+        })
+        .collect();
+    let inside = mids.iter().copied().sum::<DVec3>() / mids.len() as f64;
+    let edge_faces = model.edge_faces();
+    sides
+        .iter()
+        .zip(&mids)
+        .filter_map(|(side, mid)| {
+            let face = beside(model, &edge_faces, side, inside)?;
+            let lead = away(&face, *mid)?;
+            Some(EndArrow {
+                at: *mid,
+                dir: lead * mid.distance(inside) * f64::from(preset.sides.weight) / 10.0,
+                kind: preset.sides.kind,
+                end: FILL_SIDES,
+            })
+        })
+        .collect()
 }
 
 /// `s` cut at `PULL_KNOTS` even steps each way (where not cut already), so
@@ -954,19 +1022,54 @@ fn refined(s: NurbsSurface) -> Result<NurbsSurface, &'static str> {
     Ok(s)
 }
 
-/// A one-patch fill held to the faces beside its sides (`on` says which
+/// A face's surface and its loops' points.
+type FaceHeld = (prism_geom::Surface, Vec<Vec<DVec3>>);
+
+/// The face beside `side` that a fill toward `inside` carries on from: of
+/// those its edges bound, the one leading most into the fill, if any.
+fn beside(
+    model: &Model,
+    edge_faces: &BTreeMap<EdgeId, Vec<FaceId>>,
+    side: &Side,
+    inside: DVec3,
+) -> Option<FaceHeld> {
+    let (lo, hi) = side.curve.domain();
+    let mid = side.curve.eval(0.5 * (lo + hi));
+    let mut found: Vec<FaceId> = side
+        .edges
+        .iter()
+        .flat_map(|e| edge_faces.get(e).cloned().unwrap_or_default())
+        .collect();
+    found.sort();
+    found.dedup();
+    found
+        .into_iter()
+        .filter_map(|f| {
+            let x = model.face(f)?;
+            let held = (x.surface.clone(), model.face_loop_points(x));
+            let lean = away(&held, mid)?.dot(inside - mid);
+            (lean > 0.0).then_some((lean, held))
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, h)| h)
+}
+
+/// A fill's patch held to the faces beside its sides (`on` says which
 /// side each edge of the patch lies on: v = 0, u = 1, v = 1, u = 0): with
 /// Tangent, the two rows of control points nearest each held edge set so
 /// the fill leaves the edge along the face (smooth into it); with
 /// Curvature, the third row too, so it bends as the face bends there.
 /// Within tolerance of exact along the edge, looser right at the corners,
 /// where two held edges ask different things of the same points (they
-/// take the mean). A side with no face beside it is left free.
+/// take the mean). A side with no face beside it is left free. Where an
+/// edge of the patch is `inner` (shared with another patch of a split
+/// fill), the held rows run on to it, so both patches set its points alike.
 fn held_fill(
     model: &Model,
     s: NurbsSurface,
     sides: &[Side],
     on: [Option<usize>; 4],
+    inner: [bool; 4],
     end: End,
 ) -> Result<NurbsSurface, &'static str> {
     if end.kind == EndKind::Free {
@@ -975,32 +1078,9 @@ fn held_fill(
     let edge_faces = model.edge_faces();
     let [(u0, u1), (v0, v1)] = s.domain();
     let centre = s.eval((u0 + u1) / 2.0, (v0 + v1) / 2.0);
-    // The face beside each held edge, the one leading most into the fill.
-    let faces: Vec<Option<(prism_geom::Surface, Vec<Vec<DVec3>>)>> = on
+    let faces: Vec<Option<FaceHeld>> = on
         .iter()
-        .map(|k| {
-            let side = &sides[(*k)?];
-            let mid = side
-                .curve
-                .eval(0.5 * (side.curve.domain().0 + side.curve.domain().1));
-            let mut found: Vec<FaceId> = side
-                .edges
-                .iter()
-                .flat_map(|e| edge_faces.get(e).cloned().unwrap_or_default())
-                .collect();
-            found.sort();
-            found.dedup();
-            found
-                .into_iter()
-                .filter_map(|f| {
-                    let x = model.face(f)?;
-                    let held = (x.surface.clone(), model.face_loop_points(x));
-                    let lean = away(&held, mid)?.dot(centre - mid);
-                    (lean > 0.0).then_some((lean, held))
-                })
-                .max_by(|a, b| a.0.total_cmp(&b.0))
-                .map(|(_, h)| h)
-        })
+        .map(|k| beside(model, &edge_faces, &sides[(*k)?], centre))
         .collect();
     if faces.iter().all(Option::is_none) {
         return Ok(s);
@@ -1051,7 +1131,12 @@ fn held_fill(
             _ => u0,
         };
         let face = (surface.clone(), loops.clone());
-        for a in 1..n_along - 1 {
+        // The edges at either end of this one: u = 0 and u = 1 along v,
+        // v = 0 and v = 1 along u.
+        let (first, last) = if d == 1 { (3, 1) } else { (0, 2) };
+        let from = if inner[first] { 0 } else { 1 };
+        let to = if inner[last] { n_along } else { n_along - 1 };
+        for a in from..to {
             let g = greville(1 - d, a);
             let q = if d == 1 {
                 s.eval(g, edge_t)
@@ -1188,7 +1273,7 @@ fn split_pulled(patches: Vec<NurbsSurface>, guides: &[Guide]) -> Vec<NurbsSurfac
         );
         let spot = s.eval(u, v);
         let moved = |k: f64| -> Vec<NurbsSurface> {
-            patches
+            let bumped: Vec<NurbsSurface> = patches
                 .iter()
                 .map(|s| {
                     let mut t = s.clone();
@@ -1206,16 +1291,78 @@ fn split_pulled(patches: Vec<NurbsSurface>, guides: &[Guide]) -> Vec<NurbsSurfac
                     }
                     t
                 })
-                .collect()
+                .collect();
+            smooth_across(&bumped)
         };
+        // Smoothing is linear in the points, so the spot moves linearly
+        // with `k`: from `rest` by `step` for each unit.
+        let rest = moved(0.0)[g.patch].eval(u, v);
+        let step = moved(1.0)[g.patch].eval(u, v) - rest;
         let want = g.by.length_squared();
-        let got = (moved(1.0)[g.patch].eval(u, v) - spot).dot(g.by);
+        let got = step.dot(g.by);
         if want <= 0.0 || got <= 1e-12 * want {
             continue;
         }
-        patches = moved(want / got);
+        patches = moved((want - (rest - spot).dot(g.by)) / got);
     }
     patches
+}
+
+/// The patches of a split fill made smooth across each inner curve again:
+/// patch `i`'s column next to it (u = 1) and patch `i + 1`'s row next to it
+/// (v = 1) mirror images about it, as [`split`] makes them; a point next to
+/// two inner curves takes the mean.
+fn smooth_across(patches: &[NurbsSurface]) -> Vec<NurbsSurface> {
+    let n = patches.len();
+    let [nu, nv] = patches[0].count();
+    if nu < 4 || nv < 4 || patches.iter().any(|p| p.count() != [nu, nv]) {
+        return patches.to_vec();
+    }
+    let h = |p: usize, i: usize, j: usize| {
+        let w = patches[p].weights()[i * nv + j];
+        (patches[p].control(i, j) * w, w)
+    };
+    let mut sum: BTreeMap<(usize, usize, usize), (DVec3, f64, f64)> = BTreeMap::new();
+    let mut add = |key, x: H| {
+        let e = sum.entry(key).or_insert((DVec3::ZERO, 0.0, 0.0));
+        e.0 += x.0;
+        e.1 += x.1;
+        e.2 += 1.0;
+    };
+    for i in 0..n {
+        let j = (i + 1) % n;
+        for k in 1..nv - 1 {
+            let (s, a, b) = (h(i, nu - 1, k), h(i, nu - 2, k), h(j, k, nv - 2));
+            let d = ((a.0 - b.0) * 0.5, (a.1 - b.1) * 0.5);
+            add((i, nu - 2, k), (s.0 + d.0, s.1 + d.1));
+            add((j, k, nv - 2), (s.0 - d.0, s.1 - d.1));
+        }
+    }
+    let mut points: Vec<Vec<DVec3>> = patches.iter().map(|p| p.points().to_vec()).collect();
+    let mut weights: Vec<Vec<f64>> = patches.iter().map(|p| p.weights().to_vec()).collect();
+    for ((p, i, j), (x, w, k)) in sum {
+        let w = w / k;
+        if w <= 1e-9 {
+            return patches.to_vec();
+        }
+        points[p][i * nv + j] = x / k / w;
+        weights[p][i * nv + j] = w;
+    }
+    patches
+        .iter()
+        .zip(points.into_iter().zip(weights))
+        .map(|(s, (pts, ws))| {
+            NurbsSurface::new(
+                s.degree(),
+                [s.knots()[0].to_vec(), s.knots()[1].to_vec()],
+                [nu, nv],
+                pts,
+                ws,
+                [false, false],
+            )
+            .unwrap_or_else(|| s.clone())
+        })
+        .collect()
 }
 
 /// Spots (the patch, and shares of the way along and across it) a person
@@ -1592,7 +1739,8 @@ pub struct EndArrow {
     pub at: DVec3,
     pub dir: DVec3,
     pub kind: EndKind,
-    /// 0 for the first section, 1 for the last.
+    /// 0 for the first section, 1 for the last, [`FILL_SIDES`] for a
+    /// fill's sides.
     pub end: usize,
 }
 
@@ -2699,6 +2847,78 @@ mod tests {
         );
     }
 
+    /// A five-sided fill (split round a centre point) beside a flat face,
+    /// held Tangent, leaves the face's edge along it in every patch there,
+    /// and its patches still meet; the held side shows an arrow.
+    #[test]
+    fn a_split_fill_held_at_its_sides_carries_on_from_the_face() {
+        let mut m = Model::new();
+        crate::add_rect(&mut m, 0.0, -2.0, 2.0, 0.0, 0.0);
+        let on_face = m
+            .edges()
+            .find(|(_, e)| [e.a, e.b].iter().all(|v| m.vertex(*v).y.abs() < 1e-9))
+            .map(|(id, _)| id)
+            .unwrap();
+        let c = [
+            DVec3::new(2.0, 0.0, 0.0),
+            DVec3::new(2.5, 1.5, 1.0),
+            DVec3::new(1.0, 2.5, 2.0),
+            DVec3::new(-0.5, 1.5, 1.0),
+            DVec3::ZERO,
+        ];
+        let mut edges = vec![vec![on_face]];
+        for i in 0..4 {
+            edges.push(add_segment(&mut m, c[i], c[i + 1]).edges);
+        }
+        let sides: Vec<Side> = edges.iter().map(|e| side(&m, e).unwrap()).collect();
+        let held = |kind| Preset {
+            sides: End {
+                kind,
+                weight: END_WEIGHT,
+            },
+            ..Preset::default()
+        };
+        // The steepest the fill leaves the face's edge, over its patches.
+        let steepest = |p: Preset| {
+            let all = surfaces(&m, &sides, p).unwrap();
+            assert_eq!(all.len(), 5);
+            let mut worst: f64 = 0.0;
+            let mut seen = 0;
+            for s in &all {
+                let [(u0, u1), (v0, v1)] = s.domain();
+                for k in 1..10 {
+                    let t = k as f64 / 10.0;
+                    for (u, v) in [(u0 + (u1 - u0) * t, v0), (u0, v0 + (v1 - v0) * t)] {
+                        let q = s.eval(u, v);
+                        if q.y.abs() < 1e-9 && q.z.abs() < 1e-9 && q.x > 0.1 && q.x < 1.9 {
+                            let n = s.normal(u, v);
+                            let deg = n.angle_between(DVec3::Z).min(n.angle_between(-DVec3::Z));
+                            worst = worst.max(deg.to_degrees());
+                            seen += 1;
+                        }
+                    }
+                }
+            }
+            assert!(seen >= 6, "{seen}");
+            worst
+        };
+        assert!(steepest(Preset::default()) > 20.0);
+        let tangent = steepest(held(EndKind::Tangent));
+        assert!(tangent < 1.0, "{tangent}");
+        let curv = steepest(held(EndKind::Curvature));
+        assert!(curv < 1.0, "{curv}");
+        let (w, faces) = made(&m, &sides, held(EndKind::Tangent)).unwrap();
+        assert!(faces.len() >= 5);
+        assert!(crate::check::problems(&w).is_empty());
+        // One arrow, at the face's edge, along the face away from it.
+        let arrows = fill_arrows(&m, &sides, held(EndKind::Tangent));
+        assert_eq!(arrows.len(), 1);
+        assert_eq!(arrows[0].end, FILL_SIDES);
+        assert!(arrows[0].at.distance(DVec3::new(1.0, 0.0, 0.0)) < 1e-9);
+        assert!(arrows[0].dir.normalize().distance(DVec3::Y) < 1e-9);
+        assert!(fill_arrows(&m, &sides, Preset::default()).is_empty());
+    }
+
     /// A fill split round a centre point is pulled at its centre: the
     /// centre goes there, the patches still meet, the sides stay.
     #[test]
@@ -2733,9 +2953,19 @@ mod tests {
                 // The sides (v = 0 and u = 0) stay on the sphere.
                 assert!(end(a, t, 0.0).distance(end(b, t, 0.0)) < 1e-12);
                 assert!(end(a, 0.0, t).distance(end(b, 0.0, t)) < 1e-12);
-                // Patch k's u = 1 is patch k + 1's v = 1.
+                // Patch k's u = 1 is patch k + 1's v = 1, and they meet
+                // smoothly there.
                 let gap = end(b, 1.0, t).distance(end(next, t, 1.0));
                 assert!(gap < 1e-9, "patches part by {gap}");
+                if t > 0.0 && t < 1.0 {
+                    let normal = |s: &NurbsSurface, u: f64, v: f64| {
+                        let [(u0, u1), (v0, v1)] = s.domain();
+                        s.normal(u0 + (u1 - u0) * u, v0 + (v1 - v0) * v)
+                    };
+                    let (na, nb) = (normal(b, 1.0, t), normal(next, t, 1.0));
+                    let deg = na.angle_between(nb).min(na.angle_between(-nb)).to_degrees();
+                    assert!(deg < 1.0, "a crease of {deg} degrees at {t}");
+                }
             }
             // Its middle moved out too, less than the centre.
             let rise = end(b, 0.5, 0.5).length() - end(a, 0.5, 0.5).length();
@@ -2743,7 +2973,30 @@ mod tests {
         }
         let (w, faces) = made_guided(&m, &sides, Preset::default(), &[pull]).unwrap();
         assert!(!faces.is_empty());
-        assert!(crate::check::problems(&w).is_empty());
+        assert!(crate::check::problems(&w).is_empty()); // Pulled off the middle and sideways: the spot goes there and the
+        // patches still meet without a crease.
+        let side_pull = Guide {
+            u: 0.6,
+            v: 0.4,
+            by: DVec3::new(0.15, -0.1, 0.2),
+            patch: 1,
+        };
+        let pulled = surfaces_guided(&m, &sides, Preset::default(), &[side_pull]).unwrap();
+        let moved = end(&pulled[1], 0.6, 0.4) - end(&plain[1], 0.6, 0.4);
+        assert!(moved.distance(side_pull.by) < 1e-9, "{moved}");
+        let mut worst: f64 = 0.0;
+        for k in 0..3 {
+            let (a, b) = (&pulled[k], &pulled[(k + 1) % 3]);
+            for t in [0.1, 0.3, 0.5, 0.7, 0.9] {
+                let normal = |s: &NurbsSurface, u: f64, v: f64| {
+                    let [(u0, u1), (v0, v1)] = s.domain();
+                    s.normal(u0 + (u1 - u0) * u, v0 + (v1 - v0) * v)
+                };
+                let (na, nb) = (normal(a, 1.0, t), normal(b, t, 1.0));
+                worst = worst.max(na.angle_between(nb).min(na.angle_between(-nb)).to_degrees());
+            }
+        }
+        assert!(worst < 0.01, "a crease of {worst} degrees");
     }
 
     /// Four circles round the Z axis, lofted closed: a ring with no

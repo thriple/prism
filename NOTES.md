@@ -6019,3 +6019,12 @@ The owner found the 89 cases too many and many alike, so step 5's review was mad
 - Not changed: DECISIONS #43.
 - Left: fill sides are not held on a fill split round a centre point (its shared inner rows would have to move alike); no arrows for held fill sides in the view (the window's weight sets them); pulls on split fills are smooth across the inner curves only approximately (the mirror rows move by nearly the same amount).
 - Tests: `sides::tests::a_fill_held_at_its_sides_carries_on_from_the_face_beside_it`, `a_split_fill_is_pulled_at_its_centre`, tools `a_fill_with_tangent_sides_carries_on_from_the_face`, `a_split_fill_is_pulled_by_its_centre_dot`.
+
+## Loft & Sweep Controls: split fills held, fill-side arrows, smooth split pulls (brief 66, 2026-12-09)
+
+- Fill sides on split fills (three even sides, five or more): every patch is held at its ring side(s) by `held_fill`, cut alike first (16 knots each way) so the points the patches share stay shared. The held rows run on to the inner curves' points next to the ring (`inner` edges), which both patches beside them set alike. A one-patch fill and a split fill are now pulled first and held after, so a pull no longer undoes the held rows next to the sides (it did on one-patch fills).
+- Arrows: `sides::fill_arrows` (an arrow at the middle of each held side with a face beside it, along the face away from it, from there toward the fill's middle times the weight; `EndArrow.end == FILL_SIDES`). The tool shows them with the end arrows after a fill is made; dragging a tip sets `Preset.sides.weight` (`Preset::end`).
+- Smooth split pulls: `smooth_across` makes the patches mirror images across each inner curve again after the bump (as `split` does). It is linear in the points, so the spot still moves exactly. An off-centre sideways pull on the sphere's corner: crease 0.13 degrees before, under 0.000001 after.
+- Not changed: DECISIONS #43.
+- Left: the fill-side arrows show once the fill is made, not while its ring is being picked (the tool shows no preview arrows for rings).
+- Tests: `sides::tests::a_split_fill_held_at_its_sides_carries_on_from_the_face`, `a_split_fill_is_pulled_at_its_centre` (now also off-centre), tools `a_fill_with_tangent_sides_carries_on_from_the_face` (now also the arrow).

@@ -7165,7 +7165,8 @@ fn a_fill_is_pulled_by_its_dots() {
 }
 
 /// A fill beside a flat face, set to Tangent sides from the window, leaves
-/// the face's edge along it, changing the last fill in place.
+/// the face's edge along it, changing the last fill in place; its arrow's
+/// tip sets the weight.
 #[test]
 fn a_fill_with_tangent_sides_carries_on_from_the_face() {
     use prism_ops::sides::{End, EndKind};
@@ -7225,6 +7226,29 @@ fn a_fill_with_tangent_sides_carries_on_from_the_face() {
     assert_eq!(d.faces(), faces);
     assert!(slope(&d) < 1.0, "tangent: {}", slope(&d));
     valid(&d);
+    // Its arrow at the face's edge: dragging the tip (a quarter of the way
+    // along) twice as far doubles the weight.
+    let len = DVec3::new(1.0, 0.0, 0.0).distance(DVec3::new(1.0, 0.5, 1.125)) * 0.25;
+    let (a, b) = (
+        d.screen(DVec3::new(1.0, len, 0.0)),
+        d.screen(DVec3::new(1.0, 2.0 * len, 0.0)),
+    );
+    d.send(Input::Move { x: a.x, y: a.y });
+    d.send(Input::Press {
+        button: Button::Left,
+        x: a.x,
+        y: a.y,
+        shift: false,
+        ctrl: false,
+        alt: false,
+    });
+    d.send(Input::Move { x: b.x, y: b.y });
+    d.send(Input::Release {
+        button: Button::Left,
+    });
+    assert_eq!(d.s.loft_panel().unwrap().fill_sides.weight, 20);
+    assert_eq!(d.faces(), faces);
+    assert!(slope(&d) < 1.0, "still tangent: {}", slope(&d));
     // The change is part of the fill's one undo step.
     act(&mut d, "edit.undo");
     assert_eq!(d.faces(), faces - 1);
