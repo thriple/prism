@@ -75,6 +75,8 @@ pub enum LoftOp {
     End { end: usize, kind: EndKind },
     /// End `end`'s weight, in tenths.
     EndWeight { end: usize, weight: u8 },
+    /// How a fill leaves the faces beside its sides, and how strongly.
+    Sides(End),
     /// Where closed section `section` starts, as a share of the way round
     /// its curve (brief 66 part 3).
     Start { section: usize, at: f64 },
@@ -109,6 +111,10 @@ pub struct LoftPanel {
     /// The ends shape the loft: through sections, two of them or in a
     /// smooth style.
     pub ends_apply: bool,
+    /// How a fill leaves the faces beside its sides.
+    pub fill_sides: End,
+    /// Those shape it: a fill of one patch.
+    pub fill_sides_apply: bool,
     /// Spots the last loft was pulled at.
     pub pulls: usize,
     pub rows: usize,
@@ -173,18 +179,19 @@ pub(super) struct Lofting {
     /// The last loft's handles to pull it by: each pull made (its index
     /// and where it is now), and spots it can be pulled at.
     pulls: Vec<(usize, DVec3)>,
-    spots: Vec<(f64, f64, DVec3)>,
+    spots: Vec<(usize, f64, f64, DVec3)>,
 }
 
 /// Each pull made (its index and where it is now), and spots a loft can
 /// be pulled at (shares along and across, and the point).
-type PullHandles = (Vec<(usize, DVec3)>, Vec<(f64, f64, DVec3)>);
+type PullHandles = (Vec<(usize, DVec3)>, Vec<(usize, f64, f64, DVec3)>);
 
 /// A spot on the last loft being dragged.
 #[derive(Clone, Copy, Debug)]
 struct PullDrag {
     at: DVec3,
-    /// The spot as shares of the loft's way along and across.
+    /// The spot: its patch, and shares of the way along and across it.
+    patch: usize,
     u: f64,
     v: f64,
     /// Square to the view where it was grabbed: the drag moves in the
@@ -557,19 +564,28 @@ impl Session {
         let Some((list, model)) = self.loft_shown_sides() else {
             return false;
         };
-        // Only a surface of one patch can be pulled (not a fill split
-        // round a centre point).
         if sides::pull_spots(model, &list, self.loft_preset).is_empty() {
             return false;
         }
-        let Some(surface) = self.loft_pulled_surface() else {
+        // The patch nearest the spot pressed.
+        let Some((patch, (u, v), range)) = self
+            .loft_pulled_surfaces()
+            .iter()
+            .enumerate()
+            .map(|(k, s)| {
+                let range = s.domain();
+                let uv = s.closest(at, range);
+                (k, uv, range, s.eval(uv.0, uv.1).distance(at))
+            })
+            .min_by(|a, b| a.3.total_cmp(&b.3))
+            .map(|(k, uv, range, _)| (k, uv, range))
+        else {
             return false;
         };
-        let range = surface.domain();
-        let (u, v) = surface.closest(at, range);
         let [(u0, u1), (v0, v1)] = range;
         self.lofting.pull = Some(PullDrag {
             at,
+            patch,
             u: (u - u0) / (u1 - u0),
             v: (v - v0) / (v1 - v0),
             normal: d,
@@ -580,12 +596,13 @@ impl Session {
         true
     }
 
-    /// The last loft's surface as it is now, pulls and all (one patch).
-    fn loft_pulled_surface(&self) -> Option<NurbsSurface> {
-        let (list, model) = self.loft_shown_sides()?;
-        let mut all =
-            sides::surfaces_guided(model, &list, self.loft_preset, &self.loft_guides).ok()?;
-        (all.len() == 1).then(|| all.remove(0))
+    /// The last loft's surfaces as they are now, pulls and all.
+    fn loft_pulled_surfaces(&self) -> Vec<NurbsSurface> {
+        let Some((list, model)) = self.loft_shown_sides() else {
+            return Vec::new();
+        };
+        sides::surfaces_guided(model, &list, self.loft_preset, &self.loft_guides)
+            .unwrap_or_default()
     }
 
     /// The last loft's pull handles: where each pull is now, and the spots
@@ -598,18 +615,25 @@ impl Session {
             return (Vec::new(), Vec::new());
         };
         let spots = sides::pull_spots(model, &list, self.loft_preset);
-        let Some(surface) = spots.first().and_then(|_| self.loft_pulled_surface()) else {
+        if spots.is_empty() {
             return (Vec::new(), Vec::new());
+        }
+        let surfaces = self.loft_pulled_surfaces();
+        let at = |k: usize, u: f64, v: f64| {
+            let s = surfaces.get(k)?;
+            let [(u0, u1), (v0, v1)] = s.domain();
+            Some(s.eval(u0 + (u1 - u0) * u, v0 + (v1 - v0) * v))
         };
-        let [(u0, u1), (v0, v1)] = surface.domain();
-        let at = |u: f64, v: f64| surface.eval(u0 + (u1 - u0) * u, v0 + (v1 - v0) * v);
         let pulls = self
             .loft_guides
             .iter()
             .enumerate()
-            .map(|(i, g)| (i, at(g.u, g.v)))
+            .filter_map(|(i, g)| Some((i, at(g.patch, g.u, g.v)?)))
             .collect();
-        let spots = spots.into_iter().map(|(u, v)| (u, v, at(u, v))).collect();
+        let spots = spots
+            .into_iter()
+            .filter_map(|(k, u, v)| Some((k, u, v, at(k, u, v)?)))
+            .collect();
         (pulls, spots)
     }
 
@@ -630,15 +654,19 @@ impl Session {
             };
             self.lofting.pull = Some(PullDrag {
                 at,
+                patch: g.patch,
                 u: g.u,
                 v: g.v,
                 normal: d,
                 by: DVec3::ZERO,
                 index: Some(index),
             });
-        } else if let Some(&(u, v, at)) = self.lofting.spots.iter().find(|(_, _, p)| near(*p)) {
+        } else if let Some(&(patch, u, v, at)) =
+            self.lofting.spots.iter().find(|(_, _, _, p)| near(*p))
+        {
             self.lofting.pull = Some(PullDrag {
                 at,
+                patch,
                 u,
                 v,
                 normal: d,
@@ -814,6 +842,21 @@ impl Session {
         }
     }
 
+    /// Whether the loft shown is a fill of one patch, which can be held
+    /// to the faces beside its sides.
+    fn loft_fill_sides_apply(&self) -> bool {
+        let l = &self.lofting;
+        let edges = if l.is_empty() {
+            self.loft_last.clone()
+        } else {
+            l.valid.then(|| l.ordered.clone())
+        };
+        edges.is_some_and(|e| {
+            self.loft_side_list(&e)
+                .is_ok_and(|list| sides::fill_sides_apply(self.loft_shown_model(), &list))
+        })
+    }
+
     fn loft_ends_apply(&self, p: Preset) -> bool {
         let n = self.loft_sections();
         !p.closed && (n == 2 || (n > 2 && p.style.tensioned()))
@@ -875,6 +918,7 @@ impl Session {
                     u: p.u,
                     v: p.v,
                     by: p.by,
+                    patch: p.patch,
                 }),
             });
         }
@@ -1067,7 +1111,8 @@ impl Session {
         let shapes = p.rows != old.rows
             || ((p.style != old.style || p.tension != old.tension) && self.loft_straight_applies())
             || ((p.ends != old.ends || p.style != old.style)
-                && (self.loft_ends_apply(p) || self.loft_ends_apply(old)));
+                && (self.loft_ends_apply(p) || self.loft_ends_apply(old)))
+            || (p.sides != old.sides && self.loft_fill_sides_apply());
         self.loft_preset = p;
         if !shapes {
             self.loft_update();
@@ -1127,6 +1172,13 @@ impl Session {
                 }
                 self.loft_set_preset(p);
             }
+            LoftOp::Sides(end) => self.loft_set_preset(Preset {
+                sides: End {
+                    kind: end.kind,
+                    weight: end.weight.clamp(1, sides::MAX_END_WEIGHT),
+                },
+                ..self.loft_preset
+            }),
             LoftOp::Start { section, at } => {
                 if let Some(key) = self
                     .loft_shown_edges()
@@ -1281,6 +1333,8 @@ impl Session {
                 closed: self.loft_preset.closed,
                 ends: self.loft_preset.ends,
                 ends_apply: self.loft_ends_apply(self.loft_preset),
+                fill_sides: self.loft_preset.sides,
+                fill_sides_apply: self.loft_fill_sides_apply(),
                 pulls: self.loft_guides.len(),
                 rows: self.loft_preset.rows,
                 can_next: !l.current.is_empty(),
@@ -1435,7 +1489,7 @@ impl Session {
                 size: 5.0,
             });
         }
-        for (_, _, p) in &self.lofting.spots {
+        for (_, _, _, p) in &self.lofting.spots {
             o.marks.push(prism_view::overlay::Mark {
                 at: *p,
                 shape: prism_view::overlay::Shape::Circle,

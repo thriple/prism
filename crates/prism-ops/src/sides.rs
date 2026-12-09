@@ -175,6 +175,14 @@ pub struct Preset {
     /// 66 part 4): a ring of sections. Its ends are not held.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub closed: bool,
+    /// How a fill (a ring of sides) leaves the faces beside its sides:
+    /// Tangent or Curvature continues them across the edge.
+    #[serde(default, skip_serializing_if = "is_free")]
+    pub sides: End,
+}
+
+fn is_free(e: &End) -> bool {
+    *e == End::default()
 }
 
 /// A preset as read: older files say only straight or smooth.
@@ -191,6 +199,8 @@ struct PresetRead {
     ends: [End; 2],
     #[serde(default)]
     closed: bool,
+    #[serde(default)]
+    sides: End,
 }
 
 fn tension() -> u8 {
@@ -210,6 +220,7 @@ impl From<PresetRead> for Preset {
             rows: r.rows,
             ends: r.ends,
             closed: r.closed,
+            sides: r.sides,
         }
     }
 }
@@ -231,6 +242,7 @@ impl Default for Preset {
             rows: 1,
             ends: [End::default(); 2],
             closed: false,
+            sides: End::default(),
         }
     }
 }
@@ -889,23 +901,201 @@ fn tipped(ring: &[Nurbs]) -> Option<(usize, Vec<Nurbs>)> {
 /// The surfaces a ring of sides fills with (one for four sides, or three
 /// with a tip), pulled at `guides` where it is one patch.
 fn ring_surfaces(
+    model: &Model,
     sides: &[Side],
     turned: &[bool],
+    preset: Preset,
     guides: &[Guide],
 ) -> Result<Vec<NurbsSurface>, &'static str> {
     if sides.len() < 3 {
         return Err(RING_OF_TWO);
     }
     let ring = round(sides, turned);
-    let one = if let Some((_, four_sides)) = tipped(&ring) {
-        four(&four_sides)
+    // Which side each edge of the patch lies on: v = 0, u = 1, v = 1, u = 0.
+    let (one, on) = if let Some((t, four_sides)) = tipped(&ring) {
+        (
+            four(&four_sides),
+            [Some((t + 1) % 3), Some((t + 2) % 3), None, Some(t)],
+        )
     } else if sides.len() == 4 {
-        four(&ring)
+        (four(&ring), [Some(0), Some(1), Some(2), Some(3)])
     } else {
-        return split(&ring).ok_or(DEGENERATE);
+        return Ok(split_pulled(split(&ring).ok_or(DEGENERATE)?, guides));
     };
-    let one = one.ok_or(DEGENERATE)?;
+    let one = held_fill(model, one.ok_or(DEGENERATE)?, sides, on, preset.sides)?;
     Ok(vec![fill_pulled(one, guides)?])
+}
+
+/// Whether the sides make a fill of one patch (four sides, or three with
+/// a tip), which [`Preset::sides`] can hold to the faces beside it.
+pub fn fill_sides_apply(model: &Model, sides: &[Side]) -> bool {
+    match shape(sides, model.tol().dist * 10.0) {
+        Shape::Ring { turned } => sides.len() == 4 || tipped(&round(sides, &turned)).is_some(),
+        _ => false,
+    }
+}
+
+/// `s` cut at `PULL_KNOTS` even steps each way (where not cut already), so
+/// rows near its edges can be shaped without moving much else.
+fn refined(s: NurbsSurface) -> Result<NurbsSurface, &'static str> {
+    let mut s = s;
+    for d in 0..2 {
+        let (lo, hi) = s.domain()[d];
+        for k in 1..PULL_KNOTS {
+            let t = lo + (hi - lo) * k as f64 / PULL_KNOTS as f64;
+            if !s.knots()[d]
+                .iter()
+                .any(|x| (x - t).abs() < (hi - lo) * 1e-9)
+            {
+                s = s.insert_knot(d, t).ok_or(DEGENERATE)?;
+            }
+        }
+    }
+    Ok(s)
+}
+
+/// A one-patch fill held to the faces beside its sides (`on` says which
+/// side each edge of the patch lies on: v = 0, u = 1, v = 1, u = 0): with
+/// Tangent, the two rows of control points nearest each held edge set so
+/// the fill leaves the edge along the face (smooth into it); with
+/// Curvature, the third row too, so it bends as the face bends there.
+/// Within tolerance of exact along the edge, looser right at the corners,
+/// where two held edges ask different things of the same points (they
+/// take the mean). A side with no face beside it is left free.
+fn held_fill(
+    model: &Model,
+    s: NurbsSurface,
+    sides: &[Side],
+    on: [Option<usize>; 4],
+    end: End,
+) -> Result<NurbsSurface, &'static str> {
+    if end.kind == EndKind::Free {
+        return Ok(s);
+    }
+    let edge_faces = model.edge_faces();
+    let [(u0, u1), (v0, v1)] = s.domain();
+    let centre = s.eval((u0 + u1) / 2.0, (v0 + v1) / 2.0);
+    // The face beside each held edge, the one leading most into the fill.
+    let faces: Vec<Option<(prism_geom::Surface, Vec<Vec<DVec3>>)>> = on
+        .iter()
+        .map(|k| {
+            let side = &sides[(*k)?];
+            let mid = side
+                .curve
+                .eval(0.5 * (side.curve.domain().0 + side.curve.domain().1));
+            let mut found: Vec<FaceId> = side
+                .edges
+                .iter()
+                .flat_map(|e| edge_faces.get(e).cloned().unwrap_or_default())
+                .collect();
+            found.sort();
+            found.dedup();
+            found
+                .into_iter()
+                .filter_map(|f| {
+                    let x = model.face(f)?;
+                    let held = (x.surface.clone(), model.face_loop_points(x));
+                    let lean = away(&held, mid)?.dot(centre - mid);
+                    (lean > 0.0).then_some((lean, held))
+                })
+                .max_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, h)| h)
+        })
+        .collect();
+    if faces.iter().all(Option::is_none) {
+        return Ok(s);
+    }
+    let s = refined(s)?;
+    let degree = s.degree();
+    let knots = [s.knots()[0].to_vec(), s.knots()[1].to_vec()];
+    let [nu, nv] = s.count();
+    let size = s.eval(u0, v0).distance(s.eval(u1, v1)).max(1e-9);
+    let greville = |d: usize, i: usize| {
+        let p = degree[d];
+        knots[d][i + 1..=i + p].iter().sum::<f64>() / p as f64
+    };
+    // What each point is asked to be (summed, with the weight it takes),
+    // and how many ask.
+    let mut asked: BTreeMap<(usize, usize), (DVec3, f64, f64)> = BTreeMap::new();
+    for (b, face) in faces.iter().enumerate() {
+        let Some((surface, loops)) = face else {
+            continue;
+        };
+        // Across the edge: v for v = 0 and v = 1, u for the others; from
+        // the far end of the knots for u = 1 and v = 1.
+        let d = if b % 2 == 0 { 1 } else { 0 };
+        let from_end = b == 1 || b == 2;
+        let (n_along, n_across) = if d == 1 { (nu, nv) } else { (nv, nu) };
+        let p = degree[d];
+        if n_across < 6 || p < 1 {
+            continue;
+        }
+        let kd: Vec<f64> = if from_end {
+            knots[d].iter().rev().map(|k| -k).collect()
+        } else {
+            knots[d].clone()
+        };
+        let (d1, d2, d3) = (kd[p + 1] - kd[1], kd[p + 2] - kd[2], kd[p + 1] - kd[2]);
+        let cell = |a: usize, depth: usize| {
+            let depth = if from_end {
+                n_across - 1 - depth
+            } else {
+                depth
+            };
+            if d == 1 { (a, depth) } else { (depth, a) }
+        };
+        let edge_t = match b {
+            0 => v0,
+            1 => u1,
+            2 => v1,
+            _ => u0,
+        };
+        let face = (surface.clone(), loops.clone());
+        for a in 1..n_along - 1 {
+            let g = greville(1 - d, a);
+            let q = if d == 1 {
+                s.eval(g, edge_t)
+            } else {
+                s.eval(edge_t, g)
+            };
+            let Some(lead) = away(&face, q) else {
+                continue;
+            };
+            let (c0, c1, c2) = (cell(a, 0), cell(a, 1), cell(a, 2));
+            let (p0, p1) = (s.control(c0.0, c0.1), s.control(c1.0, c1.1));
+            let w0 = s.weights()[c0.0 * nv + c0.1];
+            // As fast across as it ran, times the weight.
+            let speed = p as f64 / d1 * p0.distance(p1) * f64::from(end.weight) / 10.0;
+            let first = lead * speed;
+            let n1 = p0 + first * (d1 / p as f64);
+            let mut ask = |c: (usize, usize), x: DVec3, w: Option<f64>| {
+                let w = w.unwrap_or(s.weights()[c.0 * nv + c.1]);
+                let e = asked.entry(c).or_insert((DVec3::ZERO, 0.0, 0.0));
+                e.0 += x;
+                e.1 += w;
+                e.2 += 1.0;
+            };
+            if end.kind == EndKind::Curvature && p >= 2 && d3 > 0.0 {
+                // The face's bend along `lead`, as fast as the fill runs.
+                let h = size * 1e-3;
+                let bend = (surface.project(q + lead * h) - q - lead * h) * (2.0 / (h * h));
+                let second = bend * speed * speed;
+                let n2 = n1 + (second * (d3 / (p - 1) as f64) + first) * (d2 / p as f64);
+                // Rows 0 to 2 the same weight, so the bend is as set.
+                ask(c1, n1, Some(w0));
+                ask(c2, n2, Some(w0));
+            } else {
+                ask(c1, n1, None);
+            }
+        }
+    }
+    let mut points = s.points().to_vec();
+    let mut weights = s.weights().to_vec();
+    for ((i, j), (x, w, k)) in asked {
+        points[i * nv + j] = x / k;
+        weights[i * nv + j] = w / k;
+    }
+    NurbsSurface::new(degree, knots, [nu, nv], points, weights, [false, false]).ok_or(DEGENERATE)
 }
 
 /// How wide a pull on a fill spreads, a share of the fill each way.
@@ -920,19 +1110,7 @@ fn fill_pulled(s: NurbsSurface, guides: &[Guide]) -> Result<NurbsSurface, &'stat
         return Ok(s);
     }
     // Cut it finer first, so a pull can bend a flat or coarse fill.
-    let mut s = s;
-    for d in 0..2 {
-        let (lo, hi) = s.domain()[d];
-        for k in 1..PULL_KNOTS {
-            let t = lo + (hi - lo) * k as f64 / PULL_KNOTS as f64;
-            if !s.knots()[d]
-                .iter()
-                .any(|x| (x - t).abs() < (hi - lo) * 1e-9)
-            {
-                s = s.insert_knot(d, t).ok_or(DEGENERATE)?;
-            }
-        }
-    }
+    let mut s = refined(s)?;
     let [nu, nv] = s.count();
     let gre = |d: usize, i: usize| {
         let p = s.degree()[d];
@@ -977,21 +1155,86 @@ fn fill_pulled(s: NurbsSurface, guides: &[Guide]) -> Result<NurbsSurface, &'stat
     Ok(s)
 }
 
-/// Spots (shares of the way along and across) a person can pull the
-/// surface the sides make at, for the tool to show as handles: the middle
-/// of a one-patch fill, or the middle of each span between sections of a
-/// loft that passes through them. None where it cannot be pulled.
-pub fn pull_spots(model: &Model, sides: &[Side], preset: Preset) -> Vec<(f64, f64)> {
+/// A fill split round a centre point, pulled at each guide's spot (on
+/// patch `patch`) by its `by`: every patch's control points inside the
+/// ring moved by a smooth bump round the spot in space, scaled so the spot
+/// moves exactly by `by`. A point two patches share moves the same in
+/// both, so they still meet; the ring's sides stay where they are.
+fn split_pulled(patches: Vec<NurbsSurface>, guides: &[Guide]) -> Vec<NurbsSurface> {
+    let mut patches = patches;
+    let mut lo = DVec3::splat(f64::INFINITY);
+    let mut hi = DVec3::splat(f64::NEG_INFINITY);
+    for s in &patches {
+        let [nu, nv] = s.count();
+        for i in 0..nu {
+            for j in 0..nv {
+                lo = lo.min(s.control(i, j));
+                hi = hi.max(s.control(i, j));
+            }
+        }
+    }
+    let reach = lo.distance(hi) * FILL_PULL_WIDTH;
+    if reach <= 0.0 {
+        return patches;
+    }
+    for g in guides {
+        let Some(s) = patches.get(g.patch) else {
+            continue;
+        };
+        let [(u0, u1), (v0, v1)] = s.domain();
+        let (u, v) = (
+            u0 + (u1 - u0) * g.u.clamp(0.0, 1.0),
+            v0 + (v1 - v0) * g.v.clamp(0.0, 1.0),
+        );
+        let spot = s.eval(u, v);
+        let moved = |k: f64| -> Vec<NurbsSurface> {
+            patches
+                .iter()
+                .map(|s| {
+                    let mut t = s.clone();
+                    let [nu, nv] = s.count();
+                    // Row and column 0 lie on the ring's sides.
+                    for i in 1..nu {
+                        for j in 1..nv {
+                            let p = s.control(i, j);
+                            let r = p.distance(spot) / reach;
+                            if r < 1.0 {
+                                let w = 0.5 * (1.0 + (std::f64::consts::PI * r).cos());
+                                t.set_control(i, j, p + g.by * (w * k));
+                            }
+                        }
+                    }
+                    t
+                })
+                .collect()
+        };
+        let want = g.by.length_squared();
+        let got = (moved(1.0)[g.patch].eval(u, v) - spot).dot(g.by);
+        if want <= 0.0 || got <= 1e-12 * want {
+            continue;
+        }
+        patches = moved(want / got);
+    }
+    patches
+}
+
+/// Spots (the patch, and shares of the way along and across it) a person
+/// can pull the surface the sides make at, for the tool to show as
+/// handles: the middle of a one-patch fill, the centre point of a fill
+/// split round one, or the middle of each span between sections of a loft
+/// that passes through them. None where it cannot be pulled.
+pub fn pull_spots(model: &Model, sides: &[Side], preset: Preset) -> Vec<(usize, f64, f64)> {
     match shape(sides, model.tol().dist * 10.0) {
         Shape::Ring { turned } => {
             let ring = round(sides, &turned);
             if tipped(&ring).is_some() {
                 // Toward the base, where the fill is wide.
-                vec![(0.5, 0.35)]
+                vec![(0, 0.5, 0.35)]
             } else if sides.len() == 4 {
-                vec![(0.5, 0.5)]
+                vec![(0, 0.5, 0.5)]
             } else {
-                Vec::new()
+                // Every patch has the centre at (1, 1).
+                vec![(0, 1.0, 1.0)]
             }
         }
         Shape::Sections => {
@@ -1004,7 +1247,7 @@ pub fn pull_spots(model: &Model, sides: &[Side], preset: Preset) -> Vec<(f64, f6
             let [_, (v0, v1)] = surface.domain();
             params
                 .windows(2)
-                .map(|w| (0.5, ((w[0] + w[1]) / 2.0 - v0) / (v1 - v0)))
+                .map(|w| (0, 0.5, ((w[0] + w[1]) / 2.0 - v0) / (v1 - v0)))
                 .collect()
         }
         _ => Vec::new(),
@@ -1402,12 +1645,19 @@ pub fn end_arrows(
 /// A loft pulled by hand (brief 66 part 3): the surface at a spot (shares
 /// of the way along the sections, `u`, and across them, `v`, from 0 to 1)
 /// moved by `by`, and the loft fitted through it. It adds a guide across
-/// the loft there.
+/// the loft there. On a fill split round a centre point, `patch` says
+/// which of its patches the spot is on.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Guide {
     pub u: f64,
     pub v: f64,
     pub by: DVec3,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub patch: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// How wide a pull spreads along the sections, a share of their length
@@ -1632,7 +1882,7 @@ pub fn surfaces_guided(
     guides: &[Guide],
 ) -> Result<Vec<NurbsSurface>, &'static str> {
     match shape(sides, model.tol().dist * 10.0) {
-        Shape::Ring { turned } => ring_surfaces(sides, &turned, guides),
+        Shape::Ring { turned } => ring_surfaces(model, sides, &turned, preset, guides),
         Shape::Sections => Ok(vec![loft_surface(model, sides, preset, guides)?.0]),
         Shape::Few => Err(TOO_FEW),
         Shape::Open { .. } | Shape::Mixed => Err(OPEN),
@@ -1703,7 +1953,7 @@ pub fn made_guided(
     let mut faces = Vec::new();
     match shape(sides, tol10) {
         Shape::Ring { turned } => {
-            let surfs = ring_surfaces(sides, &turned, guides)?;
+            let surfs = ring_surfaces(model, sides, &turned, preset, guides)?;
             let mut ring = round(sides, &turned);
             // Edges of each side, as fractions of the side round the ring.
             let mut side_cuts: Vec<Vec<f64>> = (0..sides.len())
@@ -2314,11 +2564,15 @@ mod tests {
             .map(|i| add_segment(&mut m, c[i], c[(i + 1) % 4]).edges)
             .collect();
         let sides: Vec<Side> = edges.iter().map(|e| side(&m, e).unwrap()).collect();
-        assert_eq!(pull_spots(&m, &sides, Preset::default()), vec![(0.5, 0.5)]);
+        assert_eq!(
+            pull_spots(&m, &sides, Preset::default()),
+            vec![(0, 0.5, 0.5)]
+        );
         let pull = Guide {
             u: 0.5,
             v: 0.5,
             by: DVec3::new(0.0, 0.0, 0.5),
+            patch: 0,
         };
         let s = &surfaces_guided(&m, &sides, Preset::default(), &[pull]).unwrap()[0];
         let [(u0, u1), (v0, v1)] = s.domain();
@@ -2360,7 +2614,136 @@ mod tests {
         // The sphere's corner (three even corners) still splits in three.
         let (m, sides) = octant();
         assert_eq!(surfaces(&m, &sides, Preset::default()).unwrap().len(), 3);
-        assert!(pull_spots(&m, &sides, Preset::default()).is_empty());
+    }
+
+    /// A fill beside a flat face, held Tangent, leaves the face's edge
+    /// along it (the face carries on smoothly); Curvature also starts it
+    /// flat, as the face is; Free leaves at its own slope.
+    #[test]
+    fn a_fill_held_at_its_sides_carries_on_from_the_face_beside_it() {
+        let mut m = Model::new();
+        crate::add_rect(&mut m, 0.0, -2.0, 2.0, 0.0, 0.0);
+        let c = [
+            DVec3::ZERO,
+            DVec3::new(2.0, 0.0, 0.0),
+            DVec3::new(2.0, 1.0, 2.0),
+            DVec3::new(0.0, 1.0, 2.5),
+        ];
+        let on_face = m
+            .edges()
+            .find(|(_, e)| [e.a, e.b].iter().all(|v| m.vertex(*v).y.abs() < 1e-9))
+            .map(|(id, _)| id)
+            .unwrap();
+        let mut edges = vec![vec![on_face]];
+        for i in 1..4 {
+            edges.push(add_segment(&mut m, c[i], c[(i + 1) % 4]).edges);
+        }
+        let sides: Vec<Side> = edges.iter().map(|e| side(&m, e).unwrap()).collect();
+        let held = |kind| Preset {
+            sides: End {
+                kind,
+                weight: END_WEIGHT,
+            },
+            ..Preset::default()
+        };
+        // At shares along the edge on the face: the slope leaving it, and
+        // the bend across it (the second derivative off its plane, over
+        // the first's length squared).
+        let leaving = |p: Preset, t: f64| {
+            let s = &surfaces(&m, &sides, p).unwrap()[0];
+            let [(u0, u1), (v0, v1)] = s.domain();
+            let u = u0 + (u1 - u0) * t;
+            assert!(s.eval(u, v0).y.abs() < 1e-9 && s.eval(u, v0).z.abs() < 1e-9);
+            let h = (v1 - v0) * 1e-4;
+            let (a, b, c) = (s.eval(u, v0), s.eval(u, v0 + h), s.eval(u, v0 + 2.0 * h));
+            let d1 = (b - a) / h;
+            let d2 = (c - b * 2.0 + a) / (h * h);
+            (d1.z / d1.y, d2.z / d1.length_squared())
+        };
+        for t in [0.3, 0.5, 0.7] {
+            let (free, _) = leaving(Preset::default(), t);
+            assert!(free > 1.0, "free rises at its own slope: {free}");
+            let (tangent, _) = leaving(held(EndKind::Tangent), t);
+            assert!(tangent.abs() < 0.01, "tangent at {t}: {tangent}");
+            let (curv, bend) = leaving(held(EndKind::Curvature), t);
+            assert!(curv.abs() < 0.01, "curvature at {t}: {curv}");
+            assert!(bend.abs() < 0.05, "flat like the face at {t}: {bend}");
+        }
+        // The other sides (no face) stay put.
+        let s = &surfaces(&m, &sides, held(EndKind::Curvature)).unwrap()[0];
+        let [(u0, u1), (v0, v1)] = s.domain();
+        for t in [0.0, 0.3, 0.5, 1.0] {
+            let (u, v) = (u0 + (u1 - u0) * t, v0 + (v1 - v0) * t);
+            let far = s.eval(u, v1);
+            assert!((far.y - 1.0).abs() < 1e-9, "{far}");
+            assert!(
+                (far.z - (2.0 + 0.5 * (1.0 - far.x / 2.0))).abs() < 1e-9,
+                "{far}"
+            );
+            for p in [s.eval(u0, v), s.eval(u1, v)] {
+                let x = if p.x < 1.0 { 0.0 } else { 2.0 };
+                assert!(p.x == x && (p.z - p.y * (2.0 + 0.5 * (1.0 - x / 2.0))).abs() < 1e-9);
+            }
+        }
+        let (w, faces) = made(&m, &sides, held(EndKind::Tangent)).unwrap();
+        assert!(!faces.is_empty());
+        assert!(crate::check::problems(&w).is_empty());
+        // It reads back from a file, and a free one writes nothing new.
+        let p = held(EndKind::Curvature);
+        let back: Preset = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(back, p);
+        assert!(
+            !serde_json::to_string(&Preset::default())
+                .unwrap()
+                .contains("sides")
+        );
+    }
+
+    /// A fill split round a centre point is pulled at its centre: the
+    /// centre goes there, the patches still meet, the sides stay.
+    #[test]
+    fn a_split_fill_is_pulled_at_its_centre() {
+        let (m, sides) = octant();
+        assert_eq!(
+            pull_spots(&m, &sides, Preset::default()),
+            vec![(0, 1.0, 1.0)]
+        );
+        let plain = surfaces(&m, &sides, Preset::default()).unwrap();
+        let end = |s: &NurbsSurface, u: f64, v: f64| {
+            let [(u0, u1), (v0, v1)] = s.domain();
+            s.eval(u0 + (u1 - u0) * u, v0 + (v1 - v0) * v)
+        };
+        let centre = end(&plain[0], 1.0, 1.0);
+        let by = centre.normalize() * 0.2;
+        let pull = Guide {
+            u: 1.0,
+            v: 1.0,
+            by,
+            patch: 0,
+        };
+        let pulled = surfaces_guided(&m, &sides, Preset::default(), &[pull]).unwrap();
+        assert_eq!(pulled.len(), 3);
+        for s in &pulled {
+            let c = end(s, 1.0, 1.0);
+            assert!(c.distance(centre + by) < 1e-9, "{c}");
+        }
+        for (k, (a, b)) in plain.iter().zip(&pulled).enumerate() {
+            let next = &pulled[(k + 1) % 3];
+            for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                // The sides (v = 0 and u = 0) stay on the sphere.
+                assert!(end(a, t, 0.0).distance(end(b, t, 0.0)) < 1e-12);
+                assert!(end(a, 0.0, t).distance(end(b, 0.0, t)) < 1e-12);
+                // Patch k's u = 1 is patch k + 1's v = 1.
+                let gap = end(b, 1.0, t).distance(end(next, t, 1.0));
+                assert!(gap < 1e-9, "patches part by {gap}");
+            }
+            // Its middle moved out too, less than the centre.
+            let rise = end(b, 0.5, 0.5).length() - end(a, 0.5, 0.5).length();
+            assert!(rise > 0.0 && rise < 0.2, "{rise}");
+        }
+        let (w, faces) = made_guided(&m, &sides, Preset::default(), &[pull]).unwrap();
+        assert!(!faces.is_empty());
+        assert!(crate::check::problems(&w).is_empty());
     }
 
     /// Four circles round the Z axis, lofted closed: a ring with no
@@ -2414,6 +2797,7 @@ mod tests {
         let b = add_segment(&mut m, DVec3::new(0.0, 3.0, 0.0), DVec3::new(3.0, 3.0, 0.0)).edges;
         let sides = vec![side(&m, &a).unwrap(), side(&m, &b).unwrap()];
         let pull = Guide {
+            patch: 0,
             u: 0.5,
             v: 0.5,
             by: DVec3::new(0.0, 0.0, 1.0),
@@ -2452,6 +2836,7 @@ mod tests {
                 rows: 2,
                 ends: [End::default(); 2],
                 closed: false,
+                sides: End::default(),
             }
         );
         let p: Preset = serde_json::from_str(r#"{"straight":false,"rows":1}"#).unwrap();

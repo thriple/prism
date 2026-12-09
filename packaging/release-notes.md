@@ -1,3 +1,7 @@
+**New: fills carry on from the faces beside them** (Loft window > Fill sides). Set a fill's sides to Tangent and it leaves each face beside it smoothly, with no crease along the edge; Curvature bends with the face too. The weight sets how far the face's direction carries in. Works on fills of four sides, or three with a sharp tip.
+
+**New: pull fills of three, five or more sides.** Fills split round a centre point can now be pulled too: drag the dot at the centre (or anywhere on the fill), and every part moves together.
+
 **Fixed: three-sided fills with a sharp tip** (like a hull's bottom running to the bow) no longer bend into a Y. They fill as one smooth surface, the curve of the wide end fading out toward the tip.
 
 **New: pull fills into shape, with handles.** Fills of four sides (or three with a tip) can now be dragged into shape like lofts. After a loft or fill, faint orange dots show where to grab it, and each pull you make gets its own orange dot: drag it to move that pull again, or Shift-click it to take it out.

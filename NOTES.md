@@ -6011,3 +6011,11 @@ The owner found the 89 cases too many and many alike, so step 5's review was mad
 - Not changed: DECISIONS #43.
 - Left: edge continuity (Tangent/Curvature to the next face) on a fill's sides; pulls on fills split round a centre point.
 - Tests: `sides::tests::a_fill_is_pulled_at_a_spot_and_its_sides_stay`, tools `owner_session_13::a_three_sided_fill_with_a_tip_is_one_patch_to_the_tip`, `a_fill_is_pulled_by_its_dots`.
+
+## Loft & Sweep Controls: fill sides held, pulls on split fills (brief 66, 2026-12-09)
+
+- Fill sides: `Preset.sides: End` (saved only when not Free). `held_fill` holds a one-patch fill (four sides, or three with a tip) to the face beside each side: it cuts the patch at 16 knots each way, then sets the row of control points next to each held edge along the face, square to the edge (`away`), as fast across as the fill ran there times the weight. Curvature also sets the third row from the face's bend (rows 0 to 2 given the same weight, so the second derivative is exactly as set). Exact to the control rows along the edge; at a corner where two held edges ask different things of the same points, they take the mean. A side with no face beside it stays free. The Loft window has "Fill sides" Free/Tangent/Curvature and a weight, enabled for one-patch fills (`sides::fill_sides_apply`).
+- Pulls on split fills: `Guide.patch` (which patch the spot is on; saved only when not 0). `split_pulled` moves every patch's control points except those on the ring by a cosine bump round the spot in space (half the fill's size), scaled so the spot moves exactly; points the patches share move alike, so they still meet. `pull_spots` now gives the patch too, and offers the centre point of a split fill. The tool drags the patch nearest the press.
+- Not changed: DECISIONS #43.
+- Left: fill sides are not held on a fill split round a centre point (its shared inner rows would have to move alike); no arrows for held fill sides in the view (the window's weight sets them); pulls on split fills are smooth across the inner curves only approximately (the mirror rows move by nearly the same amount).
+- Tests: `sides::tests::a_fill_held_at_its_sides_carries_on_from_the_face_beside_it`, `a_split_fill_is_pulled_at_its_centre`, tools `a_fill_with_tangent_sides_carries_on_from_the_face`, `a_split_fill_is_pulled_by_its_centre_dot`.

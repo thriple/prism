@@ -7164,6 +7164,132 @@ fn a_fill_is_pulled_by_its_dots() {
     assert_eq!(d.faces(), 1);
 }
 
+/// A fill beside a flat face, set to Tangent sides from the window, leaves
+/// the face's edge along it, changing the last fill in place.
+#[test]
+fn a_fill_with_tangent_sides_carries_on_from_the_face() {
+    use prism_ops::sides::{End, EndKind};
+    use prism_tools::session::{LOFT, LoftOp};
+    let mut m = prism_topo::Model::new();
+    prism_ops::add_rect(&mut m, 0.0, -2.0, 2.0, 0.0, 0.0);
+    let c = [
+        DVec3::new(2.0, 0.0, 0.0),
+        DVec3::new(2.0, 1.0, 2.0),
+        DVec3::new(0.0, 1.0, 2.5),
+        DVec3::ZERO,
+    ];
+    for i in 0..3 {
+        prism_ops::add_segment(&mut m, c[i], c[i + 1]);
+    }
+    let mut d = Driver::new(Document::with_model(m));
+    d.look(Camera {
+        eye: DVec3::new(1.0, -7.0, 5.0),
+        target: DVec3::new(1.0, 0.0, 1.0),
+    });
+    d.tool(LOFT);
+    let ring = [DVec3::ZERO, c[0], c[1], c[2]];
+    for i in 0..3 {
+        d.click(ring[i].lerp(ring[i + 1], 0.5));
+        key(&mut d, Key::Enter);
+    }
+    d.click(ring[3].lerp(ring[0], 0.5));
+    assert_eq!(d.s.loft_panel().unwrap().sides, vec![1, 1, 1, 1]);
+    let panel = d.s.loft_panel().unwrap();
+    assert!(panel.fill_sides_apply, "{}", d.s.hint());
+    d.s.loft_input(LoftOp::Make);
+    let faces = d.faces();
+    let slope = |d: &Driver| {
+        // The fill's normal just past the middle of the face's edge.
+        let m = d.s.model();
+        let (f, _) = m
+            .faces()
+            .filter(|(_, f)| f.surface.is_curved())
+            .map(|(id, f)| (id, f.surface.distance(DVec3::new(1.0, 0.0, 0.0))))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap();
+        let n = m
+            .face(f)
+            .unwrap()
+            .surface
+            .normal_at(DVec3::new(1.0, 0.0, 0.0));
+        n.angle_between(DVec3::Z)
+            .min(n.angle_between(-DVec3::Z))
+            .to_degrees()
+    };
+    assert!(slope(&d) > 30.0, "free: {}", slope(&d));
+    d.s.loft_input(LoftOp::Sides(End {
+        kind: EndKind::Tangent,
+        weight: 10,
+    }));
+    assert_eq!(d.s.loft_panel().unwrap().fill_sides.kind, EndKind::Tangent);
+    assert_eq!(d.faces(), faces);
+    assert!(slope(&d) < 1.0, "tangent: {}", slope(&d));
+    valid(&d);
+    // The change is part of the fill's one undo step.
+    act(&mut d, "edit.undo");
+    assert_eq!(d.faces(), faces - 1);
+}
+
+/// A five-sided fill (split round a centre point) shows a dot at its
+/// centre, and dragging it pulls every patch there.
+#[test]
+fn a_split_fill_is_pulled_by_its_centre_dot() {
+    use prism_tools::session::LOFT;
+    let c: Vec<DVec3> = (0..5)
+        .map(|k| {
+            let a = std::f64::consts::TAU * k as f64 / 5.0;
+            DVec3::new(a.cos() * 2.0, a.sin() * 2.0, 0.0)
+        })
+        .collect();
+    let mut m = prism_topo::Model::new();
+    for i in 0..5 {
+        prism_ops::add_segment(&mut m, c[i], c[(i + 1) % 5]);
+    }
+    let mut d = Driver::new(Document::with_model(m));
+    d.look(Camera {
+        eye: DVec3::new(0.0, -7.0, 6.0),
+        target: DVec3::ZERO,
+    });
+    d.tool(SELECT);
+    act(&mut d, "edit.selall");
+    d.tool(LOFT);
+    key(&mut d, Key::Enter);
+    let before = d.faces();
+    assert!(before >= 5, "{}", d.s.hint());
+    let spot = d.s.style.feedback.loft_spot;
+    let spots: Vec<DVec3> =
+        d.s.overlay()
+            .marks
+            .iter()
+            .filter(|m| m.color == spot)
+            .map(|m| m.at)
+            .collect();
+    assert_eq!(spots.len(), 1, "the centre's dot");
+    assert!(spots[0].length() < 1e-6, "{spots:?}");
+    let (a, b) = (d.screen(spots[0]), d.screen(spots[0] + DVec3::Z * 0.5));
+    d.send(Input::Move { x: a.x, y: a.y });
+    d.send(Input::Press {
+        button: Button::Left,
+        x: a.x,
+        y: a.y,
+        shift: false,
+        ctrl: false,
+        alt: false,
+    });
+    d.send(Input::Move { x: b.x, y: b.y });
+    d.send(Input::Release {
+        button: Button::Left,
+    });
+    assert_eq!(d.s.loft_panel().unwrap().pulls, 1);
+    let top =
+        d.s.model()
+            .vertices()
+            .map(|(_, p)| p.z)
+            .fold(f64::MIN, f64::max);
+    assert!(top > 0.2, "the centre rose to {top}");
+    valid(&d);
+}
+
 /// Brief 66 part 3: the last loft dragged at a spot is pulled there, and
 /// Clear takes the pull out.
 #[test]
