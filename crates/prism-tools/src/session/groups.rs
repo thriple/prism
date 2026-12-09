@@ -795,7 +795,9 @@ impl Session {
                     prism_doc::Feature::Shell { thickness, .. } => {
                         format!("{} {}", f.name(), self.number.show(*thickness))
                     }
-                    prism_doc::Feature::Boolean { .. } => f.name().to_owned(),
+                    prism_doc::Feature::Boolean { .. } | prism_doc::Feature::Loft { .. } => {
+                        f.name().to_owned()
+                    }
                     prism_doc::Feature::Deform { spec, .. } => {
                         format!("{} {}", f.name(), deform_amount_text(spec))
                     }

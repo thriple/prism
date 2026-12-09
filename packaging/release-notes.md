@@ -1,3 +1,9 @@
+**New: live lofts.** A loft now stays live: move, turn or scale one of its sections and the loft follows, while you drag and when you let go. It shows as "Loft" in the Inspector's features, where Explode or Bake makes it plain geometry.
+
+**New: closed lofts** (Loft window > Closed). A loft through three sections or more can run on from the last back to the first, smooth all the way round, for rings and loops.
+
+**Faster lofts.** Making or remaking a loft with many sections and rows is about four times faster.
+
 **New: shape a loft by hand.** After a loft, drag any spot on it to pull the surface there into shape (Clear in the Loft window takes the pulls out). Closed sections show a blue dot where they start: drag it round the section to untwist (or twist) the loft.
 
 **New: loft end conditions** (Loft window). Set the start and finish of a loft to Free, Tangent or Curvature: a loft from the edge of a face now leaves it smoothly, along the face (and bending with it for Curvature). Each held end shows an arrow in the view; drag its tip, or use the weight slider, to set how far the loft carries that direction.

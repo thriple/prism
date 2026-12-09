@@ -1753,6 +1753,49 @@ impl Assembly {
         true
     }
 
+    /// Loft through `sides` (or fill inside them) as a live feature (brief
+    /// 66 part 4): moving a section runs it again. False, and nothing
+    /// changes, if it does not fit.
+    pub fn loft_live(
+        &mut self,
+        ctx: DefId,
+        sides: &[Vec<EdgeId>],
+        preset: prism_ops::sides::Preset,
+        starts: &[Option<f64>],
+        guides: &[prism_ops::sides::Guide],
+    ) -> bool {
+        let Some(d) = self.def_mut_live(ctx) else {
+            return false;
+        };
+        let refs: Option<Vec<Vec<EdgeRef>>> = sides
+            .iter()
+            .map(|side| side.iter().map(|e| EdgeRef::of(&d.model, *e)).collect())
+            .collect();
+        let Some(refs) = refs else {
+            return false;
+        };
+        let mut stack = d
+            .stack
+            .clone()
+            .unwrap_or_else(|| Stack::new(d.model.clone()));
+        let model = stack.push_on(
+            &d.model,
+            Feature::Loft {
+                sides: refs,
+                preset,
+                starts: starts.to_vec(),
+                guides: guides.to_vec(),
+                broken: false,
+            },
+        );
+        if stack.features.last().is_some_and(Feature::is_broken) {
+            return false;
+        }
+        d.model = model;
+        d.stack = Some(stack);
+        true
+    }
+
     /// Shell or thicken the bodies of `faces`, leaving `open` open, and
     /// keep it live (like a round). False, and nothing changes, if the
     /// kernel refuses.

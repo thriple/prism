@@ -1540,6 +1540,15 @@ impl Command {
             } => {
                 asm.shell_live(ctx, faces, open, *thickness);
             }
+            // A loft stays live: moving a section runs it again.
+            Command::LoftSides {
+                sides,
+                preset,
+                starts,
+                guides,
+            } => {
+                asm.loft_live(ctx, sides, *preset, starts, guides);
+            }
             // A round stays live, in a group and on loose geometry alike.
             Command::RoundEdges {
                 edges,

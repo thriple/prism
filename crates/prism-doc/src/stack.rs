@@ -129,6 +129,21 @@ pub enum Feature {
         #[serde(default)]
         broken: bool,
     },
+    /// A loft through sections, or a fill inside a ring of sides (brief 66
+    /// part 4): it runs again when a section moves, until exploded.
+    Loft {
+        /// Each side's edges, in the order picked.
+        sides: Vec<Vec<EdgeRef>>,
+        preset: prism_ops::sides::Preset,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        starts: Vec<Option<f64>>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        guides: Vec<prism_ops::sides::Guide>,
+        /// Set by the last run: a section is gone, or the loft no longer
+        /// fits through them.
+        #[serde(default)]
+        broken: bool,
+    },
 }
 
 /// What a live boolean does with its tool.
@@ -170,6 +185,7 @@ impl Feature {
                 ..
             } => "Intersect",
             Feature::Deform { spec, .. } => spec.kind.name(),
+            Feature::Loft { .. } => "Loft",
         }
     }
 
@@ -178,7 +194,8 @@ impl Feature {
             Feature::Round { broken, .. }
             | Feature::Shell { broken, .. }
             | Feature::Boolean { broken, .. }
-            | Feature::Deform { broken, .. } => *broken,
+            | Feature::Deform { broken, .. }
+            | Feature::Loft { broken, .. } => *broken,
         }
     }
 
@@ -268,6 +285,29 @@ impl Feature {
                     Err(_) => *broken = true,
                 }
             }
+            Feature::Loft {
+                sides,
+                preset,
+                starts,
+                guides,
+                broken,
+            } => {
+                let found: Option<Vec<Vec<EdgeId>>> = sides
+                    .iter_mut()
+                    .map(|side| resolve_list(m, side, on_base))
+                    .collect();
+                let Some(found) = found else {
+                    *broken = true;
+                    return;
+                };
+                match prism_ops::sides::made_from(m, &found, *preset, starts, guides) {
+                    Ok((t, _)) => {
+                        *m = t;
+                        *broken = false;
+                    }
+                    Err(_) => *broken = true,
+                }
+            }
         }
     }
 }
@@ -308,6 +348,16 @@ fn resolve(m: &Model, refs: &mut [EdgeRef], on_base: bool) -> Option<BTreeSet<Ed
             *r = now;
         }
         out.insert(id);
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// [`resolve`], keeping the order of `refs`.
+fn resolve_list(m: &Model, refs: &mut [EdgeRef], on_base: bool) -> Option<Vec<EdgeId>> {
+    let mut out = Vec::new();
+    for r in refs.iter_mut() {
+        let id = resolve(m, std::slice::from_mut(r), on_base)?.pop_first()?;
+        out.push(id);
     }
     (!out.is_empty()).then_some(out)
 }
@@ -869,7 +919,10 @@ impl Feature {
     pub fn tool_box(&self) -> Option<(DVec3, DVec3)> {
         match self {
             Feature::Boolean { tool, .. } => tool.bbox(),
-            Feature::Round { .. } | Feature::Shell { .. } | Feature::Deform { .. } => None,
+            Feature::Round { .. }
+            | Feature::Shell { .. }
+            | Feature::Deform { .. }
+            | Feature::Loft { .. } => None,
         }
     }
 
@@ -906,21 +959,28 @@ impl Feature {
         match self {
             Feature::Round { size, .. } => Some(*size),
             Feature::Shell { thickness, .. } => Some(*thickness),
-            Feature::Boolean { .. } | Feature::Deform { .. } => None,
+            Feature::Boolean { .. } | Feature::Deform { .. } | Feature::Loft { .. } => None,
         }
     }
 
+    /// The edges a round works on (a loft's sections are not here: it has
+    /// no size to drag across them).
     fn refs(&self) -> &[EdgeRef] {
         match self {
             Feature::Round { edges, .. } => edges,
-            Feature::Boolean { .. } | Feature::Shell { .. } | Feature::Deform { .. } => &[],
+            Feature::Boolean { .. }
+            | Feature::Shell { .. }
+            | Feature::Deform { .. }
+            | Feature::Loft { .. } => &[],
         }
     }
 
-    fn refs_mut(&mut self) -> &mut [EdgeRef] {
+    /// Every edge it points at.
+    fn refs_mut(&mut self) -> Vec<&mut EdgeRef> {
         match self {
-            Feature::Round { edges, .. } => edges,
-            Feature::Boolean { .. } | Feature::Shell { .. } | Feature::Deform { .. } => &mut [],
+            Feature::Round { edges, .. } => edges.iter_mut().collect(),
+            Feature::Loft { sides, .. } => sides.iter_mut().flatten().collect(),
+            Feature::Boolean { .. } | Feature::Shell { .. } | Feature::Deform { .. } => Vec::new(),
         }
     }
 
@@ -928,7 +988,10 @@ impl Feature {
     fn face_refs_mut(&mut self) -> Vec<&mut FaceRef> {
         match self {
             Feature::Shell { faces, open, .. } => faces.iter_mut().chain(open.iter_mut()).collect(),
-            Feature::Round { .. } | Feature::Boolean { .. } | Feature::Deform { .. } => Vec::new(),
+            Feature::Round { .. }
+            | Feature::Boolean { .. }
+            | Feature::Deform { .. }
+            | Feature::Loft { .. } => Vec::new(),
         }
     }
 }

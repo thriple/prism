@@ -6969,6 +6969,129 @@ fn loft_start_dots_dragged_round_a_section() {
     assert_eq!(d.faces(), discs);
 }
 
+/// Brief 66 part 4: a loft through four circles round a ring, closed from
+/// the window, runs back to the first circle and stays live.
+#[test]
+fn a_loft_closed_from_the_window_runs_back_to_the_first() {
+    use prism_tools::session::{LOFT, LoftOp};
+    let tau = std::f64::consts::TAU;
+    let mut m = prism_topo::Model::new();
+    for k in 0..4 {
+        let a = tau * k as f64 / 4.0;
+        let (c, s) = (a.cos(), a.sin());
+        prism_ops::add_arc(
+            &mut m,
+            DVec3::new(2.0 * c, 2.0 * s, 0.0),
+            DVec3::new(-s, c, 0.0),
+            0.5,
+            DVec3::Z,
+            tau,
+        );
+    }
+    let mut d = Driver::new(Document::with_model(m));
+    d.look(Camera {
+        eye: DVec3::new(4.0, -7.0, 6.0),
+        target: DVec3::ZERO,
+    });
+    d.tool(SELECT);
+    act(&mut d, "edit.selall");
+    d.tool(LOFT);
+    d.s.loft_input(LoftOp::Closed(true));
+    assert!(d.s.loft_panel().unwrap().closed);
+    let discs = d.faces();
+    key(&mut d, Key::Enter);
+    assert!(d.faces() > discs, "{}", d.s.hint());
+    // Every loft face meets loft faces all round: no open end.
+    let m = d.s.model();
+    let curved: std::collections::BTreeSet<_> = m
+        .faces()
+        .filter(|(_, f)| f.surface.is_curved())
+        .map(|(id, _)| id)
+        .collect();
+    for (_, fs) in m.edge_faces() {
+        let on = fs.iter().filter(|f| curved.contains(f)).count();
+        assert!(on == 0 || on == 2, "an open edge");
+    }
+    let stack =
+        d.s.document()
+            .assembly()
+            .root()
+            .stack
+            .as_ref()
+            .expect("live");
+    assert!(matches!(
+        &stack.features[0],
+        prism_doc::Feature::Loft { preset, .. } if preset.closed
+    ));
+}
+
+/// Brief 66 part 4: a section dragged with Move takes the live loft with
+/// it while it moves, not only when let go.
+#[test]
+fn a_loft_follows_its_section_during_a_move() {
+    use prism_tools::session::LOFT;
+    let tau = std::f64::consts::TAU;
+    let mut m = prism_topo::Model::new();
+    for z in [0.0, 1.0, 2.0] {
+        prism_ops::add_arc(
+            &mut m,
+            DVec3::new(0.0, 0.0, z),
+            DVec3::Z,
+            1.0,
+            DVec3::X,
+            tau,
+        );
+    }
+    let mut d = Driver::new(Document::with_model(m));
+    d.look(Camera {
+        eye: DVec3::new(5.0, -7.0, 6.0),
+        target: DVec3::new(0.0, 0.0, 1.0),
+    });
+    d.tool(SELECT);
+    act(&mut d, "edit.selall");
+    d.tool(LOFT);
+    key(&mut d, Key::Enter);
+    // Move the middle circle half a metre along red.
+    d.tool(SELECT);
+    d.click(DVec3::new(0.0, -1.0, 1.0));
+    // The whole circle: the loft's seam cut it in two.
+    assert_eq!(d.s.selection().edges.len(), 2);
+    d.tool(MOVE);
+    d.click(DVec3::new(0.0, -1.0, 1.0));
+    d.hover(DVec3::new(0.5, -1.0, 1.0));
+    d.send(Input::Key { key: Key::Right });
+    d.hover(DVec3::new(0.5, -1.0, 1.0));
+    // How far the loft reaches along red at three heights.
+    let reach = |d: &Driver| {
+        [0.5, 1.0, 1.5].map(|z: f64| {
+            d.s.display_scene()
+                .mesh
+                .positions
+                .iter()
+                .filter(|p| (p.z - z).abs() < 0.03)
+                .map(|p| p.x)
+                .fold(f64::MIN, f64::max)
+        })
+    };
+    let preview = reach(&d);
+    assert!(
+        preview[0] > 1.2,
+        "it bends toward the moved circle: {preview:?}"
+    );
+    d.typed("0.5");
+    assert!(
+        d.s.document().assembly().root().stack.is_some(),
+        "still live"
+    );
+    let after = reach(&d);
+    for (a, b) in preview.iter().zip(after) {
+        assert!(
+            (a - b).abs() < 1e-9,
+            "the preview is what letting go makes: {preview:?} {after:?}"
+        );
+    }
+}
+
 /// Brief 66 part 3: the last loft dragged at a spot is pulled there, and
 /// Clear takes the pull out.
 #[test]

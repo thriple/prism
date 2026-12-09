@@ -816,3 +816,90 @@ fn a_live_taper_follows_its_body_and_undoes() {
     let (lo3, hi3) = top_box(model(&d, def));
     assert!(lo3.x.abs() < 1e-9 && (hi3.x - 2.0).abs() < 1e-9);
 }
+
+/// Two circles a metre apart, loose, lofted (brief 66 part 4).
+fn lofted_circles() -> Document {
+    let tau = std::f64::consts::TAU;
+    let mut m = Model::new();
+    prism_ops::add_arc(&mut m, DVec3::ZERO, DVec3::Z, 1.0, DVec3::X, tau);
+    prism_ops::add_arc(
+        &mut m,
+        DVec3::new(0.0, 0.0, 1.0),
+        DVec3::Z,
+        1.0,
+        DVec3::X,
+        tau,
+    );
+    let mut d = Document::with_model(m);
+    let at = |d: &Document, z: f64| -> Vec<EdgeId> {
+        let m = d.model();
+        m.edges()
+            .filter(|(_, e)| (m.vertex(e.a).z - z).abs() < 1e-9)
+            .map(|(id, _)| id)
+            .collect()
+    };
+    let sides = vec![at(&d, 0.0), at(&d, 1.0)];
+    assert!(d.run(Command::LoftSides {
+        sides,
+        preset: prism_ops::sides::Preset::default(),
+        starts: Vec::new(),
+        guides: Vec::new(),
+    }));
+    d
+}
+
+fn top(m: &Model) -> f64 {
+    m.faces()
+        .flat_map(|(_, f)| f.outer.clone())
+        .map(|v| m.vertex(v).z)
+        .fold(f64::MIN, f64::max)
+}
+
+fn top_circle(m: &Model) -> BTreeSet<prism_topo::VertexId> {
+    m.vertices()
+        .filter(|(_, p)| p.z > 0.5)
+        .map(|(v, _)| v)
+        .collect()
+}
+
+#[test]
+fn a_loft_follows_a_section_moved_until_exploded() {
+    let mut d = lofted_circles();
+    let stack = d
+        .assembly()
+        .root()
+        .stack
+        .as_ref()
+        .expect("the loft is live");
+    assert_eq!(stack.features.len(), 1);
+    assert_eq!(stack.features[0].name(), "Loft");
+    let faces = d.model().face_count();
+    // Lift the top circle a metre: the loft runs again up to it.
+    let v = top_circle(d.model());
+    assert!(d.run(Command::Translate {
+        vertices: v,
+        by: DVec3::Z,
+    }));
+    let stack = d.assembly().root().stack.as_ref().expect("still live");
+    assert!(!stack.features[0].is_broken());
+    assert_eq!(d.model().face_count(), faces);
+    let loft_top = d
+        .model()
+        .faces()
+        .filter(|(_, f)| f.surface.is_curved())
+        .flat_map(|(_, f)| f.outer.clone())
+        .map(|v| d.model().vertex(v).z)
+        .fold(f64::MIN, f64::max);
+    assert!((loft_top - 2.0).abs() < 1e-6, "{loft_top}");
+    // Undo puts it back as one step.
+    d.undo();
+    assert!((top(d.model()) - 1.0).abs() < 1e-6);
+    d.redo();
+    // Exploded, it is plain geometry: a move takes the circle away from it.
+    assert!(d.run(Command::ExplodeFeature {
+        def: prism_doc::ROOT,
+        index: 0,
+    }));
+    assert!(d.assembly().root().stack.is_none());
+    assert_eq!(d.model().face_count(), faces);
+}

@@ -185,6 +185,88 @@ impl NurbsSurface {
             [false, false],
         )
     }
+
+    /// A closed loft (Loft & Sweep Controls part 4): the surface through
+    /// `rows` (alike) at `params` (rising, from 0, below 1) and back
+    /// through the first row at 1, cubic across and as smooth at that seam
+    /// as anywhere else. None if it cannot be made.
+    pub fn skin_closed(rows: &[Nurbs], params: &[f64]) -> Option<NurbsSurface> {
+        let n = rows.len();
+        let first = rows.first()?;
+        if n < 2
+            || params.len() != n
+            || params[0] != 0.0
+            || params[n - 1] >= 1.0
+            || params.windows(2).any(|w| w[1] <= w[0])
+            || rows.iter().any(|r| {
+                r.is_periodic() != first.is_periodic()
+                    || r.degree() != first.degree()
+                    || r.knots() != first.knots()
+                    || r.points().len() != first.points().len()
+            })
+        {
+            return None;
+        }
+        let nu = first.points().len();
+        let p = 3;
+        // The knots repeat each turn: knot i is at the params, a whole turn
+        // added for each time round.
+        let (ni, pi) = (n as isize, p as isize);
+        let t = |i: isize| params[i.rem_euclid(ni) as usize] + i.div_euclid(ni) as f64;
+        // An open curve over one turn and `p` spans more each way, so 0 and
+        // 1 are inside it: its control point `c` is the turn's point
+        // `(c - p) mod n`.
+        let count = n + 3 * p;
+        let knots: Vec<f64> = (0..count + p + 1).map(|k| t(k as isize - 2 * pi)).collect();
+        let q = |c: usize| (c as isize - pi).rem_euclid(ni) as usize;
+        // Through row j at its param, in homogeneous coordinates.
+        let mut a = vec![vec![0.0; n]; n];
+        for (j, row) in a.iter_mut().enumerate() {
+            let k = span(p, &knots, count, params[j]);
+            let b = basis(p, &knots, k, params[j]);
+            for (r, v) in b.iter().enumerate().take(p + 1) {
+                row[q(k - p + r)] += v;
+            }
+        }
+        let mut rhs: Vec<Vec<DVec3>> = vec![Vec::with_capacity(n); 2 * nu];
+        for r in rows {
+            for i in 0..nu {
+                rhs[2 * i].push(r.points()[i] * r.weights()[i]);
+                rhs[2 * i + 1].push(DVec3::new(r.weights()[i], 0.0, 0.0));
+            }
+        }
+        let sol = solve_many(a, rhs)?;
+        // Each column across, cut to 0..1 (which clamps it there).
+        let mut cols = Vec::with_capacity(nu);
+        for i in 0..nu {
+            let mut pts = Vec::with_capacity(count);
+            let mut ws = Vec::with_capacity(count);
+            for c in 0..count {
+                let w = sol[2 * i + 1][q(c)].x;
+                if w <= 0.0 {
+                    return None;
+                }
+                pts.push(sol[2 * i][q(c)] / w);
+                ws.push(w);
+            }
+            cols.push(Nurbs::new(p, knots.clone(), pts, ws, false)?.between(0.0, 1.0)?);
+        }
+        let nv = cols[0].points().len();
+        let mut points = Vec::with_capacity(nu * nv);
+        let mut weights = Vec::with_capacity(nu * nv);
+        for c in &cols {
+            points.extend_from_slice(c.points());
+            weights.extend_from_slice(c.weights());
+        }
+        NurbsSurface::new(
+            [first.degree(), p],
+            [first.knots().to_vec(), cols[0].knots().to_vec()],
+            [nu, nv],
+            points,
+            weights,
+            [first.is_periodic(), false],
+        )
+    }
 }
 
 #[cfg(test)]
@@ -273,6 +355,32 @@ mod tests {
             let t = lo + (hi - lo) * k as f64 / 10.0;
             let (dv, _) = across(&s, t, 0.0);
             assert!(dv.normalize().dot(f(t)) > 0.995, "{t}: {dv}");
+        }
+    }
+
+    /// A closed skin passes through every row, comes back to the first,
+    /// and turns as smoothly there as anywhere.
+    #[test]
+    fn a_closed_skin_is_smooth_at_its_seam() {
+        let rows = [row(0.0, 0.0), row(1.0, 1.0), row(0.0, 2.0), row(-1.0, 1.0)];
+        let params = [0.0, 0.2, 0.5, 0.7];
+        let s = NurbsSurface::skin_closed(&rows, &params).unwrap();
+        for (r, v) in rows.iter().zip(params) {
+            for u in [0.0, 0.3, 1.0] {
+                assert!(s.eval(u, v).distance(r.eval(u)) < 1e-9);
+            }
+        }
+        for u in [0.0, 0.5, 1.0] {
+            assert!(s.eval(u, 1.0).distance(rows[0].eval(u)) < 1e-9);
+            let (_, _, d0) = s.eval_d(u, 0.0);
+            let (_, _, d1) = s.eval_d(u, 1.0);
+            assert!(d0.distance(d1) < 1e-6 * d0.length(), "{d0} {d1}");
+            // And the second derivative: across a little way each side.
+            let h = 1e-4;
+            let (_, _, a) = s.eval_d(u, h);
+            let (_, _, b) = s.eval_d(u, 1.0 - h);
+            let (k0, k1) = ((a - d0) / h, (d1 - b) / h);
+            assert!(k0.distance(k1) < 1e-2 * k0.length().max(1.0), "{k0} {k1}");
         }
     }
 }

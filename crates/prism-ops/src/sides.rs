@@ -153,6 +153,8 @@ impl Default for End {
 }
 
 /// Said for an end held on a smooth closed section.
+pub const CLOSED_FEW: &str = "A closed loft needs three sections or more.";
+pub const CLOSED_LOOSE: &str = "A Loose loft does not pass through its sections, so it cannot close back to the first: pick another style.";
 pub const END_CLOSED: &str =
     "An end can only be held on a section with a start point; this closed curve has none yet.";
 
@@ -169,6 +171,10 @@ pub struct Preset {
     pub rows: usize,
     /// The first section's end and the last's.
     pub ends: [End; 2],
+    /// Back from the last section to the first, smooth all round (brief
+    /// 66 part 4): a ring of sections. Its ends are not held.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub closed: bool,
 }
 
 /// A preset as read: older files say only straight or smooth.
@@ -183,6 +189,8 @@ struct PresetRead {
     rows: usize,
     #[serde(default)]
     ends: [End; 2],
+    #[serde(default)]
+    closed: bool,
 }
 
 fn tension() -> u8 {
@@ -201,6 +209,7 @@ impl From<PresetRead> for Preset {
             tension: r.tension.min(100),
             rows: r.rows,
             ends: r.ends,
+            closed: r.closed,
         }
     }
 }
@@ -221,6 +230,7 @@ impl Default for Preset {
             tension: TENSION,
             rows: 1,
             ends: [End::default(); 2],
+            closed: false,
         }
     }
 }
@@ -903,7 +913,8 @@ pub fn with_starts(mut sides: Vec<Side>, starts: &[Option<f64>]) -> Vec<Side> {
 }
 
 /// The loft through the sections, the values across where each section's
-/// row falls, and whether it passes through them all (not Loose).
+/// row falls (a closed loft's first again at the end), and whether it
+/// passes through them all (not Loose).
 fn loft_surface(
     model: &Model,
     sides: &[Side],
@@ -911,7 +922,18 @@ fn loft_surface(
     guides: &[Guide],
 ) -> Result<(NurbsSurface, Vec<f64>, bool), &'static str> {
     let curves = aligned(sides)?;
-    let alike = Nurbs::alike(&curves).ok_or(crate::loft::NOT_ALIKE)?;
+    let mut alike = Nurbs::alike(&curves).ok_or(crate::loft::NOT_ALIKE)?;
+    let closed = preset.closed;
+    if closed {
+        if alike.len() < 3 {
+            return Err(CLOSED_FEW);
+        }
+        if preset.style == Style::Loose {
+            return Err(CLOSED_LOOSE);
+        }
+        // Back to the first: it is the last row too.
+        alike.push(alike[0].clone());
+    }
     let n = alike.len();
     let mut params = vec![0.0];
     for w in alike.windows(2) {
@@ -930,6 +952,11 @@ fn loft_surface(
     }
     let held = holds(model, sides, &alike, preset, total, &BTreeSet::new());
     let skin = |rows: &[Nurbs], at: &[f64]| -> Result<NurbsSurface, &'static str> {
+        if closed {
+            // The last row is the first again.
+            let m = rows.len() - 1;
+            return NurbsSurface::skin_closed(&rows[..m], &at[..m]).ok_or(DEGENERATE);
+        }
         match &held {
             None => prism_kernel::kernel().skin(rows, at),
             Some([a, b]) => {
@@ -940,7 +967,7 @@ fn loft_surface(
         }
     };
     let mut through = true;
-    let surface = if held.is_none() && (preset.style == Style::Straight || n == 2) {
+    let surface = if held.is_none() && (preset.style == Style::Straight || (n == 2 && !closed)) {
         straight_through(&alike, &params)?
     } else if held.is_none() && preset.style == Style::Loose {
         // The sections are the control rows; the rows of faces sit where
@@ -985,7 +1012,8 @@ fn loft_surface(
 /// Whether the ends shape this loft: held ends on a smooth style, or on
 /// two sections whatever the style.
 fn ends_apply(preset: Preset, sections: usize) -> bool {
-    preset.ends.iter().any(|e| e.kind != EndKind::Free)
+    !preset.closed
+        && preset.ends.iter().any(|e| e.kind != EndKind::Free)
         && (sections == 2 || preset.style.tensioned())
 }
 
@@ -1616,7 +1644,7 @@ pub fn made_guided(
                         .iter()
                         .position(|q| (q - v).abs() <= 1e-12)
                         .filter(|k| through || *k == 0 || *k == last)
-                        .map(|k| sides[k].edges.clone())
+                        .map(|k| sides[k % sides.len()].edges.clone())
                         .unwrap_or_default();
                     (*v, on)
                 })
@@ -1628,12 +1656,26 @@ pub fn made_guided(
     }
     // Soft inside: an edge between two new faces that is not a picked side.
     let new: BTreeSet<FaceId> = faces.iter().copied().collect();
+    // Each side's box (a curve lies inside its control points' box), so
+    // most edges are ruled out without looking along the curve.
+    let boxes: Vec<(DVec3, DVec3)> = sides
+        .iter()
+        .map(|s| {
+            let pts = s.curve.points();
+            let lo = pts.iter().fold(DVec3::splat(f64::MAX), |a, p| a.min(*p));
+            let hi = pts.iter().fold(DVec3::splat(f64::MIN), |a, p| a.max(*p));
+            (lo - DVec3::splat(tol10), hi + DVec3::splat(tol10))
+        })
+        .collect();
     let on_picked = |w: &Model, e: EdgeId| {
         picked.contains(&e)
             || w.edge(e).is_some_and(|x| {
                 let (a, b) = (w.vertex(x.a), w.vertex(x.b));
                 let mid = x.curve.point(a, b, 0.5);
-                sides.iter().any(|s| {
+                sides.iter().zip(&boxes).any(|(s, (lo, hi))| {
+                    if mid.cmplt(*lo).any() || mid.cmpgt(*hi).any() {
+                        return false;
+                    }
                     let (lo, hi) = s.curve.domain();
                     s.curve.eval(s.curve.closest(mid, lo, hi)).distance(mid) <= tol10
                 })
@@ -2089,6 +2131,50 @@ mod tests {
         assert!(dots[1].unwrap().distance(DVec3::new(-1.0, 0.0, 2.0)) < 1e-9);
     }
 
+    /// Four circles round the Z axis, lofted closed: a ring with no
+    /// seam, smooth where it comes back to the first.
+    #[test]
+    fn a_closed_loft_comes_back_to_the_first_section_smoothly() {
+        let mut m = Model::new();
+        let tau = std::f64::consts::TAU;
+        let mut sides = Vec::new();
+        for k in 0..4 {
+            let a = tau * k as f64 / 4.0;
+            let (c, sn) = (a.cos(), a.sin());
+            let centre = DVec3::new(2.0 * c, 2.0 * sn, 0.0);
+            let normal = DVec3::new(-sn, c, 0.0);
+            let e = crate::add_arc(&mut m, centre, normal, 0.5, DVec3::Z, tau).edges;
+            sides.push(side(&m, &e).unwrap());
+        }
+        let closed = Preset {
+            closed: true,
+            ..Preset::default()
+        };
+        let s = &surfaces(&m, &sides, closed).unwrap()[0];
+        let [(u0, u1), (v0, v1)] = s.domain();
+        for u in [u0, (u0 + u1) / 2.0] {
+            assert!(s.eval(u, v0).distance(s.eval(u, v1)) < 1e-9);
+            let (_, _, d0) = s.eval_d(u, v0);
+            let (_, _, d1) = s.eval_d(u, v1);
+            assert!(d0.distance(d1) < 1e-6 * d0.length(), "{d0} {d1}");
+        }
+        let (w, faces) = made(&m, &sides, closed).unwrap();
+        assert!(crate::check::problems(&w).is_empty());
+        // Every edge of the ring has a loft face each side.
+        let new: BTreeSet<FaceId> = faces.iter().copied().collect();
+        for (e, fs) in w.edge_faces() {
+            let on = fs.iter().filter(|f| new.contains(f)).count();
+            assert!(on == 0 || on == 2, "edge {e:?} has {on} loft faces");
+        }
+        // Two sections are too few; Loose does not close.
+        assert_eq!(made(&m, &sides[..2], closed).map(|_| ()), Err(CLOSED_FEW));
+        let loose = Preset {
+            style: Style::Loose,
+            ..closed
+        };
+        assert_eq!(made(&m, &sides, loose).map(|_| ()), Err(CLOSED_LOOSE));
+    }
+
     #[test]
     fn a_pulled_spot_moves_there_and_the_sections_stay() {
         let mut m = Model::new();
@@ -2133,6 +2219,7 @@ mod tests {
                 tension: TENSION,
                 rows: 2,
                 ends: [End::default(); 2],
+                closed: false,
             }
         );
         let p: Preset = serde_json::from_str(r#"{"straight":false,"rows":1}"#).unwrap();
@@ -2142,6 +2229,7 @@ mod tests {
                 style: Style::Loose,
                 tension: 80,
                 rows: 3,
+                closed: true,
                 ..Preset::default()
             })
             .unwrap(),

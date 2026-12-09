@@ -179,6 +179,17 @@ pub(super) fn card(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<
                         }
                     });
                 }
+                let mut closed = r.closed;
+                if ui
+                    .add_enabled(
+                        r.style_applies,
+                        SoftToggle::new(&mut closed, "Closed: back to the first section"),
+                    )
+                    .on_hover_text("Run on from the last section back to the first, smooth all round (three sections or more)")
+                    .changed()
+                {
+                    ops.push(PanelOp::Loft(LoftOp::Closed(closed)));
+                }
                 let mut ghosts = r.ghosts;
                 if ui
                     .add(SoftToggle::new(&mut ghosts, "Show other styles as ghosts"))

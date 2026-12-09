@@ -735,7 +735,9 @@ impl Session {
         }
         // A whole body moved or turned rigidly: move what is drawn instead
         // of rebuilding the model (big imported meshes stay smooth).
-        if let Some(scene) = self.rigid_preview() {
+        if !self.moves_part_of_live_body()
+            && let Some(scene) = self.rigid_preview()
+        {
             self.refused = None;
             self.set_preview_scene(Some(scene));
             self.overlay_dirty = true;
@@ -799,13 +801,22 @@ impl Session {
                 ))
             }
             Some(e @ (EditOp::Move { .. } | EditOp::Rotate { .. } | EditOp::Scale { .. })) => {
+                let live = self.live_stack();
                 self.transform_command(e).map(|c| {
                     let mut m = base.clone();
                     let key = c.clone();
                     (
                         Some(key),
                         Box::new(move || {
-                            c.apply(&mut m);
+                            // Live features (a loft through the sections
+                            // moved, brief 66 part 4) run again as it goes.
+                            match live {
+                                Some(stack) => {
+                                    let (_, shown, _) = stack.edit(&m, c.targets(), |x| c.apply(x));
+                                    m = shown;
+                                }
+                                None => c.apply(&mut m),
+                            }
                             Some(m)
                         }) as Job,
                     )
@@ -825,6 +836,22 @@ impl Session {
     /// The preview of a move or rotation that moves whole faces and edges
     /// only, made by moving the drawn scene. None if it changes any face's
     /// shape (then the model is rebuilt), or is a copy.
+    /// Whether the step moves only part of a body with live features:
+    /// then they run again, and what is drawn cannot just be moved.
+    fn moves_part_of_live_body(&self) -> bool {
+        let verts = match &self.edit {
+            Some(EditOp::Move { verts, .. } | EditOp::Rotate { verts, .. }) => verts,
+            _ => return false,
+        };
+        let asm = self.doc.assembly();
+        let def = asm.context_def(&self.ctx).unwrap_or(prism_doc::ROOT);
+        asm.def(def).is_some_and(|d| d.stack.is_some())
+            && self
+                .work_model()
+                .vertices()
+                .any(|(v, _)| !verts.contains(&v))
+    }
+
     fn rigid_preview(&self) -> Option<prism_view::Scene> {
         match &self.edit {
             Some(EditOp::Move {
@@ -879,6 +906,19 @@ impl Session {
     }
 
     /// The command a move, rotation or scale in progress would commit.
+    /// The open body's live features, in the coordinates of the model
+    /// tools work on (the world's, with a group open). None when it has
+    /// none.
+    fn live_stack(&self) -> Option<prism_doc::Stack> {
+        let asm = self.doc.assembly();
+        let def = asm.context_def(&self.ctx).unwrap_or(prism_doc::ROOT);
+        let mut stack = asm.def(def)?.stack.clone()?;
+        if !self.ctx.is_empty() {
+            stack.moved(&self.to_world);
+        }
+        Some(stack)
+    }
+
     pub(super) fn transform_command(&self, e: &EditOp) -> Option<Command> {
         if let Some(c) = self.glue_command(e) {
             return Some(c);

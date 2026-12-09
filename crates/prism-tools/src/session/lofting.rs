@@ -69,6 +69,8 @@ pub enum LoftOp {
     Tension(u8),
     /// Show the other styles as ghosts.
     Ghosts(bool),
+    /// Back from the last section to the first (brief 66 part 4).
+    Closed(bool),
     /// How end `end` (0 the first section, 1 the last) is held.
     End { end: usize, kind: EndKind },
     /// End `end`'s weight, in tenths.
@@ -97,6 +99,8 @@ pub struct LoftPanel {
     /// Style and tension change the loft (three or more sections).
     pub style_applies: bool,
     pub ghosts: bool,
+    /// Back from the last section to the first.
+    pub closed: bool,
     pub ends: [End; 2],
     /// The ends shape the loft: through sections, two of them or in a
     /// smooth style.
@@ -719,7 +723,7 @@ impl Session {
 
     fn loft_ends_apply(&self, p: Preset) -> bool {
         let n = self.loft_sections();
-        n == 2 || (n > 2 && p.style.tensioned())
+        !p.closed && (n == 2 || (n > 2 && p.style.tensioned()))
     }
 
     /// A press on an arrow's tip starts dragging it.
@@ -1004,6 +1008,10 @@ impl Session {
                 style,
                 ..self.loft_preset
             }),
+            LoftOp::Closed(closed) => self.loft_set_preset(Preset {
+                closed,
+                ..self.loft_preset
+            }),
             LoftOp::Tension(t) => self.loft_set_preset(Preset {
                 tension: t.min(100),
                 ..self.loft_preset
@@ -1155,6 +1163,7 @@ impl Session {
                 tension: self.loft_preset.tension,
                 style_applies: self.loft_straight_applies(),
                 ghosts: self.loft_ghosts,
+                closed: self.loft_preset.closed,
                 ends: self.loft_preset.ends,
                 ends_apply: self.loft_ends_apply(self.loft_preset),
                 pulls: self.loft_guides.len(),

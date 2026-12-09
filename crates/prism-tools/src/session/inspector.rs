@@ -456,6 +456,20 @@ impl Session {
                     ));
                 }
             }
+            prism_doc::Feature::Loft { sides, .. } => {
+                let note = if f.is_broken() {
+                    "Broken: a section is gone or the loft no longer fits. Remove it or bake."
+                        .into()
+                } else {
+                    format!("Through {} sections; moving one runs it again", sides.len())
+                };
+                fields.push(field(
+                    &format!("feature.{i}.kind"),
+                    f.name(),
+                    FieldKind::Fixed,
+                    note,
+                ));
+            }
             prism_doc::Feature::Boolean { .. } => {
                 let note = if f.is_broken() {
                     "Broken: the shapes no longer make a solid. Remove it or bake."
@@ -758,7 +772,9 @@ impl Session {
             Command::SetFeatureSize { size, .. } => match f {
                 prism_doc::Feature::Round { size: s, .. } => *s = *size,
                 prism_doc::Feature::Shell { thickness, .. } => *thickness = *size,
-                prism_doc::Feature::Boolean { .. } | prism_doc::Feature::Deform { .. } => {
+                prism_doc::Feature::Boolean { .. }
+                | prism_doc::Feature::Deform { .. }
+                | prism_doc::Feature::Loft { .. } => {
                     return None;
                 }
             },

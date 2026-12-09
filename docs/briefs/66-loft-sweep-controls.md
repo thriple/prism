@@ -1,6 +1,6 @@
 # Brief 66: Loft & Sweep Controls
 
-Status: **parts 1 to 3 built** (2026-12-08, NOTES; rails and a spine moved to part 5); parts 4 to 6 not started. Owner: "continue to Loft & Sweep Controls" (2026-12-08).
+Status: **parts 1 to 4 built** (2026-12-08 and 09, NOTES; rails and a spine moved to part 5); parts 5 and 6 not started. Owner: "continue to Loft & Sweep Controls" (2026-12-08).
 
 Scope: the PLAN row "Loft & Sweep Controls", `docs/feature-map.md` rows B and C (loft styles, end conditions, guide curves, rails, start points, live loft, Sweep twist and scale, caps, closing chains, cusps).
 
