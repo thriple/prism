@@ -3,7 +3,7 @@
 //! active.
 
 use egui::{RichText, Ui};
-use prism_ops::sides::{End, EndKind, Style};
+use prism_ops::sides::{End, EndKind, Steer, Style};
 use prism_tools::session::LoftOp;
 use prism_ui::theme::{color, size};
 use prism_ui::widgets::{SideCard, SoftButton, SoftSlider, SoftToggle};
@@ -221,6 +221,19 @@ pub(super) fn card(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<
                         }
                     });
                 }
+                muted(ui, "Steer with the last curve picked");
+                ui.horizontal(|ui| {
+                    for steer in Steer::ALL {
+                        if ui
+                            .add(SoftButton::new(steer.label()).small().selected(r.steer == steer))
+                            .on_hover_text(steer.tip())
+                            .clicked()
+                        {
+                            ops.push(PanelOp::Loft(LoftOp::Steer(steer)));
+                        }
+                    }
+                });
+                ui.add_space(size::MENU_PAD);
                 let mut closed = r.closed;
                 if ui
                     .add_enabled(

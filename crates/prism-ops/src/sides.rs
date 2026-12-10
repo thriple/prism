@@ -20,7 +20,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use prism_geom::{Curve, Nurbs, NurbsSurface, SkinEnd};
-use prism_math::{DVec3, newell};
+use prism_math::{DAffine3, DQuat, DVec3, newell};
 use prism_topo::{EdgeId, FaceId, Model, VertexId};
 
 use crate::loft::{DEGENERATE, middle};
@@ -98,6 +98,63 @@ impl Style {
     /// Whether tension shapes it.
     pub fn tensioned(self) -> bool {
         matches!(self, Style::Normal | Style::Tight | Style::Uniform)
+    }
+}
+
+/// What steers a loft between its sections (brief 66 part 5): the last
+/// side picked, when not `None`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Steer {
+    /// Nothing: the loft runs as it is fitted.
+    #[default]
+    None,
+    /// A curve touching every section that the loft passes along: the
+    /// rows between sections are carried so they meet it.
+    Rail,
+    /// A curve the rows between sections stand square to (a centreline).
+    Spine,
+}
+
+impl Steer {
+    pub const ALL: [Steer; 3] = [Steer::None, Steer::Rail, Steer::Spine];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Steer::None => "None",
+            Steer::Rail => "Rail",
+            Steer::Spine => "Spine",
+        }
+    }
+
+    pub fn tip(self) -> &'static str {
+        match self {
+            Steer::None => "Nothing steers the loft",
+            Steer::Rail => "The last curve picked is a rail: the loft runs along it",
+            Steer::Spine => {
+                "The last curve picked is a spine: the loft stands square to it between sections"
+            }
+        }
+    }
+}
+
+fn is_unsteered(s: &Steer) -> bool {
+    *s == Steer::None
+}
+
+pub const STEER_FEW: &str = "Pick two sections or more, then the rail or spine last.";
+pub const STEER_FILL: &str = "A rail or spine steers a loft through sections, not a fill.";
+pub const STEER_STYLE: &str = "A Loose or Straight loft is not steered: pick another style.";
+pub const STEER_CLOSED: &str = "A closed loft cannot be steered yet.";
+pub const RAIL_OFF: &str = "The rail must touch every section.";
+pub const RAIL_ORDER: &str = "The rail must run from the first section to the last, in order.";
+pub const SPINE_FLAT: &str = "A row of the loft has no plane to stand square to the spine.";
+
+/// The sections, and the side that steers them (the last picked) when
+/// `preset` says one does.
+pub fn steered(sides: &[Side], preset: Preset) -> (&[Side], Option<&Side>) {
+    match sides.split_last() {
+        Some((last, rest)) if preset.steer != Steer::None => (rest, Some(last)),
+        _ => (sides, None),
     }
 }
 
@@ -179,6 +236,9 @@ pub struct Preset {
     /// Tangent or Curvature continues them across the edge.
     #[serde(default, skip_serializing_if = "is_free")]
     pub sides: End,
+    /// The last side steers the loft (brief 66 part 5).
+    #[serde(default, skip_serializing_if = "is_unsteered")]
+    pub steer: Steer,
 }
 
 fn is_free(e: &End) -> bool {
@@ -201,6 +261,8 @@ struct PresetRead {
     closed: bool,
     #[serde(default)]
     sides: End,
+    #[serde(default)]
+    steer: Steer,
 }
 
 fn tension() -> u8 {
@@ -221,6 +283,7 @@ impl From<PresetRead> for Preset {
             ends: r.ends,
             closed: r.closed,
             sides: r.sides,
+            steer: r.steer,
         }
     }
 }
@@ -248,6 +311,7 @@ impl Default for Preset {
             ends: [End::default(); 2],
             closed: false,
             sides: End::default(),
+            steer: Steer::None,
         }
     }
 }
@@ -975,6 +1039,9 @@ pub const FILL_SIDES: usize = 2;
 /// the fill's middle times the weight. Empty where the sides are free or
 /// the sides make no fill.
 pub fn fill_arrows(model: &Model, sides: &[Side], preset: Preset) -> Vec<EndArrow> {
+    if preset.steer != Steer::None {
+        return Vec::new();
+    }
     if preset.sides.kind == EndKind::Free || !fill_sides_apply(model, sides) {
         return Vec::new();
     }
@@ -1370,8 +1437,10 @@ fn smooth_across(patches: &[NurbsSurface]) -> Vec<NurbsSurface> {
 /// handles: the middle of a one-patch fill, the centre point of a fill
 /// split round one, or the middle of each span between sections of a loft
 /// that passes through them. None where it cannot be pulled.
-pub fn pull_spots(model: &Model, sides: &[Side], preset: Preset) -> Vec<(usize, f64, f64)> {
+pub fn pull_spots(model: &Model, all: &[Side], preset: Preset) -> Vec<(usize, f64, f64)> {
+    let (sides, steer) = steered(all, preset);
     match shape(sides, model.tol().dist * 10.0) {
+        Shape::Ring { .. } if steer.is_some() => Vec::new(),
         Shape::Ring { turned } => {
             let ring = round(sides, &turned);
             if tipped(&ring).is_some() {
@@ -1385,7 +1454,7 @@ pub fn pull_spots(model: &Model, sides: &[Side], preset: Preset) -> Vec<(usize, 
             }
         }
         Shape::Sections => {
-            let Ok((surface, params, through)) = loft_surface(model, sides, preset, &[]) else {
+            let Ok((surface, params, through)) = loft_surface(model, all, preset, &[]) else {
                 return Vec::new();
             };
             if !through || (preset.style == Style::Straight && params.len() > 2) {
@@ -1468,6 +1537,7 @@ fn loft_surface(
     preset: Preset,
     guides: &[Guide],
 ) -> Result<(NurbsSurface, Vec<f64>, bool), &'static str> {
+    let (sides, steer) = steered(sides, preset);
     let curves = aligned(sides)?;
     let mut alike = Nurbs::alike(&curves).ok_or(crate::loft::NOT_ALIKE)?;
     let closed = preset.closed;
@@ -1513,6 +1583,15 @@ fn loft_surface(
             }
         }
     };
+    if steer.is_some() {
+        if closed {
+            return Err(STEER_CLOSED);
+        }
+        // Through two sections the style does not shape a loft.
+        if n > 2 && matches!(preset.style, Style::Loose | Style::Straight) {
+            return Err(STEER_STYLE);
+        }
+    }
     let mut through = true;
     let surface = if held.is_none() && (preset.style == Style::Straight || (n == 2 && !closed)) {
         straight_through(&alike, &params)?
@@ -1539,14 +1618,30 @@ fn loft_surface(
             pulled(&alike, &params, &smooth, pull, &skin)?
         }
     };
+    // Steered by a rail or spine: rows between the sections carried to
+    // it, and the loft fitted through them with the sections (no tension:
+    // the rows set the shape between sections).
+    let (base, base_at, surface) = match steer {
+        Some(side) => {
+            let tol = model.tol().dist * 10.0;
+            let (rows, at) = steer_rows(&surface, &alike, &params, preset.steer, &side.curve, tol)?;
+            let fitted = skin(&rows, &at)?;
+            (rows, at, fitted)
+        }
+        None => (alike.clone(), params.clone(), surface),
+    };
     // Guides pulled in by hand: rows of the surface as it is, moved, and
     // fitted through with the sections.
     let surface = if guides.is_empty() || !through || (preset.style == Style::Straight && n > 2) {
         surface
     } else {
-        let (rows, at) = guide_rows(&surface, &alike, &params, guides)?;
+        let (rows, at) = guide_rows(&surface, &base, &base_at, guides)?;
         let smooth = skin(&rows, &at)?;
-        let pull = if n == 2 { 0.0 } else { preset.pull() };
+        let pull = if n == 2 || steer.is_some() {
+            0.0
+        } else {
+            preset.pull()
+        };
         if pull == 0.0 {
             smooth
         } else {
@@ -1554,6 +1649,129 @@ fn loft_surface(
         }
     };
     Ok((surface, params, through))
+}
+
+/// Rows across a loft between each pair of sections, steered.
+const STEER_ROWS: usize = 6;
+
+/// The rows a steered loft is fitted through, and where across: the
+/// sections, and between each pair [`STEER_ROWS`] − 1 rows of `surface`
+/// moved. A rail: each row is carried (moved without turning) so the point
+/// on it, in proportion between where the rail meets the two sections,
+/// lies on the rail at the place in proportion between. A spine: each row
+/// is turned about its middle to stand square to the spine at the point
+/// nearest that middle.
+fn steer_rows(
+    surface: &NurbsSurface,
+    alike: &[Nurbs],
+    params: &[f64],
+    kind: Steer,
+    c: &Nurbs,
+    tol: f64,
+) -> Result<(Vec<Nurbs>, Vec<f64>), &'static str> {
+    let [(_, _), (v0, v1)] = surface.domain();
+    let (lo, hi) = c.domain();
+    let mut rows: Vec<Nurbs> = Vec::new();
+    let mut at: Vec<f64> = Vec::new();
+    // Where the rail meets each section: on the rail, and on the section.
+    let mut meets: Vec<(f64, f64)> = Vec::new();
+    if kind == Steer::Rail {
+        for row in alike {
+            let (r0, r1) = row.domain();
+            let mut t = c.closest(middle(row), lo, hi);
+            let mut u = row.closest(c.eval(t), r0, r1);
+            for _ in 0..8 {
+                t = c.closest(row.eval(u), lo, hi);
+                u = row.closest(c.eval(t), r0, r1);
+            }
+            if c.eval(t).distance(row.eval(u)) > tol {
+                return Err(RAIL_OFF);
+            }
+            meets.push((t, u));
+        }
+        let up = meets.windows(2).all(|w| w[1].0 > w[0].0);
+        let down = meets.windows(2).all(|w| w[1].0 < w[0].0);
+        if !up && !down {
+            return Err(RAIL_ORDER);
+        }
+    }
+    for j in 0..alike.len() {
+        rows.push(alike[j].clone());
+        at.push(params[j]);
+        if j + 1 == alike.len() {
+            break;
+        }
+        for k in 1..STEER_ROWS {
+            let f = k as f64 / STEER_ROWS as f64;
+            let v = params[j] + (params[j + 1] - params[j]) * f;
+            let row = surface.iso(0, v0 + (v1 - v0) * v).ok_or(DEGENERATE)?;
+            let moved = match kind {
+                Steer::Rail => {
+                    let ((ta, ua), (tb, mut ub)) = (meets[j], meets[j + 1]);
+                    let (r0, r1) = row.domain();
+                    // Round the shorter way on a closed row.
+                    if row.is_closed() {
+                        let period = r1 - r0;
+                        if ub - ua > period / 2.0 {
+                            ub -= period;
+                        } else if ua - ub > period / 2.0 {
+                            ub += period;
+                        }
+                    }
+                    let mut u = ua + (ub - ua) * f;
+                    if row.is_closed() {
+                        u = r0 + (u - r0).rem_euclid(r1 - r0);
+                    }
+                    let by = c.eval(ta + (tb - ta) * f) - row.eval(u);
+                    row.transformed(&DAffine3::from_translation(by))
+                }
+                Steer::Spine => {
+                    let mid = middle(&row);
+                    let n = row_normal(&row, surface, v0 + (v1 - v0) * v).ok_or(SPINE_FLAT)?;
+                    let t = c
+                        .eval_d(c.closest(mid, lo, hi))
+                        .1
+                        .try_normalize()
+                        .ok_or(DEGENERATE)?;
+                    let t = if t.dot(n) < 0.0 { -t } else { t };
+                    let turn = DQuat::from_rotation_arc(n, t);
+                    row.transformed(
+                        &(DAffine3::from_translation(mid)
+                            * DAffine3::from_quat(turn)
+                            * DAffine3::from_translation(-mid)),
+                    )
+                }
+                Steer::None => row,
+            };
+            rows.push(moved);
+            at.push(v);
+        }
+    }
+    let rows = Nurbs::alike(&rows).ok_or(crate::loft::NOT_ALIKE)?;
+    Ok((rows, at))
+}
+
+/// The direction a row of a loft faces: square to its plane (Newell's
+/// sum over points along it) where it is closed or bends, else the way
+/// the loft runs there, square to the row.
+fn row_normal(row: &Nurbs, surface: &NurbsSurface, v: f64) -> Option<DVec3> {
+    let (r0, r1) = row.domain();
+    let pts: Vec<DVec3> = (0..=32)
+        .map(|k| row.eval(r0 + (r1 - r0) * k as f64 / 32.0))
+        .collect();
+    let n = newell(&pts);
+    let span = pts[0].distance(pts[16]).max(pts[0].distance(pts[32]));
+    // How the loft runs at the row's middle, square to its chord.
+    let [(u0, u1), _] = surface.domain();
+    let along = surface.eval_d(0.5 * (u0 + u1), v).2;
+    let chord = (pts[32] - pts[0]).normalize_or_zero();
+    let run = (along - chord * along.dot(chord)).try_normalize()?;
+    if n.length() > span * span * 1e-3 {
+        let n = n.normalize();
+        Some(if n.dot(run) < 0.0 { -n } else { n })
+    } else {
+        Some(run)
+    }
 }
 
 /// Whether the ends shape this loft: held ends on a smooth style, or on
@@ -1753,6 +1971,7 @@ pub fn end_arrows(
     preset: Preset,
     exclude: &BTreeSet<FaceId>,
 ) -> Vec<EndArrow> {
+    let sides = steered(sides, preset).0;
     if sides.len() < 2 || shape(sides, model.tol().dist * 10.0) != Shape::Sections {
         return Vec::new();
     }
@@ -2029,9 +2248,13 @@ pub fn surfaces_guided(
     preset: Preset,
     guides: &[Guide],
 ) -> Result<Vec<NurbsSurface>, &'static str> {
+    let all = sides;
+    let (sides, steer) = steered(all, preset);
     match shape(sides, model.tol().dist * 10.0) {
+        Shape::Ring { .. } if steer.is_some() => Err(STEER_FILL),
+        Shape::Few if steer.is_some() => Err(STEER_FEW),
         Shape::Ring { turned } => ring_surfaces(model, sides, &turned, preset, guides),
-        Shape::Sections => Ok(vec![loft_surface(model, sides, preset, guides)?.0]),
+        Shape::Sections => Ok(vec![loft_surface(model, all, preset, guides)?.0]),
         Shape::Few => Err(TOO_FEW),
         Shape::Open { .. } | Shape::Mixed => Err(OPEN),
     }
@@ -2096,10 +2319,14 @@ pub fn made_guided(
     guides: &[Guide],
 ) -> Result<(Model, Vec<FaceId>), &'static str> {
     let tol10 = model.tol().dist * 10.0;
+    let all = sides;
+    let (sides, steer) = steered(all, preset);
     let picked: BTreeSet<EdgeId> = sides.iter().flat_map(|s| s.edges.clone()).collect();
     let mut w = model.clone();
     let mut faces = Vec::new();
     match shape(sides, tol10) {
+        Shape::Ring { .. } if steer.is_some() => return Err(STEER_FILL),
+        Shape::Few if steer.is_some() => return Err(STEER_FEW),
         Shape::Ring { turned } => {
             let surfs = ring_surfaces(model, sides, &turned, preset, guides)?;
             let mut ring = round(sides, &turned);
@@ -2187,7 +2414,7 @@ pub fn made_guided(
             }
         }
         Shape::Sections => {
-            let (surface, params, through) = loft_surface(model, sides, preset, guides)?;
+            let (surface, params, through) = loft_surface(model, all, preset, guides)?;
             let last = params.len() - 1;
             let mut vs = Vec::new();
             for k in 0..params.len() {
@@ -3078,6 +3305,126 @@ mod tests {
         assert_eq!(back, pull);
     }
 
+    /// Two level circles of radius 1, the second at `(x, 0, z)`, and a
+    /// curve through `pts` as the last side.
+    fn two_circles_and(x: f64, z: f64, pts: &[DVec3]) -> (Model, Vec<Side>) {
+        let mut m = Model::new();
+        let tau = std::f64::consts::TAU;
+        let mut sides = Vec::new();
+        for c in [DVec3::ZERO, DVec3::new(x, 0.0, z)] {
+            let e = crate::add_arc(&mut m, c, DVec3::Z, 1.0, DVec3::X, tau).edges;
+            sides.push(side(&m, &e).unwrap());
+        }
+        let curve = Nurbs::open(pts, 3).unwrap();
+        let e = crate::add_spline(&mut m, &curve).edges;
+        sides.push(side(&m, &e).unwrap());
+        (m, sides)
+    }
+
+    fn row_at(s: &NurbsSurface, v: f64) -> Vec<DVec3> {
+        let [(u0, u1), (v0, v1)] = s.domain();
+        (0..64)
+            .map(|k| s.eval(u0 + (u1 - u0) * k as f64 / 64.0, v0 + (v1 - v0) * v))
+            .collect()
+    }
+
+    #[test]
+    fn a_rail_carries_the_loft_along_it() {
+        let rail = [
+            DVec3::new(1.0, 0.0, 0.0),
+            DVec3::new(2.5, 0.0, 1.5),
+            DVec3::new(2.5, 0.0, 2.5),
+            DVec3::new(1.0, 0.0, 4.0),
+        ];
+        let (m, sides) = two_circles_and(0.0, 4.0, &rail);
+        let railed = Preset {
+            steer: Steer::Rail,
+            ..Preset::default()
+        };
+        let s = &surfaces(&m, &sides, railed).unwrap()[0];
+        let curve = &sides[2].curve;
+        let (lo, hi) = curve.domain();
+        // Halfway, a row passes through the rail's middle, and the sections
+        // stay as drawn.
+        let on = curve.eval((lo + hi) / 2.0);
+        let near = row_at(s, 0.5)
+            .iter()
+            .map(|p| p.distance(on))
+            .fold(f64::MAX, f64::min);
+        assert!(near < 0.01, "{near}");
+        for p in row_at(s, 0.0) {
+            assert!((p.truncate().length() - 1.0).abs() < 1e-9 && p.z.abs() < 1e-9);
+        }
+        // Not steered, it stays a straight tube there.
+        let plain = &surfaces(&m, &sides[..2], Preset::default()).unwrap()[0];
+        let near = row_at(plain, 0.5)
+            .iter()
+            .map(|p| p.distance(on))
+            .fold(f64::MAX, f64::min);
+        assert!(near > 0.5);
+        let (w, faces) = made(&m, &sides, railed).unwrap();
+        assert!(!faces.is_empty());
+        assert!(crate::check::problems(&w).is_empty());
+        for e in &sides[2].edges {
+            assert!(w.edge(*e).is_some(), "the rail stays");
+        }
+        // A rail that misses a section, and one on a fill, are refused.
+        let off: Vec<DVec3> = rail
+            .iter()
+            .map(|p| *p + DVec3::new(0.5, 0.0, 0.0))
+            .collect();
+        let (m, sides) = two_circles_and(0.0, 4.0, &off);
+        assert_eq!(surfaces(&m, &sides, railed).err(), Some(RAIL_OFF));
+        let (mut m, mut sides) = octant();
+        let e = add_segment(&mut m, DVec3::splat(2.0), DVec3::splat(3.0)).edges;
+        sides.push(side(&m, &e).unwrap());
+        assert_eq!(surfaces(&m, &sides, railed).err(), Some(STEER_FILL));
+        let loose = Preset {
+            style: Style::Loose,
+            ..railed
+        };
+        let (m, sides) = two_circles_and(0.0, 4.0, &rail);
+        assert!(
+            surfaces(&m, &sides, loose).is_ok(),
+            "two sections: no style"
+        );
+        assert_eq!(made(&m, &sides[..1], railed).map(|_| ()), Err(STEER_FEW));
+    }
+
+    #[test]
+    fn a_spine_stands_the_rows_square_to_it() {
+        // Two level circles, the second off to the side; a straight spine
+        // from the first's middle to the second's, slanting.
+        let spine = [
+            DVec3::ZERO,
+            DVec3::new(0.3, 0.0, 0.4),
+            DVec3::new(0.6, 0.0, 0.8),
+            DVec3::new(0.9, 0.0, 1.2),
+        ];
+        let (m, sides) = two_circles_and(0.9, 1.2, &spine);
+        let normal = |s: &NurbsSurface| newell(&row_at(s, 0.5)).normalize();
+        let plain = &surfaces(&m, &sides[..2], Preset::default()).unwrap()[0];
+        assert!(normal(plain).z.abs() > 0.999, "level when not steered");
+        let spined = Preset {
+            steer: Steer::Spine,
+            ..Preset::default()
+        };
+        let s = &surfaces(&m, &sides, spined).unwrap()[0];
+        let n = normal(s);
+        let along = DVec3::new(0.6, 0.0, 0.8);
+        assert!(n.dot(along).abs() > 0.999, "{n}");
+        let (w, _) = made(&m, &sides, spined).unwrap();
+        assert!(crate::check::problems(&w).is_empty());
+        // A steer reads back, and older presets have none.
+        let back: Preset = serde_json::from_str(&serde_json::to_string(&spined).unwrap()).unwrap();
+        assert_eq!(back, spined);
+        assert!(
+            !serde_json::to_string(&Preset::default())
+                .unwrap()
+                .contains("steer")
+        );
+    }
+
     #[test]
     fn older_presets_read_as_styles() {
         let p: Preset = serde_json::from_str(r#"{"straight":true,"rows":2}"#).unwrap();
@@ -3090,6 +3437,7 @@ mod tests {
                 ends: [End::default(); 2],
                 closed: false,
                 sides: End::default(),
+                steer: Steer::None,
             }
         );
         let p: Preset = serde_json::from_str(r#"{"straight":false,"rows":1}"#).unwrap();

@@ -1,3 +1,5 @@
+**New: steer a loft with a rail or spine** (Loft window > Steer). Pick the sections, then one more curve: as a Rail the loft runs out along it between sections; as a Spine the loft stands square to it, like a centreline.
+
 **New: Sweep window** (Draw > Surface > Sweep). Twist the profile as it runs along the path, grow or shrink it toward the end (type 0.5 or 50%), or keep it upright so it stays level up a climbing path. The window shows while you pick the curves, and right after a sweep each change reshapes it in place.
 
 **Fill sides on every fill, with arrows.** Fill sides (Tangent or Curvature) now work on fills of three, five or more sides too. Each held side shows an arrow: drag its tip to set how far the face's direction carries in. Pulling a fill no longer undoes its held sides, and pulling a fill of three, five or more sides keeps it smooth where its parts meet.

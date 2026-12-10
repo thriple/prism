@@ -7088,6 +7088,89 @@ fn a_loft_closed_from_the_window_runs_back_to_the_first() {
     ));
 }
 
+/// Brief 66 part 5: the last curve picked steers the loft as a rail, set
+/// from the window, and stays the rail in the live loft.
+#[test]
+fn a_rail_picked_last_steers_the_loft() {
+    use prism_ops::sides::Steer;
+    use prism_tools::session::{LOFT, LoftOp};
+    let tau = std::f64::consts::TAU;
+    let mut m = prism_topo::Model::new();
+    for z in [0.0, 4.0] {
+        prism_ops::add_arc(
+            &mut m,
+            DVec3::new(0.0, 0.0, z),
+            DVec3::Z,
+            1.0,
+            DVec3::X,
+            tau,
+        );
+    }
+    let rail = prism_geom::Nurbs::open(
+        &[
+            DVec3::X,
+            DVec3::new(2.5, 0.0, 1.5),
+            DVec3::new(2.5, 0.0, 2.5),
+            DVec3::new(1.0, 0.0, 4.0),
+        ],
+        3,
+    )
+    .unwrap();
+    prism_ops::add_spline(&mut m, &rail);
+    let mut d = Driver::new(Document::with_model(m));
+    d.look(Camera {
+        eye: DVec3::new(5.0, -9.0, 4.0),
+        target: DVec3::new(0.0, 0.0, 2.0),
+    });
+    d.tool(LOFT);
+    for p in [DVec3::new(0.0, -1.0, 0.0), DVec3::new(0.0, -1.0, 4.0)] {
+        d.click(p);
+        d.s.loft_input(LoftOp::NextSide);
+    }
+    d.click(rail.eval(0.5));
+    d.s.loft_input(LoftOp::NextSide);
+    assert_eq!(d.s.loft_sides().len(), 3);
+    // Not steered, three curves that touch make nothing; as a rail, a loft.
+    assert!(!d.s.loft_panel().unwrap().can_make);
+    d.s.loft_input(LoftOp::Steer(Steer::Rail));
+    let panel = d.s.loft_panel().unwrap();
+    assert_eq!(panel.steer, Steer::Rail);
+    assert!(panel.can_make, "{:?}", panel.tip);
+    assert_eq!(
+        panel.makes.as_deref(),
+        Some("Loft through 2 sections along a rail")
+    );
+    let discs = d.faces();
+    d.s.loft_input(LoftOp::Make);
+    assert!(d.faces() > discs, "{}", d.s.hint());
+    valid(&d);
+    // It runs out to the rail halfway up.
+    let on = rail.eval(0.5);
+    let near =
+        d.s.model()
+            .faces()
+            .filter_map(|(_, f)| f.surface.patch())
+            .map(|p| p.distance(on))
+            .fold(f64::MAX, f64::min);
+    assert!(near < 0.01, "{near}");
+    let stack =
+        d.s.document()
+            .assembly()
+            .root()
+            .stack
+            .as_ref()
+            .expect("live");
+    assert!(matches!(
+        &stack.features[0],
+        prism_doc::Feature::Loft { preset, sides, .. } if preset.steer == Steer::Rail && sides.len() == 3
+    ));
+    // A spine instead changes the last loft, one undo step.
+    d.s.loft_input(LoftOp::Steer(Steer::Spine));
+    assert!(d.faces() > discs, "{}", d.s.hint());
+    undo(&mut d);
+    assert_eq!(d.faces(), discs);
+}
+
 /// Brief 66 part 4: a section dragged with Move takes the live loft with
 /// it while it moves, not only when let go.
 #[test]

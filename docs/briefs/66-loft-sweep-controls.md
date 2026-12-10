@@ -1,6 +1,6 @@
 # Brief 66: Loft & Sweep Controls
 
-Status: **parts 1 to 4 built** (2026-12-08 and 09, NOTES; rails and a spine moved to part 5); part 5a (Sweep twist, end scale, upright) built 2026-12-10; the rest of part 5 and part 6 not started. Owner: "continue to Loft & Sweep Controls" (2026-12-08).
+Status: **parts 1 to 4 built** (2026-12-08 and 09, NOTES; rails and a spine moved to part 5); part 5a (Sweep twist, end scale, upright) and 5b (loft rails and spines) built 2026-12-10; the rest of part 5 and part 6 not started. Owner: "continue to Loft & Sweep Controls" (2026-12-08).
 
 Scope: the PLAN row "Loft & Sweep Controls", `docs/feature-map.md` rows B and C (loft styles, end conditions, guide curves, rails, start points, live loft, Sweep twist and scale, caps, closing chains, cusps).
 
@@ -57,7 +57,7 @@ Read first:
 ## Part 5: Sweep, caps and closing chains
 
 - Sweep: twist along the path, scale at the end, keep the profile upright (rail). **Built (5a, 2026-12-10):** the Sweep window; upright keeps the blue axis up (no rail curve yet). NOTES.
-- Loft: a rail or a spine picked to steer the sections (moved from part 3).
+- Loft: a rail or a spine picked to steer the sections (moved from part 3). **Built (5b, 2026-12-10):** the last curve picked, Steer in the Loft window. NOTES.
 - Caps on lofts and the pipe.
 - The closing-edge hint finds a chain of several runs; thin corners at cusps.
 

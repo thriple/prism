@@ -28,7 +28,7 @@ use std::collections::BTreeSet;
 use prism_doc::Command;
 use prism_geom::NurbsSurface;
 use prism_math::{DVec2, DVec3};
-use prism_ops::sides::{self, End, EndArrow, EndKind, Guide, Preset, Shape, Side, Style};
+use prism_ops::sides::{self, End, EndArrow, EndKind, Guide, Preset, Shape, Side, Steer, Style};
 use prism_topo::EdgeId;
 use prism_view::overlay::{Label, Line, Overlay};
 use prism_view::{Hit, View};
@@ -90,6 +90,9 @@ pub enum LoftOp {
     ClearPulls,
     /// Rows of faces.
     Rows(usize),
+    /// The last side picked steers the loft: a rail or a spine (brief 66
+    /// part 5).
+    Steer(Steer),
 }
 
 /// What the Loft window shows.
@@ -107,6 +110,8 @@ pub struct LoftPanel {
     pub ghosts: bool,
     /// Back from the last section to the first.
     pub closed: bool,
+    /// What the last side picked is: a rail, a spine, or a section.
+    pub steer: Steer,
     pub ends: [End; 2],
     /// The ends shape the loft: through sections, two of them or in a
     /// smooth style.
@@ -980,6 +985,12 @@ impl Session {
             }
         };
         let tol = model.tol().dist * 10.0;
+        // The last side steers the loft: it is not a section (brief 66
+        // part 5).
+        let steer = match self.loft_preset.steer {
+            Steer::None => None,
+            kind => all.pop().zip(list.pop()).map(|s| (kind, s)),
+        };
         // Sides picked out of order round a ring: put them in order.
         if sides::shape(&list, tol) == Shape::Mixed
             && let Some(order) = sides::ring_order(&list, tol)
@@ -998,9 +1009,21 @@ impl Session {
         let mut closing = Vec::new();
         let (mut tip, makes) = match shape {
             Shape::Few => (None, None),
+            Shape::Ring { .. } if steer.is_some() => (Some(sides::STEER_FILL), None),
             Shape::Ring { .. } if list.len() == 2 => (Some(sides::RING_OF_TWO), None),
             Shape::Ring { .. } => (None, Some(format!("Fill a ring of {} sides", list.len()))),
-            Shape::Sections => (None, Some(format!("Loft through {} sections", list.len()))),
+            Shape::Sections => (
+                None,
+                Some(match steer {
+                    Some((Steer::Rail, _)) => {
+                        format!("Loft through {} sections along a rail", list.len())
+                    }
+                    Some((Steer::Spine, _)) => {
+                        format!("Loft through {} sections square to a spine", list.len())
+                    }
+                    _ => format!("Loft through {} sections", list.len()),
+                }),
+            ),
             Shape::Open { ends } => {
                 closing = self.loft_closing(ends);
                 let tip = if closing.is_empty() {
@@ -1012,6 +1035,12 @@ impl Session {
             }
             Shape::Mixed => (Some(sides::OPEN), None),
         };
+        // The steering side goes back on the end, where the loft finds it.
+        let mut list = list;
+        if let Some((_, (edges, side))) = steer {
+            all.push(edges);
+            list.push(side);
+        }
         let mut preview = Vec::new();
         let mut cuts = Vec::new();
         if makes.is_some() {
@@ -1121,7 +1150,8 @@ impl Session {
             || ((p.style != old.style || p.tension != old.tension) && self.loft_straight_applies())
             || ((p.ends != old.ends || p.style != old.style)
                 && (self.loft_ends_apply(p) || self.loft_ends_apply(old)))
-            || (p.sides != old.sides && self.loft_fill_sides_apply());
+            || (p.sides != old.sides && self.loft_fill_sides_apply())
+            || p.steer != old.steer;
         self.loft_preset = p;
         if !shapes {
             self.loft_update();
@@ -1237,6 +1267,10 @@ impl Session {
                 self.loft_ghosts = on;
                 self.lofting.ghosts = self.loft_ghost_surfaces();
             }
+            LoftOp::Steer(steer) => self.loft_set_preset(Preset {
+                steer,
+                ..self.loft_preset
+            }),
             LoftOp::Rows(r) => self.loft_set_preset(Preset {
                 rows: r.clamp(1, sides::MAX_ROWS),
                 ..self.loft_preset
@@ -1340,6 +1374,7 @@ impl Session {
                 style_applies: self.loft_straight_applies(),
                 ghosts: self.loft_ghosts,
                 closed: self.loft_preset.closed,
+                steer: self.loft_preset.steer,
                 ends: self.loft_preset.ends,
                 ends_apply: self.loft_ends_apply(self.loft_preset),
                 fill_sides: self.loft_preset.sides,
