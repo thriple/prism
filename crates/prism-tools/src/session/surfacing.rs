@@ -13,6 +13,8 @@ use prism_math::DVec3;
 use prism_topo::EdgeId;
 use prism_view::overlay::{Line, Overlay};
 
+use prism_ops::sweep::Shape;
+
 use super::{SELECT, Session};
 
 /// The command waiting for its curves.
@@ -34,12 +36,51 @@ fn surface_action(id: &str) -> Option<&'static str> {
         .find(|a| *a == id)
 }
 
-fn command(action: &str, edges: BTreeSet<EdgeId>) -> Command {
+pub(super) fn command(action: &str, edges: BTreeSet<EdgeId>, shape: Shape) -> Command {
     match action {
         "surf.loft" => Command::Loft { edges },
         "surf.revolve" => Command::Revolve { edges },
-        "surf.sweep" => Command::Sweep { edges },
+        "surf.sweep" => Command::Sweep { edges, shape },
         _ => Command::Patch { edges },
+    }
+}
+
+/// The Sweep window's twist, end scale and upright (brief 66 part 5),
+/// shown while a sweep waits for its curves and after one is made (then
+/// a change makes the last sweep again).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SweepInfo {
+    /// Degrees by the path's end.
+    pub twist: String,
+    /// The size at the end, 1 unchanged.
+    pub scale: String,
+    pub upright: bool,
+    /// A change makes the last sweep again.
+    pub changes_last: bool,
+    pub refused: Option<&'static str>,
+}
+
+/// A change in the Sweep window (recorded as `Input::Sweep`).
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum SweepOp {
+    /// Degrees, as typed ("90", "90°").
+    Twist(String),
+    /// A scale ("0.5") or a percentage ("50%").
+    Scale(String),
+    Upright(bool),
+}
+
+pub const BAD_TWIST: &str = "Type the twist in degrees, such as 90.";
+pub const BAD_SCALE_TEXT: &str = "Type the end scale as a number (0.5) or a percentage (50%).";
+
+/// A number with up to three decimals, without trailing zeros.
+fn short(v: f64) -> String {
+    let t = format!("{v:.3}");
+    let t = t.trim_end_matches('0').trim_end_matches('.');
+    if t == "-0" {
+        "0".to_owned()
+    } else {
+        t.to_owned()
     }
 }
 
@@ -74,7 +115,7 @@ impl Session {
             return;
         };
         let edges = self.selection.edges.clone();
-        let refused = command(action, edges).refusal(self.work_model());
+        let refused = command(action, edges, self.sweep_shape).refusal(self.work_model());
         if refused.is_none() {
             self.surface_pick = None;
             self.surface_from_selection(action);
@@ -120,7 +161,7 @@ impl Session {
         }
         let action = p.action;
         let model = self.work_model();
-        let c = command(action, key.iter().copied().collect());
+        let c = command(action, key.iter().copied().collect(), self.sweep_shape);
         let (why, ghost) = match c.refusal(model) {
             Some(why) => (Some(why), Vec::new()),
             None => {
@@ -169,6 +210,105 @@ impl Session {
             return true;
         }
         false
+    }
+
+    /// The Sweep window, while a sweep waits for its curves or the last
+    /// edit is a sweep made here.
+    pub fn sweep_info(&self) -> Option<SweepInfo> {
+        let picking = self
+            .surface_pick
+            .as_ref()
+            .is_some_and(|p| p.action == "surf.sweep");
+        let changes_last = !picking && self.sweep_last_live();
+        if !picking && !changes_last {
+            return None;
+        }
+        let s = self.sweep_shape;
+        Some(SweepInfo {
+            twist: short(s.twist.to_degrees()),
+            scale: short(s.scale),
+            upright: s.upright,
+            changes_last,
+            refused: self.sweep_notice,
+        })
+    }
+
+    /// Whether the last edit is still the sweep made here.
+    fn sweep_last_live(&self) -> bool {
+        self.sweep_last.is_some() && self.doc.undo_name() == Some("Sweep")
+    }
+
+    /// A change from the Sweep window, recorded like any input.
+    pub fn sweep_window(&mut self, op: SweepOp) {
+        let t = self.time;
+        self.handle(&super::Event {
+            t,
+            input: super::Input::Sweep { op },
+        });
+    }
+
+    /// A change in the Sweep window: kept for the next sweep, and the last
+    /// one made again with it (one undo step). Refused, nothing changes
+    /// and the window says why.
+    pub(super) fn sweep_set(&mut self, op: SweepOp) {
+        let was = self.sweep_shape;
+        let mut shape = was;
+        self.sweep_notice = None;
+        match op {
+            SweepOp::Twist(t) => match t.trim().trim_end_matches('°').trim().parse::<f64>() {
+                Ok(v) if v.is_finite() => shape.twist = v.to_radians(),
+                _ => self.sweep_notice = Some(BAD_TWIST),
+            },
+            SweepOp::Scale(t) => {
+                let t = t.trim();
+                let pct = t.ends_with('%');
+                match t.trim_end_matches('%').trim().parse::<f64>() {
+                    Ok(v) if v.is_finite() => shape.scale = if pct { v / 100.0 } else { v },
+                    _ => self.sweep_notice = Some(BAD_SCALE_TEXT),
+                }
+            }
+            SweepOp::Upright(u) => shape.upright = u,
+        }
+        if self.sweep_notice.is_none() && !(shape.scale > 0.0 && shape.scale <= 100.0) {
+            self.sweep_notice = Some(prism_ops::sweep::BAD_SCALE);
+        }
+        if self.sweep_notice.is_some() || shape == was {
+            self.dirty = true;
+            return;
+        }
+        self.sweep_shape = shape;
+        if let Some(p) = &mut self.surface_pick {
+            // The ghost is made again with it.
+            p.key.clear();
+            p.ghost.clear();
+            p.why = None;
+            self.surface_update();
+        } else if self.sweep_last_live() {
+            let edges = self.sweep_last.clone().unwrap_or_default();
+            if self.doc.undo() {
+                self.model_changed();
+            }
+            let c = command("surf.sweep", edges, shape);
+            match c.refusal(self.work_model()) {
+                None => {
+                    self.selection = prism_ops::Selection::default();
+                    let before: BTreeSet<_> = self.work_model().faces().map(|(id, _)| id).collect();
+                    if self.run(c) {
+                        self.select_new_faces(&before);
+                    }
+                }
+                Some(why) => {
+                    if self.doc.redo() {
+                        self.model_changed();
+                    }
+                    self.sweep_shape = was;
+                    self.sweep_notice = Some(why);
+                }
+            }
+        }
+        self.overlay_dirty = true;
+        self.dirty = true;
+        self.refresh();
     }
 
     pub(super) fn surface_hint(&self) -> Option<&'static str> {

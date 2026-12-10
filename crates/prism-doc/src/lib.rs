@@ -92,9 +92,12 @@ pub enum Command {
         edges: std::collections::BTreeSet<prism_topo::EdgeId>,
     },
     /// Two curves swept: one along the other (Sweep, Freeform NURBS part
-    /// 5).
+    /// 5), twisted, scaled or kept upright as `shape` says (brief 66 part
+    /// 5; older files have none, the plain sweep).
     Sweep {
         edges: std::collections::BTreeSet<prism_topo::EdgeId>,
+        #[serde(default, skip_serializing_if = "prism_ops::sweep::Shape::is_plain")]
+        shape: prism_ops::sweep::Shape,
     },
     /// The surface inside a ring of curves (Patch).
     Patch {
@@ -1800,7 +1803,9 @@ impl Command {
             Command::Project { edges, face } => {
                 prism_ops::trim::project(&mut m.clone(), edges, *face).err()
             }
-            Command::Sweep { edges } => prism_ops::sweep::swept(m, edges).err(),
+            Command::Sweep { edges, shape } => {
+                prism_ops::sweep::swept_shaped(m, edges, shape).err()
+            }
             Command::Patch { edges } => prism_ops::sweep::patched(m, edges).err(),
             Command::Weld { edges } => prism_ops::curves::weld_refusal(m, edges),
             Command::ConvertCurve { edges } => prism_ops::convert::refusal(m, edges),
@@ -1938,8 +1943,8 @@ impl Command {
             Command::Project { edges, face } => {
                 let _ = prism_ops::trim::project(m, edges, *face);
             }
-            Command::Sweep { edges } => {
-                let _ = prism_ops::sweep::sweep(m, edges);
+            Command::Sweep { edges, shape } => {
+                let _ = prism_ops::sweep::sweep_shaped(m, edges, shape);
             }
             Command::Patch { edges } => {
                 let _ = prism_ops::sweep::patch(m, edges);

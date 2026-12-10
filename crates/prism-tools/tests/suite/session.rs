@@ -5415,6 +5415,69 @@ fn revolve_turns_a_curve_about_the_selected_line() {
 // ---------- Freeform NURBS part 5: Sweep and Patch ----------
 
 #[test]
+fn the_sweep_window_twists_scales_and_remakes_the_last_sweep() {
+    use prism_tools::session::{BAD_TWIST, SweepOp};
+    let mut m = prism_topo::Model::new();
+    // A line out from the path's start (one edge, so one face).
+    prism_ops::add_segment(&mut m, DVec3::ZERO, DVec3::new(2.0, 0.0, 0.0));
+    let path = prism_geom::Nurbs::open(
+        &[
+            DVec3::ZERO,
+            DVec3::new(0.0, 3.0, 0.0),
+            DVec3::new(2.0, 5.0, 1.0),
+            DVec3::new(5.0, 6.0, 2.0),
+        ],
+        3,
+    )
+    .unwrap();
+    prism_ops::add_spline(&mut m, &path);
+    let mut d = Driver::new(Document::with_model(m));
+    // Waiting for curves, the window is there to set first.
+    action(&mut d, "surf.sweep");
+    let w = d.s.sweep_info().expect("shown while waiting");
+    assert!(!w.changes_last);
+    assert_eq!(
+        (w.twist.as_str(), w.scale.as_str(), w.upright),
+        ("0", "1", false)
+    );
+    d.s.sweep_window(SweepOp::Scale("50%".into()));
+    assert_eq!(d.s.sweep_info().unwrap().scale, "0.5");
+    action(&mut d, "edit.selall");
+    assert!(d.s.surface_waiting().is_some_and(|w| w.2), "a ghost");
+    key(&mut d, Key::Enter);
+    assert_eq!(d.faces(), 1);
+    valid(&d);
+    // Made: a change makes it again, one undo step.
+    let w = d.s.sweep_info().expect("shown after");
+    assert!(w.changes_last);
+    let end_width = |d: &Driver| {
+        let (_, f) = d.s.model().faces().next().unwrap();
+        let p = f.surface.patch().unwrap();
+        let [(u0, u1), (_, v1)] = p.surface.domain();
+        p.surface.eval(u0, v1).distance(p.surface.eval(u1, v1))
+    };
+    assert!((end_width(&d) - 1.0).abs() < 1e-6);
+    d.s.sweep_window(SweepOp::Scale("2".into()));
+    d.s.sweep_window(SweepOp::Twist("90°".into()));
+    d.s.sweep_window(SweepOp::Upright(true));
+    assert_eq!(d.faces(), 1);
+    valid(&d);
+    assert!((end_width(&d) - 4.0).abs() < 1e-6, "{}", end_width(&d));
+    let w = d.s.sweep_info().unwrap();
+    assert_eq!(
+        (w.twist.as_str(), w.scale.as_str(), w.upright),
+        ("90", "2", true)
+    );
+    // Text that is not a number changes nothing and says why.
+    d.s.sweep_window(SweepOp::Twist("lots".into()));
+    assert_eq!(d.s.sweep_info().unwrap().refused, Some(BAD_TWIST));
+    assert_eq!(d.s.sweep_info().unwrap().twist, "90");
+    undo(&mut d);
+    assert_eq!(d.faces(), 0, "the remade sweep was one step");
+    assert!(d.s.sweep_info().is_none(), "the window goes with it");
+}
+
+#[test]
 fn sweep_and_patch_run_from_the_selection() {
     let curve = |pts: &[[f64; 3]]| {
         let pts: Vec<DVec3> = pts.iter().map(|p| DVec3::from_array(*p)).collect();

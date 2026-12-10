@@ -55,6 +55,8 @@ pub enum PanelOp {
     /// The Fillet window: its kind, or its size as typed.
     Round(prism_tools::session::RoundOp),
     RoundSize(String),
+    /// The Sweep window.
+    Sweep(prism_tools::session::SweepOp),
     /// The Shell / Thicken window: a change, or its thickness as typed.
     Shell(prism_tools::session::ShellSet),
     ShellSize(String),
@@ -136,6 +138,8 @@ pub struct PanelData {
     pub default_colour: [u8; 4],
     /// The Fillet window (while its tool is active).
     pub round: Option<prism_tools::session::RoundPanel>,
+    /// The Sweep window (while a sweep waits or was just made).
+    pub sweep: Option<prism_tools::session::SweepInfo>,
     /// The Timelapse window's state (brief 60).
     pub timelapse: prism_tools::session::TimelapsePanel,
     /// The Shell / Thicken window (while its tool is active).
@@ -217,6 +221,11 @@ pub struct Panels {
     /// thickness field while it is being typed in.
     pub shell: bool,
     pub shell_size: Option<String>,
+    /// The Sweep window closed by hand (until the next sweep), and its
+    /// fields while being typed in.
+    pub sweep_closed: bool,
+    pub sweep_twist: Option<String>,
+    pub sweep_scale: Option<String>,
     /// The Loft window (shown only with its tool).
     pub loft: bool,
     /// The Text window (shown only with its tool), and its fields while
@@ -351,6 +360,7 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
                     if chrome.active_tool == prism_tools::session::TEXT_TOOL {
                         super::texting::card(ui, &mut p, &data, &mut ops);
                     }
+                    super::sweep::card(ui, &mut p, &data, &mut ops);
                     super::timelapse::card(ui, &mut p, &data, &mut ops);
                     super::placing::align_card(ui, &mut p, &data, &mut ops);
                     super::wheels::card(ui, &mut p, &data, &mut ops);

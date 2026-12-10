@@ -20,6 +20,7 @@ mod recorder;
 mod round_edges;
 mod sections;
 mod shell;
+mod sweeps;
 mod text;
 mod tiny_pushpull;
 mod undo_everything;

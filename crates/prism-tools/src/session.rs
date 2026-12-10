@@ -123,6 +123,7 @@ pub use shelling::{JOB_RUNNING, JOB_STOPPED, SHELL, ShellPanel, ShellSet};
 pub use smart::BUDGET_MS as SMART_BUDGET_MS;
 pub use softening::{SoftenOp, SoftenPanel};
 pub use solids::{SolidOf, SolidRow};
+pub use surfacing::{BAD_SCALE_TEXT, BAD_TWIST, SweepInfo, SweepOp};
 pub use sweeping::{
     SWEEP_FIXED, SWEEP_NO_JOINT, SWEEP_NO_RANGE, SWEEP_STOPPED, SWEEPING, SweepIsland,
 };
@@ -327,6 +328,10 @@ pub enum Input {
     /// A change from the Shell / Thicken window.
     Shell {
         op: ShellSet,
+    },
+    /// A change from the Sweep window (brief 66 part 5).
+    Sweep {
+        op: SweepOp,
     },
     /// A change from the Loft window.
     Loft {
@@ -744,6 +749,11 @@ pub struct Session {
     shell_outside: bool,
     /// Draw > Surface's command waiting for its curves.
     surface_pick: Option<surfacing::SurfacePick>,
+    /// The Sweep window's twist, end scale and upright (brief 66 part 5).
+    sweep_shape: prism_ops::sweep::Shape,
+    /// The curves of the last sweep made, for the window to make it again.
+    sweep_last: Option<BTreeSet<prism_topo::EdgeId>>,
+    sweep_notice: Option<&'static str>,
     /// The pointer is over a closed group with a tool that cannot change it.
     over_closed_group: bool,
     loft_notice: Option<&'static str>,
@@ -1133,6 +1143,9 @@ impl Session {
             shell_size: None,
             shell_outside: false,
             surface_pick: None,
+            sweep_shape: Default::default(),
+            sweep_last: None,
+            sweep_notice: None,
             over_closed_group: false,
             loft_notice: None,
             follow_notice: None,
@@ -1897,6 +1910,7 @@ impl Session {
             }
             Input::Round { op } => self.round_set(*op),
             Input::Shell { op } => self.shell_set(*op),
+            Input::Sweep { op } => self.sweep_set(op.clone()),
             Input::Loft { op } => self.loft_set(*op),
             Input::Timelapse { op } => self.timelapse_set(op.clone()),
             Input::Place { def } => self.place_start(*def),

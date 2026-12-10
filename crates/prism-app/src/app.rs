@@ -592,6 +592,7 @@ impl App {
                     brush: s.brush(),
                     default_colour: s.style.face_front.0,
                     round: s.round_panel(),
+                    sweep: s.sweep_info(),
                     timelapse: s.timelapse_panel(),
                     shell: s.shell_panel(),
                     wheel: s.wheel_panel(),
@@ -665,6 +666,7 @@ impl App {
                         }
                     }
                     crate::chrome::PanelOp::Round(op) => s.round_input(op),
+                    crate::chrome::PanelOp::Sweep(op) => s.sweep_window(op),
                     crate::chrome::PanelOp::Timelapse(op) => s.timelapse_input(op),
                     crate::chrome::PanelOp::RoundSize(text) => s.round_text(&text),
                     crate::chrome::PanelOp::Shell(op) => s.shell_input(op),

@@ -128,32 +128,35 @@ impl Session {
     /// Loft, Revolve, Sweep or Patch from the selected curves. The new faces are selected; a refusal says why.
     pub(super) fn surface_from_selection(&mut self, action: &str) {
         let edges = self.selection.edges.clone();
-        let c = match action {
-            "surf.loft" => Command::Loft { edges },
-            "surf.revolve" => Command::Revolve { edges },
-            "surf.sweep" => Command::Sweep { edges },
-            _ => Command::Patch { edges },
-        };
+        let c = super::surfacing::command(action, edges.clone(), self.sweep_shape);
         self.cage_notice = c.refusal(self.work_model());
+        self.sweep_notice = None;
         if self.cage_notice.is_none() {
             let before: BTreeSet<prism_topo::FaceId> =
                 self.work_model().faces().map(|(id, _)| id).collect();
             if self.run(c) {
-                self.selection = prism_ops::Selection {
-                    faces: self
-                        .work_model()
-                        .faces()
-                        .map(|(id, _)| id)
-                        .filter(|id| !before.contains(id))
-                        .collect(),
-                    ..Default::default()
-                };
-                self.highlight_dirty = true;
+                self.select_new_faces(&before);
+                // The Sweep window can make it again, changed.
+                self.sweep_last = (action == "surf.sweep").then_some(edges);
             }
         }
         self.overlay_dirty = true;
         self.dirty = true;
         self.refresh();
+    }
+
+    /// Select the faces not in `before` (what an edit just made).
+    pub(super) fn select_new_faces(&mut self, before: &BTreeSet<prism_topo::FaceId>) {
+        self.selection = prism_ops::Selection {
+            faces: self
+                .work_model()
+                .faces()
+                .map(|(id, _)| id)
+                .filter(|id| !before.contains(id))
+                .collect(),
+            ..Default::default()
+        };
+        self.highlight_dirty = true;
     }
 
     /// The cage went (undo, another edit): leave it.

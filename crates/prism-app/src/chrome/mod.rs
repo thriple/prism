@@ -17,6 +17,7 @@ mod panels;
 mod placing;
 mod primitives;
 mod shell;
+mod sweep;
 mod texting;
 mod timelapse;
 mod timeline;

@@ -156,6 +156,133 @@ fn a_circle_swept_along_a_curve_is_a_pipe_of_its_radius() {
     assert_eq!(sweep::sweep(&mut m, &one).err(), Some(sweep::TWO_FOR_SWEEP));
 }
 
+/// The sweep's surface, and its two ends' chords: (start a, start b, end
+/// a, end b).
+fn swept_with(
+    profile: (DVec3, DVec3),
+    path: &Nurbs,
+    shape: sweep::Shape,
+) -> Result<(Model, prism_geom::Patch), &'static str> {
+    let mut m = Model::new();
+    add_segment(&mut m, profile.0, profile.1);
+    add_spline(&mut m, path);
+    let edges = all(&m);
+    let faces = sweep::sweep_shaped(&mut m, &edges, &shape)?;
+    clean(&m);
+    let p = surface(&m, faces[0]);
+    Ok((m, p))
+}
+
+fn chord_at(p: &prism_geom::Patch, share: f64) -> (DVec3, DVec3) {
+    let [(u0, u1), (v0, v1)] = p.surface.domain();
+    let v = v0 + (v1 - v0) * share;
+    (p.surface.eval(u0, v), p.surface.eval(u1, v))
+}
+
+#[test]
+fn a_twist_turns_the_profile_about_the_path_in_proportion() {
+    // A line across the start of a straight path, twisted a quarter turn.
+    let path = open(&[
+        [0.0, 0.0, 0.0],
+        [0.0, 2.0, 0.0],
+        [0.0, 4.0, 0.0],
+        [0.0, 6.0, 0.0],
+    ]);
+    let shape = sweep::Shape {
+        twist: 90f64.to_radians(),
+        ..Default::default()
+    };
+    let (_, p) = swept_with((DVec3::new(-1.0, 0.0, 0.0), DVec3::X), &path, shape).unwrap();
+    let (a, b) = chord_at(&p, 0.0);
+    assert!(a.distance(DVec3::new(-1.0, 0.0, 0.0)) < 1e-9 && b.distance(DVec3::X) < 1e-9);
+    // At the end it stands straight up, halfway it leans at 45 degrees.
+    let (a, b) = chord_at(&p, 1.0);
+    let d = (b - a).normalize();
+    assert!(d.x.abs() < 1e-6 && (d.z.abs() - 1.0).abs() < 1e-6, "{d}");
+    assert!((a.distance(b) - 2.0).abs() < 1e-6);
+    assert!((a.y - 6.0).abs() < 1e-6 && (b.y - 6.0).abs() < 1e-6);
+    let (a, b) = chord_at(&p, 0.5);
+    let d = (b - a).normalize();
+    assert!((d.x.abs() - d.z.abs()).abs() < 0.02, "{d}");
+    assert!((a.distance(b) - 2.0).abs() < 0.02, "{}", a.distance(b));
+    // Every point stays its distance from the path (the twist does not
+    // pull it in), within the fit.
+    let [(u0, u1), (v0, v1)] = p.surface.domain();
+    for j in 0..=24 {
+        let v = v0 + (v1 - v0) * j as f64 / 24.0;
+        let q = p.surface.eval(u0 + (u1 - u0) * 0.25, v);
+        let r = (q - DVec3::new(0.0, q.y, 0.0)).length();
+        assert!((r - 0.5).abs() < 0.01, "{r}");
+    }
+}
+
+#[test]
+fn an_end_scale_grows_or_shrinks_the_profile_along_the_path() {
+    let path = open(&[
+        [0.0, 0.0, 0.0],
+        [0.0, 3.0, 0.0],
+        [2.0, 5.0, 0.0],
+        [5.0, 6.0, 0.0],
+    ]);
+    let shape = sweep::Shape {
+        scale: 0.5,
+        ..Default::default()
+    };
+    let (_, p) = swept_with((DVec3::new(0.0, 0.0, -1.0), DVec3::Z), &path, shape).unwrap();
+    let (a, b) = chord_at(&p, 0.0);
+    assert!((a.distance(b) - 2.0).abs() < 1e-9);
+    let (a, b) = chord_at(&p, 1.0);
+    assert!((a.distance(b) - 1.0).abs() < 1e-6, "{}", a.distance(b));
+    // Still centred on the path's end.
+    assert!(((a + b) / 2.0).distance(DVec3::new(5.0, 6.0, 0.0)) < 1e-6);
+    // Too small or too large is refused, and the model left alone.
+    for scale in [0.0, -1.0, 101.0] {
+        let shape = sweep::Shape {
+            scale,
+            ..Default::default()
+        };
+        let r = swept_with((DVec3::new(0.0, 0.0, -1.0), DVec3::Z), &path, shape);
+        assert_eq!(r.err(), Some(sweep::BAD_SCALE));
+    }
+}
+
+#[test]
+fn an_upright_profile_keeps_level_up_a_climbing_path() {
+    // A path that climbs as it turns: carried as a pipe's circle is, a
+    // level line across it tips; kept upright it stays level.
+    let path = open(&[
+        [0.0, 0.0, 0.0],
+        [0.0, 3.0, 0.0],
+        [3.0, 5.0, 2.0],
+        [6.0, 5.0, 4.0],
+    ]);
+    let level = (DVec3::new(-1.0, 0.0, 0.0), DVec3::X);
+    let (_, p) = swept_with(level, &path, sweep::Shape::default()).unwrap();
+    let (a, b) = chord_at(&p, 1.0);
+    assert!((b - a).normalize().z.abs() > 0.1, "it tips: {}", b - a);
+    let shape = sweep::Shape {
+        upright: true,
+        ..Default::default()
+    };
+    let (_, p) = swept_with(level, &path, shape).unwrap();
+    for share in [0.25, 0.5, 0.75, 1.0] {
+        let (a, b) = chord_at(&p, share);
+        assert!((a.z - b.z).abs() < 0.01, "level at {share}: {a} {b}");
+        assert!((a.distance(b) - 2.0).abs() < 0.02);
+    }
+    // A path that runs straight up has no level to keep.
+    let up = open(&[
+        [0.0, 0.0, 0.0],
+        [0.0, 2.0, 0.0],
+        [0.0, 4.0, 2.0],
+        [0.0, 4.0, 6.0],
+    ]);
+    assert_eq!(
+        swept_with(level, &up, shape).err(),
+        Some(sweep::STRAIGHT_UP)
+    );
+}
+
 #[test]
 fn a_ring_of_four_curves_is_patched_exactly_along_all_four() {
     let mut m = Model::new();

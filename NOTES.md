@@ -6028,3 +6028,13 @@ The owner found the 89 cases too many and many alike, so step 5's review was mad
 - Not changed: DECISIONS #43.
 - Left: the fill-side arrows show once the fill is made, not while its ring is being picked (the tool shows no preview arrows for rings).
 - Tests: `sides::tests::a_split_fill_held_at_its_sides_carries_on_from_the_face`, `a_split_fill_is_pulled_at_its_centre` (now also off-centre), tools `a_fill_with_tangent_sides_carries_on_from_the_face` (now also the arrow).
+
+## Loft & Sweep Controls part 5a: Sweep twist, end scale, upright (brief 66, 2026-12-10)
+
+- `prism_ops::sweep::Shape { twist, scale, upright }` (default: no twist, scale 1, turning with the path), `swept_shaped` / `sweep_shaped`. The copies carried along the path are turned about the path by `twist × s` and scaled about the path point by `1 + (scale − 1) × s`, `s` the share of the way along (by length). Upright: each copy's up is the blue axis seen square to the path (a road's cross-section), instead of rotation-minimising frames; refused where the path runs straight up (`STRAIGHT_UP`). A twist adds copies (one per 15 degrees, at most 96). Along a straight path, a plain or upright-only sweep still slides exactly; a twist or scale is skinned through the copies (passes through every copy, fitted between, as the pipe already was). End scale must be over 0 and at most 100 (`BAD_SCALE`).
+- `Command::Sweep { edges, shape }`: `shape` is left out of the file when plain, so older files read and plain sweeps are written as before.
+- The Sweep window (`chrome/sweep.rs`, `SweepInfo`, `SweepOp`, recorded as `Input::Sweep`): Twist (degrees), End scale (a number or a percentage), Follow path / Upright. Shown while Draw > Surface > Sweep waits for its curves (a change remakes the ghost), and after a sweep while it is still the last edit: a change undoes it and makes it again with the new shape (one undo step); refused, it stays as it was and the window says why. The shape is kept for the next sweep.
+- Defaults used (DECISIONS #61): the values above; upright means the blue axis of the space the curves are drawn in (inside a group, the group's own up).
+- Not changed: DECISIONS #43 (Sweep adds faces through `loft::lay` as before; no new clean-up step).
+- Left for later in part 5: a rail curve picked to steer a sweep's turn (the brief's "(rail)" is built as Upright, with no curve), loft rails and spines, caps, closing chains, cusps.
+- Tests: ops `a_twist_turns_the_profile_about_the_path_in_proportion`, `an_end_scale_grows_or_shrinks_the_profile_along_the_path`, `an_upright_profile_keeps_level_up_a_climbing_path`; tools `the_sweep_window_twists_scales_and_remakes_the_last_sweep`; doc `a_sweep_without_a_shape_reads_as_the_plain_sweep_and_a_shape_is_kept`.
