@@ -5477,6 +5477,59 @@ fn the_sweep_window_twists_scales_and_remakes_the_last_sweep() {
     assert!(d.s.sweep_info().is_none(), "the window goes with it");
 }
 
+/// Brief 66 part 6: a curved face and a path swept into a solid, from
+/// the selection, and changed from the Sweep window.
+#[test]
+fn a_curved_face_sweeps_into_a_solid() {
+    use prism_tools::session::SweepOp;
+    let curve = |pts: &[[f64; 3]]| {
+        let pts: Vec<DVec3> = pts.iter().map(|p| DVec3::from_array(*p)).collect();
+        prism_geom::Nurbs::open(&pts, 3).unwrap()
+    };
+    let mut m = prism_topo::Model::new();
+    prism_ops::add_spline(
+        &mut m,
+        &curve(&[
+            [0.0, 0.0, 0.0],
+            [1.5, 0.0, 0.8],
+            [2.5, 0.0, 0.8],
+            [4.0, 0.0, 0.0],
+        ]),
+    );
+    prism_ops::add_spline(
+        &mut m,
+        &curve(&[
+            [0.0, 3.0, 0.2],
+            [1.5, 3.0, 1.0],
+            [2.5, 3.0, 0.6],
+            [4.0, 3.0, 0.2],
+        ]),
+    );
+    let edges: std::collections::BTreeSet<_> = m.edges().map(|(id, _)| id).collect();
+    prism_ops::loft::loft(&mut m, &edges).unwrap();
+    prism_ops::add_segment(&mut m, DVec3::new(6.0, 0.0, 0.0), DVec3::new(6.0, 0.0, 2.0));
+    let mut d = Driver::new(Document::with_model(m));
+    action(&mut d, "edit.selall");
+    action(&mut d, "surf.sweep");
+    assert_eq!(d.faces(), 6, "{}", d.s.hint());
+    valid(&d);
+    let closed = |d: &Driver| {
+        d.s.model()
+            .edge_faces()
+            .values()
+            .all(|fs| fs.is_empty() || fs.len() == 2)
+    };
+    assert!(closed(&d));
+    // The window's scale remakes it, one undo step.
+    assert!(d.s.sweep_info().is_some_and(|w| w.changes_last));
+    d.s.sweep_window(SweepOp::Scale("0.5".into()));
+    assert_eq!(d.faces(), 6);
+    assert!(closed(&d));
+    valid(&d);
+    undo(&mut d);
+    assert_eq!(d.faces(), 1, "back to the sheet");
+}
+
 #[test]
 fn sweep_and_patch_run_from_the_selection() {
     let curve = |pts: &[[f64; 3]]| {
@@ -7088,6 +7141,44 @@ fn a_loft_closed_from_the_window_runs_back_to_the_first() {
     ));
 }
 
+/// Brief 66 part 5: Caps in the Loft window close a loft through two bare
+/// circles into a solid, changing the last loft in place.
+#[test]
+fn loft_caps_close_the_ends_into_a_solid() {
+    use prism_tools::session::{LOFT, LoftOp};
+    let tau = std::f64::consts::TAU;
+    let mut m = prism_topo::Model::new();
+    for z in [0.0, 2.0] {
+        prism_ops::add_arc(
+            &mut m,
+            DVec3::new(0.0, 0.0, z),
+            DVec3::Z,
+            1.0,
+            DVec3::X,
+            tau,
+        );
+    }
+    for f in m.faces().map(|(id, _)| id).collect::<Vec<_>>() {
+        m.remove_face(f);
+    }
+    let mut d = Driver::new(Document::with_model(m));
+    d.tool(SELECT);
+    act(&mut d, "edit.selall");
+    d.tool(LOFT);
+    key(&mut d, Key::Enter);
+    let open = d.faces();
+    assert!(open > 0, "{}", d.s.hint());
+    let solid = |d: &Driver| d.s.model().edge_faces().values().all(|fs| fs.len() == 2);
+    assert!(!solid(&d));
+    d.s.loft_input(LoftOp::Caps(true));
+    assert!(d.s.loft_panel().unwrap().caps);
+    assert_eq!(d.faces(), open + 2);
+    assert!(solid(&d));
+    valid(&d);
+    undo(&mut d);
+    assert_eq!(d.faces(), 0, "one undo step with the loft");
+}
+
 /// Brief 66 part 5: the last curve picked steers the loft as a rail, set
 /// from the window, and stays the rail in the live loft.
 #[test]
@@ -7628,14 +7719,15 @@ fn a_ring_picked_out_of_order_and_edge_by_edge_fills_with_one_enter() {
         d.click(p.lerp(q, 0.5));
         key(&mut d, Key::Enter);
     }
-    assert!(d.s.loft_closing_edges().is_empty());
+    // The two edges in line either side of the junction close it (brief
+    // 66 part 5: a chain of several runs).
+    assert_eq!(d.s.loft_closing_edges().len(), 2);
     assert!(d.s.hint().contains("open"), "{}", d.s.hint());
-    // A click on an edge that joins the side being picked adds to it.
+    // A click on one takes both as the last side.
     d.click(dd.lerp(mid, 0.5));
-    d.click(mid.lerp(a, 0.5));
     let p = d.s.loft_panel().unwrap();
-    assert_eq!(p.sides, vec![1, 1, 1]);
-    assert_eq!(p.current, 2, "both edges in the last side");
+    assert_eq!(p.sides, vec![1, 1, 1, 2]);
+    assert_eq!(p.current, 0, "both edges in the last side");
     assert_eq!(p.makes.as_deref(), Some("Fill a ring of 4 sides"));
     assert!(!p.style_applies, "smooth or straight does not shape a ring");
     // Smooth or straight leaves the picked ring alone.
@@ -7738,6 +7830,55 @@ fn an_open_ring_shows_where_and_a_click_closes_it_and_esc_steps_back() {
     key(&mut d, Key::Escape);
     assert_eq!(d.s.tool(), SELECT);
     assert_eq!(d.faces(), before);
+}
+
+/// Brief 66 part 5: where the edges that close the ring are several runs
+/// (a line branches off where two meet), the hint still finds them all.
+#[test]
+fn the_closing_hint_follows_a_chain_of_several_runs() {
+    use prism_tools::session::LOFT;
+    let mut m = prism_topo::Model::new();
+    // The closing edges run on in line through `p3`.
+    let (p0, p1, p2, p3) = (
+        DVec3::ZERO,
+        DVec3::new(3.0, 0.0, 0.0),
+        DVec3::new(3.0, 3.0, 1.0),
+        DVec3::new(1.5, 1.5, 0.5),
+    );
+    prism_ops::add_segment(&mut m, p0, p1);
+    prism_ops::add_segment(&mut m, p1, p2);
+    prism_ops::add_segment(&mut m, p2, p3);
+    prism_ops::add_segment(&mut m, p3, p0);
+    // A line off the corner between the two closing edges: they are no
+    // longer one run.
+    prism_ops::add_segment(&mut m, p3, DVec3::new(1.0, 5.0, 2.0));
+    let mut d = Driver::new(Document::with_model(m));
+    d.look(Camera {
+        eye: DVec3::new(1.5, -7.0, 6.0),
+        target: DVec3::new(1.5, 1.5, 1.0),
+    });
+    d.tool(LOFT);
+    for p in [p0.lerp(p1, 0.5), p1.lerp(p2, 0.5)] {
+        d.click(p);
+        key(&mut d, Key::Enter);
+    }
+    assert_eq!(d.s.loft_sides().len(), 2);
+    let closing = d.s.loft_closing_edges().to_vec();
+    assert_eq!(closing.len(), 2, "both closing edges, through the branch");
+    let model = d.s.model();
+    let ends: Vec<DVec3> = closing
+        .iter()
+        .flat_map(|e| {
+            let x = model.edge(*e).unwrap();
+            [model.vertex(x.a), model.vertex(x.b)]
+        })
+        .collect();
+    assert!(ends.iter().any(|p| p.distance(p3) < 1e-9));
+    assert!(!ends.iter().any(|p| p.y > 4.0), "not the branch");
+    // A click on one takes them all as the third side.
+    d.click(p2.lerp(p3, 0.5));
+    assert_eq!(d.s.loft_sides().len(), 3);
+    assert_eq!(d.s.loft_sides()[2].len(), 2);
 }
 
 // ---------- Fillet Joins step C (brief 32): picking many edges ----------

@@ -239,6 +239,10 @@ pub struct Preset {
     /// The last side steers the loft (brief 66 part 5).
     #[serde(default, skip_serializing_if = "is_unsteered")]
     pub steer: Steer,
+    /// Open flat ends of a loft through closed sections are closed by
+    /// faces (brief 66 part 5).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub caps: bool,
 }
 
 fn is_free(e: &End) -> bool {
@@ -263,6 +267,8 @@ struct PresetRead {
     sides: End,
     #[serde(default)]
     steer: Steer,
+    #[serde(default)]
+    caps: bool,
 }
 
 fn tension() -> u8 {
@@ -284,6 +290,7 @@ impl From<PresetRead> for Preset {
             closed: r.closed,
             sides: r.sides,
             steer: r.steer,
+            caps: r.caps,
         }
     }
 }
@@ -312,6 +319,7 @@ impl Default for Preset {
             closed: false,
             sides: End::default(),
             steer: Steer::None,
+            caps: false,
         }
     }
 }
@@ -679,6 +687,52 @@ fn round(sides: &[Side], turned: &[bool]) -> Vec<Nurbs> {
         .collect()
 }
 
+/// A corner of a ring that turns less than this (degrees) is no corner:
+/// the two sides meeting there are joined into one before filling (brief
+/// 66 part 5), so no patch has a corner that runs straight on.
+pub const FLAT_DEG: f64 = 5.0;
+
+/// The ring's sides with every two that meet in line (turning less than
+/// [`FLAT_DEG`]) joined into one, while three or more remain; None where
+/// none do (or the sides make no ring).
+fn flat_joined(model: &Model, sides: &[Side]) -> Option<Vec<Side>> {
+    let Shape::Ring { turned } = shape(sides, model.tol().dist * 10.0) else {
+        return None;
+    };
+    let n = sides.len();
+    if n <= 3 {
+        return None;
+    }
+    let ring = round(sides, &turned);
+    let flat = (0..n).find(|&k| {
+        let (a, b) = (&ring[k], &ring[(k + 1) % n]);
+        let (_, ta) = a.eval_d(a.domain().1);
+        let (_, tb) = b.eval_d(b.domain().0);
+        match (ta.try_normalize(), tb.try_normalize()) {
+            (Some(ta), Some(tb)) => ta.dot(tb) > FLAT_DEG.to_radians().cos(),
+            _ => false,
+        }
+    })?;
+    let next = (flat + 1) % n;
+    let edges: Vec<EdgeId> = sides[flat]
+        .edges
+        .iter()
+        .chain(&sides[next].edges)
+        .copied()
+        .collect();
+    let joined = side(model, &edges).ok()?;
+    let mut out: Vec<Side> = Vec::with_capacity(n - 1);
+    for (k, s) in sides.iter().enumerate() {
+        if k == flat {
+            out.push(joined.clone());
+        } else if k != next {
+            out.push(s.clone());
+        }
+    }
+    // Joined in turn while any more meet in line.
+    Some(flat_joined(model, &out).unwrap_or(out))
+}
+
 /// The mean of each run of `degree` knots: where a control point's
 /// influence is centred.
 fn greville(c: &Nurbs) -> Vec<f64> {
@@ -1041,6 +1095,9 @@ pub const FILL_SIDES: usize = 2;
 pub fn fill_arrows(model: &Model, sides: &[Side], preset: Preset) -> Vec<EndArrow> {
     if preset.steer != Steer::None {
         return Vec::new();
+    }
+    if let Some(j) = flat_joined(model, sides) {
+        return fill_arrows(model, &j, preset);
     }
     if preset.sides.kind == EndKind::Free || !fill_sides_apply(model, sides) {
         return Vec::new();
@@ -1439,6 +1496,11 @@ fn smooth_across(patches: &[NurbsSurface]) -> Vec<NurbsSurface> {
 /// that passes through them. None where it cannot be pulled.
 pub fn pull_spots(model: &Model, all: &[Side], preset: Preset) -> Vec<(usize, f64, f64)> {
     let (sides, steer) = steered(all, preset);
+    if steer.is_none()
+        && let Some(j) = flat_joined(model, sides)
+    {
+        return pull_spots(model, &j, preset);
+    }
     match shape(sides, model.tol().dist * 10.0) {
         Shape::Ring { .. } if steer.is_some() => Vec::new(),
         Shape::Ring { turned } => {
@@ -2250,6 +2312,11 @@ pub fn surfaces_guided(
 ) -> Result<Vec<NurbsSurface>, &'static str> {
     let all = sides;
     let (sides, steer) = steered(all, preset);
+    if steer.is_none()
+        && let Some(j) = flat_joined(model, sides)
+    {
+        return surfaces_guided(model, &j, preset, guides);
+    }
     match shape(sides, model.tol().dist * 10.0) {
         Shape::Ring { .. } if steer.is_some() => Err(STEER_FILL),
         Shape::Few if steer.is_some() => Err(STEER_FEW),
@@ -2321,6 +2388,11 @@ pub fn made_guided(
     let tol10 = model.tol().dist * 10.0;
     let all = sides;
     let (sides, steer) = steered(all, preset);
+    if steer.is_none()
+        && let Some(j) = flat_joined(model, sides)
+    {
+        return made_guided(model, &j, preset, guides);
+    }
     let picked: BTreeSet<EdgeId> = sides.iter().flat_map(|s| s.edges.clone()).collect();
     let mut w = model.clone();
     let mut faces = Vec::new();
@@ -2442,7 +2514,17 @@ pub fn made_guided(
                     (*v, on)
                 })
                 .collect();
-            faces.extend(crate::loft::lay(&mut w, surface, &rows, flipped)?);
+            let laid = crate::loft::lay(&mut w, surface, &rows, flipped)?;
+            // Caps close the open flat ends of a loft through closed
+            // sections (brief 66 part 5).
+            let caps = if preset.caps && !preset.closed && sides.iter().all(|s| s.curve.is_closed())
+            {
+                crate::loft::cap(&mut w, &laid)?
+            } else {
+                Vec::new()
+            };
+            faces.extend(laid);
+            faces.extend(caps);
         }
         Shape::Few => return Err(TOO_FEW),
         Shape::Open { .. } | Shape::Mixed => return Err(OPEN),
@@ -3426,6 +3508,108 @@ mod tests {
     }
 
     #[test]
+    fn caps_close_a_loft_through_closed_sections() {
+        let mut m = Model::new();
+        let tau = std::f64::consts::TAU;
+        let mut sides = Vec::new();
+        for (z, r) in [(0.0, 1.0), (1.5, 0.6), (3.0, 1.2)] {
+            let e =
+                crate::add_arc(&mut m, DVec3::new(0.0, 0.0, z), DVec3::Z, r, DVec3::X, tau).edges;
+            sides.push(side(&m, &e).unwrap());
+        }
+        for f in m.faces().map(|(id, _)| id).collect::<Vec<_>>() {
+            m.remove_face(f);
+        }
+        let caps = Preset {
+            caps: true,
+            ..Preset::default()
+        };
+        let (w, faces) = made(&m, &sides, Preset::default()).unwrap();
+        assert!(w.edge_faces().values().any(|fs| fs.len() == 1), "open");
+        let (w, with) = made(&m, &sides, caps).unwrap();
+        assert!(crate::check::problems(&w).is_empty());
+        assert_eq!(with.len(), faces.len() + 2);
+        assert!(w.edge_faces().values().all(|fs| fs.len() == 2), "a solid");
+        // Ends already closed by a face are left as they are.
+        let mut drawn = Model::new();
+        let mut sides = Vec::new();
+        for z in [0.0, 2.0] {
+            let e = crate::add_arc(
+                &mut drawn,
+                DVec3::new(0.0, 0.0, z),
+                DVec3::Z,
+                1.0,
+                DVec3::X,
+                tau,
+            )
+            .edges;
+            sides.push(side(&drawn, &e).unwrap());
+        }
+        let discs = drawn.faces().count();
+        let (w, _) = made(&drawn, &sides, caps).unwrap();
+        let flat = w.faces().filter(|(_, f)| !f.surface.is_curved()).count();
+        assert_eq!(flat, discs);
+        // Open sections are not capped.
+        let a = add_segment(&mut m, DVec3::new(5.0, 0.0, 0.0), DVec3::new(6.0, 0.0, 0.0)).edges;
+        let b = add_segment(&mut m, DVec3::new(5.0, 2.0, 1.0), DVec3::new(6.0, 2.0, 1.0)).edges;
+        let open = vec![side(&m, &a).unwrap(), side(&m, &b).unwrap()];
+        let (_, made_open) = made(&m, &open, caps).unwrap();
+        assert_eq!(made_open.len(), 1);
+    }
+
+    #[test]
+    fn sides_that_meet_in_line_are_one_side_of_the_fill() {
+        // Four sides: two lines in line along the bottom, then a curve up
+        // and over, and one back down.
+        let mut m = Model::new();
+        let p = |x: f64, y: f64, z: f64| DVec3::new(x, y, z);
+        let a = add_segment(&mut m, p(0.0, 0.0, 0.0), p(2.0, 0.0, 0.0)).edges;
+        let b = add_segment(&mut m, p(2.0, 0.0, 0.0), p(4.0, 0.0, 0.0)).edges;
+        let c = crate::add_spline(
+            &mut m,
+            &Nurbs::open(&[p(4.0, 0.0, 0.0), p(4.5, 2.0, 1.0), p(2.0, 3.0, 1.0)], 2).unwrap(),
+        )
+        .edges;
+        let d = crate::add_spline(
+            &mut m,
+            &Nurbs::open(&[p(2.0, 3.0, 1.0), p(-0.5, 2.0, 1.0), p(0.0, 0.0, 0.0)], 2).unwrap(),
+        )
+        .edges;
+        for f in m.faces().map(|(id, _)| id).collect::<Vec<_>>() {
+            m.remove_face(f);
+        }
+        let sides: Vec<Side> = [a, b, c, d].iter().map(|e| side(&m, e).unwrap()).collect();
+        let surfs = surfaces(&m, &sides, Preset::default()).unwrap();
+        assert_eq!(
+            surfs.len(),
+            3,
+            "filled as three sides, split round a centre"
+        );
+        // No patch has a corner where its sides run straight on: the
+        // directions along u and v never lie in line.
+        for s in &surfs {
+            let [(u0, u1), (v0, v1)] = s.domain();
+            for i in 0..=20 {
+                for j in 0..=20 {
+                    let u = u0 + (u1 - u0) * i as f64 / 20.0;
+                    let v = v0 + (v1 - v0) * j as f64 / 20.0;
+                    let (_, du, dv) = s.eval_d(u, v);
+                    let sine = du.cross(dv).length() / (du.length() * dv.length());
+                    assert!(sine > 0.1, "{sine} at {u} {v}");
+                }
+            }
+        }
+        let (w, faces) = made(&m, &sides, Preset::default()).unwrap();
+        assert_eq!(faces.len(), 3);
+        assert!(crate::check::problems(&w).is_empty());
+        // The point where the two lines meet stays.
+        assert!(
+            w.vertices()
+                .any(|(_, q)| q.distance(p(2.0, 0.0, 0.0)) < 1e-9)
+        );
+    }
+
+    #[test]
     fn older_presets_read_as_styles() {
         let p: Preset = serde_json::from_str(r#"{"straight":true,"rows":2}"#).unwrap();
         assert_eq!(
@@ -3438,6 +3622,7 @@ mod tests {
                 closed: false,
                 sides: End::default(),
                 steer: Steer::None,
+                caps: false,
             }
         );
         let p: Preset = serde_json::from_str(r#"{"straight":false,"rows":1}"#).unwrap();

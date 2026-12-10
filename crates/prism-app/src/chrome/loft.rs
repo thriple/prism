@@ -234,6 +234,14 @@ pub(super) fn card(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<
                     }
                 });
                 ui.add_space(size::MENU_PAD);
+                let mut caps = r.caps;
+                if ui
+                    .add(SoftToggle::new(&mut caps, "Caps: close the ends"))
+                    .on_hover_text("Close the open flat ends of a loft through closed sections with faces, making a solid")
+                    .changed()
+                {
+                    ops.push(PanelOp::Loft(LoftOp::Caps(caps)));
+                }
                 let mut closed = r.closed;
                 if ui
                     .add_enabled(

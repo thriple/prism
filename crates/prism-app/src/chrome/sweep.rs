@@ -6,7 +6,7 @@
 use egui::{RichText, Ui};
 use prism_tools::session::SweepOp;
 use prism_ui::theme::{color, size};
-use prism_ui::widgets::{SideCard, SoftButton, field};
+use prism_ui::widgets::{SideCard, SoftButton, SoftToggle, field};
 
 use super::panels::{PanelData, PanelOp, Panels, after_card};
 
@@ -81,6 +81,15 @@ pub(super) fn card(ui: &mut Ui, p: &mut Panels, data: &PanelData, ops: &mut Vec<
                     }
                 }
             });
+            ui.add_space(size::MENU_PAD);
+            let mut caps = r.caps;
+            if ui
+                .add(SoftToggle::new(&mut caps, "Caps: close a pipe's ends"))
+                .on_hover_text("Close the open flat ends of a pipe with faces, making a solid")
+                .changed()
+            {
+                ops.push(PanelOp::Sweep(SweepOp::Caps(caps)));
+            }
             ui.add_space(size::MENU_PAD);
             if let Some(why) = r.refused {
                 ui.label(RichText::new(why).color(color::WARN));

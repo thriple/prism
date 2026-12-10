@@ -93,6 +93,8 @@ pub enum LoftOp {
     /// The last side picked steers the loft: a rail or a spine (brief 66
     /// part 5).
     Steer(Steer),
+    /// Close the open flat ends of a loft through closed sections.
+    Caps(bool),
 }
 
 /// What the Loft window shows.
@@ -112,6 +114,8 @@ pub struct LoftPanel {
     pub closed: bool,
     /// What the last side picked is: a rail, a spine, or a section.
     pub steer: Steer,
+    /// Open flat ends closed by faces.
+    pub caps: bool,
     pub ends: [End; 2],
     /// The ends shape the loft: through sections, two of them or in a
     /// smooth style.
@@ -1092,7 +1096,10 @@ impl Session {
                 }
             }
         }
-        Vec::new()
+        // Else the shortest chain of several runs between them (broken
+        // where other lines branch off), along edges in no side, through no
+        // point of one, and turning no sharper than a side may.
+        shortest_chain(model, &used, a, b, self.loft_turn_rad()).unwrap_or_default()
     }
 
     /// Finish the side being picked.
@@ -1151,7 +1158,8 @@ impl Session {
             || ((p.ends != old.ends || p.style != old.style)
                 && (self.loft_ends_apply(p) || self.loft_ends_apply(old)))
             || (p.sides != old.sides && self.loft_fill_sides_apply())
-            || p.steer != old.steer;
+            || p.steer != old.steer
+            || p.caps != old.caps;
         self.loft_preset = p;
         if !shapes {
             self.loft_update();
@@ -1267,6 +1275,10 @@ impl Session {
                 self.loft_ghosts = on;
                 self.lofting.ghosts = self.loft_ghost_surfaces();
             }
+            LoftOp::Caps(caps) => self.loft_set_preset(Preset {
+                caps,
+                ..self.loft_preset
+            }),
             LoftOp::Steer(steer) => self.loft_set_preset(Preset {
                 steer,
                 ..self.loft_preset
@@ -1375,6 +1387,7 @@ impl Session {
                 ghosts: self.loft_ghosts,
                 closed: self.loft_preset.closed,
                 steer: self.loft_preset.steer,
+                caps: self.loft_preset.caps,
                 ends: self.loft_preset.ends,
                 ends_apply: self.loft_ends_apply(self.loft_preset),
                 fill_sides: self.loft_preset.sides,
@@ -1666,4 +1679,96 @@ fn between_ends(
     let j = verts.iter().position(|x| *x == b)?;
     let (lo, hi) = (i.min(j), i.max(j));
     (lo < hi).then(|| run[lo..hi].to_vec())
+}
+
+/// The shortest chain of edges (by length) from `a` to `b`, using no edge
+/// in `used`, passing through no other point of one, and turning by no
+/// more than `turn` (radians) where two of its edges meet.
+fn shortest_chain(
+    model: &prism_topo::Model,
+    used: &BTreeSet<EdgeId>,
+    a: prism_topo::VertexId,
+    b: prism_topo::VertexId,
+    turn: f64,
+) -> Option<Vec<EdgeId>> {
+    use std::cmp::Reverse;
+    use std::collections::{BTreeMap, BinaryHeap};
+    let blocked: BTreeSet<prism_topo::VertexId> = used
+        .iter()
+        .filter_map(|e| model.edge(*e))
+        .flat_map(|x| [x.a, x.b])
+        .filter(|v| *v != a && *v != b)
+        .collect();
+    let mut next: BTreeMap<prism_topo::VertexId, Vec<(EdgeId, prism_topo::VertexId, f64)>> =
+        BTreeMap::new();
+    for (id, e) in model.edges() {
+        if used.contains(&id) || blocked.contains(&e.a) || blocked.contains(&e.b) || e.a == e.b {
+            continue;
+        }
+        let len: f64 = model
+            .edge_points(id)
+            .windows(2)
+            .map(|w| w[0].distance(w[1]))
+            .sum();
+        next.entry(e.a).or_default().push((id, e.b, len));
+        next.entry(e.b).or_default().push((id, e.a, len));
+    }
+    // Dijkstra's search; lengths are kept in whole nanometres so they order.
+    let mut best: BTreeMap<prism_topo::VertexId, (u64, Option<(EdgeId, prism_topo::VertexId)>)> =
+        BTreeMap::new();
+    let mut heap = BinaryHeap::new();
+    best.insert(a, (0, None));
+    heap.push(Reverse((0u64, a)));
+    while let Some(Reverse((d, v))) = heap.pop() {
+        if v == b {
+            break;
+        }
+        if best.get(&v).is_some_and(|(k, _)| *k < d) {
+            continue;
+        }
+        // The way the chain arrives at `v`.
+        let arriving = best
+            .get(&v)
+            .and_then(|(_, by)| *by)
+            .and_then(|(e, _)| leaving(model, e, v).map(|d| -d));
+        for (e, w, len) in next.get(&v).into_iter().flatten() {
+            if let (Some(i), Some(o)) = (arriving, leaving(model, *e, v))
+                && i.angle_between(o) > turn
+            {
+                continue;
+            }
+            let nd = d + (len * 1e9).round() as u64;
+            if best.get(w).is_none_or(|(k, _)| nd < *k) {
+                best.insert(*w, (nd, Some((*e, v))));
+                heap.push(Reverse((nd, *w)));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut v = b;
+    while v != a {
+        let (_, Some((e, from))) = best.get(&v)? else {
+            return None;
+        };
+        out.push(*e);
+        v = *from;
+    }
+    out.reverse();
+    (!out.is_empty()).then_some(out)
+}
+
+/// The direction edge `e` leaves point `v` in.
+fn leaving(model: &prism_topo::Model, e: EdgeId, v: prism_topo::VertexId) -> Option<DVec3> {
+    let x = model.edge(e)?;
+    let pts = model.edge_points(e);
+    let n = pts.len();
+    if n < 2 {
+        return None;
+    }
+    let d = if x.a == v {
+        pts[1] - pts[0]
+    } else {
+        pts[n - 2] - pts[n - 1]
+    };
+    d.try_normalize()
 }

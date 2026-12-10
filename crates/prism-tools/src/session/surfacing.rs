@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use prism_doc::Command;
 use prism_math::DVec3;
-use prism_topo::EdgeId;
+use prism_topo::{EdgeId, FaceId};
 use prism_view::overlay::{Line, Overlay};
 
 use prism_ops::sweep::Shape;
@@ -23,6 +23,8 @@ pub(super) struct SurfacePick {
     action: &'static str,
     /// The selected edges the ghost was made for.
     key: Vec<EdgeId>,
+    /// And the selected faces (a face to sweep into a solid).
+    key_faces: Vec<FaceId>,
     /// Why the selection does not make it yet, if it does not.
     why: Option<&'static str>,
     /// The edges of the faces it would make.
@@ -36,11 +38,22 @@ fn surface_action(id: &str) -> Option<&'static str> {
         .find(|a| *a == id)
 }
 
-pub(super) fn command(action: &str, edges: BTreeSet<EdgeId>, shape: Shape) -> Command {
+/// The command for `action` from the selected curves (and, for Sweep, a
+/// face to sweep into a solid).
+pub(super) fn command(
+    action: &str,
+    edges: BTreeSet<EdgeId>,
+    faces: BTreeSet<FaceId>,
+    shape: Shape,
+) -> Command {
     match action {
         "surf.loft" => Command::Loft { edges },
         "surf.revolve" => Command::Revolve { edges },
-        "surf.sweep" => Command::Sweep { edges, shape },
+        "surf.sweep" => Command::Sweep {
+            edges,
+            shape,
+            faces,
+        },
         _ => Command::Patch { edges },
     }
 }
@@ -55,6 +68,8 @@ pub struct SweepInfo {
     /// The size at the end, 1 unchanged.
     pub scale: String,
     pub upright: bool,
+    /// A pipe's open ends closed by faces.
+    pub caps: bool,
     /// A change makes the last sweep again.
     pub changes_last: bool,
     pub refused: Option<&'static str>,
@@ -68,6 +83,7 @@ pub enum SweepOp {
     /// A scale ("0.5") or a percentage ("50%").
     Scale(String),
     Upright(bool),
+    Caps(bool),
 }
 
 pub const BAD_TWIST: &str = "Type the twist in degrees, such as 90.";
@@ -92,7 +108,7 @@ fn how(action: &str) -> &'static str {
             "Revolve: click the outline or curves to turn (any shape, open or closed) and the straight line to turn them about · Enter makes it · Esc leaves"
         }
         "surf.sweep" => {
-            "Sweep: click the profile and the path it runs along · Enter makes it · Esc leaves"
+            "Sweep: click the profile and the path it runs along (or a curved face and a path, for a solid) · Enter makes it · Esc leaves"
         }
         _ => "Patch: click curves joined end to end in a ring · Enter makes it · Esc leaves",
     }
@@ -115,7 +131,8 @@ impl Session {
             return;
         };
         let edges = self.selection.edges.clone();
-        let refused = command(action, edges, self.sweep_shape).refusal(self.work_model());
+        let faces = self.selection.faces.clone();
+        let refused = command(action, edges, faces, self.sweep_shape).refusal(self.work_model());
         if refused.is_none() {
             self.surface_pick = None;
             self.surface_from_selection(action);
@@ -135,6 +152,7 @@ impl Session {
         self.surface_pick = Some(SurfacePick {
             action,
             key: Vec::new(),
+            key_faces: Vec::new(),
             why: None,
             ghost: Vec::new(),
         });
@@ -156,12 +174,21 @@ impl Session {
             return;
         };
         let key: Vec<EdgeId> = self.selection.edges.iter().copied().collect();
-        if key == p.key && (!p.ghost.is_empty() || p.why.is_some() || key.is_empty()) {
+        let key_faces: Vec<FaceId> = self.selection.faces.iter().copied().collect();
+        if key == p.key
+            && key_faces == p.key_faces
+            && (!p.ghost.is_empty() || p.why.is_some() || key.is_empty())
+        {
             return;
         }
         let action = p.action;
         let model = self.work_model();
-        let c = command(action, key.iter().copied().collect(), self.sweep_shape);
+        let c = command(
+            action,
+            key.iter().copied().collect(),
+            key_faces.iter().copied().collect(),
+            self.sweep_shape,
+        );
         let (why, ghost) = match c.refusal(model) {
             Some(why) => (Some(why), Vec::new()),
             None => {
@@ -179,6 +206,7 @@ impl Session {
         self.surface_pick = Some(SurfacePick {
             action,
             key,
+            key_faces,
             why,
             ghost,
         });
@@ -228,6 +256,7 @@ impl Session {
             twist: short(s.twist.to_degrees()),
             scale: short(s.scale),
             upright: s.upright,
+            caps: s.caps,
             changes_last,
             refused: self.sweep_notice,
         })
@@ -268,6 +297,7 @@ impl Session {
                 }
             }
             SweepOp::Upright(u) => shape.upright = u,
+            SweepOp::Caps(c) => shape.caps = c,
         }
         if self.sweep_notice.is_none() && !(shape.scale > 0.0 && shape.scale <= 100.0) {
             self.sweep_notice = Some(prism_ops::sweep::BAD_SCALE);
@@ -284,11 +314,11 @@ impl Session {
             p.why = None;
             self.surface_update();
         } else if self.sweep_last_live() {
-            let edges = self.sweep_last.clone().unwrap_or_default();
+            let (edges, faces) = self.sweep_last.clone().unwrap_or_default();
             if self.doc.undo() {
                 self.model_changed();
             }
-            let c = command("surf.sweep", edges, shape);
+            let c = command("surf.sweep", edges, faces, shape);
             match c.refusal(self.work_model()) {
                 None => {
                     self.selection = prism_ops::Selection::default();

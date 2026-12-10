@@ -128,7 +128,8 @@ impl Session {
     /// Loft, Revolve, Sweep or Patch from the selected curves. The new faces are selected; a refusal says why.
     pub(super) fn surface_from_selection(&mut self, action: &str) {
         let edges = self.selection.edges.clone();
-        let c = super::surfacing::command(action, edges.clone(), self.sweep_shape);
+        let faces = self.selection.faces.clone();
+        let c = super::surfacing::command(action, edges.clone(), faces.clone(), self.sweep_shape);
         self.cage_notice = c.refusal(self.work_model());
         self.sweep_notice = None;
         if self.cage_notice.is_none() {
@@ -137,7 +138,7 @@ impl Session {
             if self.run(c) {
                 self.select_new_faces(&before);
                 // The Sweep window can make it again, changed.
-                self.sweep_last = (action == "surf.sweep").then_some(edges);
+                self.sweep_last = (action == "surf.sweep").then_some((edges, faces));
             }
         }
         self.overlay_dirty = true;

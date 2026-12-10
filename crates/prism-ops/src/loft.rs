@@ -596,6 +596,75 @@ pub fn loft(model: &mut Model, edges: &BTreeSet<EdgeId>) -> Result<Vec<FaceId>, 
     Ok(faces)
 }
 
+pub const CAP_NOT_FLAT: &str = "An open end is not flat, so it cannot be capped.";
+
+/// Caps (brief 66 part 5): every open end of `faces` (a loop of their
+/// edges that no other face uses) closed by a flat face, where the loop
+/// lies in one plane. The faces made; refused, saying why, where an open
+/// end is not flat. Ends already closed by a face are left as they are.
+pub(crate) fn cap(model: &mut Model, faces: &[FaceId]) -> Result<Vec<FaceId>, &'static str> {
+    let ours: BTreeSet<FaceId> = faces.iter().copied().collect();
+    let open: Vec<EdgeId> = model
+        .edge_faces()
+        .into_iter()
+        .filter(|(_, fs)| fs.len() == 1 && ours.contains(&fs[0]))
+        .map(|(e, _)| e)
+        .collect();
+    // Group the open edges into loops by the points they share.
+    let mut groups: Vec<(BTreeSet<VertexId>, BTreeSet<EdgeId>)> = Vec::new();
+    for e in open {
+        let Some(x) = model.edge(e) else { continue };
+        let ends = [x.a, x.b];
+        let mut joined: (BTreeSet<VertexId>, BTreeSet<EdgeId>) =
+            (ends.into_iter().collect(), [e].into_iter().collect());
+        groups.retain(|(vs, es)| {
+            if ends.iter().any(|v| vs.contains(v)) {
+                joined.0.extend(vs.iter().copied());
+                joined.1.extend(es.iter().copied());
+                false
+            } else {
+                true
+            }
+        });
+        groups.push(joined);
+    }
+    let tol = model.tol();
+    let mut made = Vec::new();
+    for (_, edges) in groups {
+        let pts: Vec<DVec3> = edges.iter().flat_map(|e| model.edge_points(*e)).collect();
+        // The points are not in order round the loop: the plane through
+        // three far apart.
+        let p0 = pts[0];
+        let far = |from: &dyn Fn(DVec3) -> f64| {
+            pts.iter()
+                .copied()
+                .max_by(|a, b| from(*a).total_cmp(&from(*b)))
+                .unwrap_or(p0)
+        };
+        let p1 = far(&|p| p.distance(p0));
+        let d = (p1 - p0).normalize_or_zero();
+        let p2 = far(&|p| (p - p0).cross(d).length());
+        let n = (p1 - p0).cross(p2 - p0);
+        if n.length() <= tol.area() {
+            return Err(CAP_NOT_FLAT);
+        }
+        let plane = prism_math::Plane::new(p0, n);
+        if pts.iter().any(|p| !plane.contains(*p, &tol)) {
+            return Err(CAP_NOT_FLAT);
+        }
+        made.extend(crate::regions::rebuild_plane(
+            model,
+            &plane,
+            &edges,
+            &tol,
+            crate::regions::Fill::Closing(None),
+            0.0,
+        ));
+    }
+    made.retain(|f| model.face(*f).is_some());
+    Ok(made)
+}
+
 pub const NO_AXIS: &str = "Select the outline or curves to turn (any shape, open or closed) and one straight line to turn them about (a line that touches none of the others).";
 pub const TOUCHES_AXIS: &str = "A curve touches or crosses the axis. For shapes that close on the axis, use Follow Me with lines and arcs.";
 

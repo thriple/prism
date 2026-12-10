@@ -1,6 +1,6 @@
 # Brief 66: Loft & Sweep Controls
 
-Status: **parts 1 to 4 built** (2026-12-08 and 09, NOTES; rails and a spine moved to part 5); part 5a (Sweep twist, end scale, upright) and 5b (loft rails and spines) built 2026-12-10; the rest of part 5 and part 6 not started. Owner: "continue to Loft & Sweep Controls" (2026-12-08).
+Status: **built** (parts 1 to 4 on 2026-12-08 and 09, parts 5 and 6 on 2026-12-10; NOTES). Owner: "continue to Loft & Sweep Controls" (2026-12-08).
 
 Scope: the PLAN row "Loft & Sweep Controls", `docs/feature-map.md` rows B and C (loft styles, end conditions, guide curves, rails, start points, live loft, Sweep twist and scale, caps, closing chains, cusps).
 
@@ -60,7 +60,9 @@ Read first:
 - Loft: a rail or a spine picked to steer the sections (moved from part 3). **Built (5b, 2026-12-10):** the last curve picked, Steer in the Loft window. NOTES.
 - Caps on lofts and the pipe.
 - The closing-edge hint finds a chain of several runs; thin corners at cusps.
+- **Built (5c, 2026-12-10):** Caps toggles in both windows; the hint follows a smooth chain through branches; sides meeting in line are filled as one. NOTES.
 
 ## Part 6: Extrude a curved face
 
 - A curved face extruded straight or along a path into a solid, from the same card.
+- **Built (2026-12-10):** select a freeform face and a path, then Draw > Surface > Sweep; the Sweep window changes it. NOTES.

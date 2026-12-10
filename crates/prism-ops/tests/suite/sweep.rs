@@ -283,6 +283,179 @@ fn an_upright_profile_keeps_level_up_a_climbing_path() {
     );
 }
 
+/// Every edge has two faces: the faces close a solid.
+fn closed(m: &Model) -> bool {
+    m.edge_faces().values().all(|fs| fs.len() == 2)
+}
+
+#[test]
+fn caps_close_a_pipe_into_a_solid() {
+    let mut m = Model::new();
+    let path = open(&[
+        [0.0, 0.0, 0.0],
+        [0.0, 3.0, 0.0],
+        [3.0, 5.0, 2.0],
+        [6.0, 5.0, 2.0],
+    ]);
+    add_spline(&mut m, &path);
+    add_circle(&mut m, DVec3::ZERO, DVec3::Y, 0.4);
+    for f in m.faces().map(|(id, _)| id).collect::<Vec<_>>() {
+        m.remove_face(f);
+    }
+    let edges = all(&m);
+    let mut capped = m.clone();
+    let faces = sweep::sweep(&mut m, &edges).unwrap();
+    assert!(!closed(&m), "open ends without caps");
+    let shape = sweep::Shape {
+        caps: true,
+        ..Default::default()
+    };
+    let with = sweep::sweep_shaped(&mut capped, &edges, &shape).unwrap();
+    clean(&capped);
+    assert_eq!(with.len(), faces.len() + 2, "a cap at each end");
+    // The path is a loose curve; every face edge has two faces.
+    assert!(closed(&capped));
+    // The end cap is flat and square to the path's end.
+    let flat: Vec<_> = with
+        .iter()
+        .filter(|f| !capped.face(**f).unwrap().surface.is_curved())
+        .collect();
+    assert_eq!(flat.len(), 2);
+    // Each faces out: away from the pipe, along the path at its end.
+    for f in flat {
+        let plane = *capped.face(*f).unwrap().surface.plane().unwrap();
+        let (at, out) = if plane.origin.y < 1.0 {
+            (0.0, -path.eval_d(0.0).1)
+        } else {
+            (1.0, path.eval_d(1.0).1)
+        };
+        assert!(plane.contains(path.eval(at), &capped.tol()));
+        assert!(
+            plane.normal.dot(out.normalize()) > 0.999,
+            "{}",
+            plane.normal
+        );
+    }
+}
+
+/// A curved sheet (one freeform face lofted between two bumps) and a
+/// path through `path`.
+fn sheet_and_path(path: &[[f64; 3]]) -> (Model, FaceId, BTreeSet<EdgeId>) {
+    let mut m = Model::new();
+    add_spline(
+        &mut m,
+        &open(&[
+            [0.0, 0.0, 0.0],
+            [1.5, 0.0, 0.8],
+            [2.5, 0.0, 0.8],
+            [4.0, 0.0, 0.0],
+        ]),
+    );
+    add_spline(
+        &mut m,
+        &open(&[
+            [0.0, 3.0, 0.2],
+            [1.5, 3.0, 1.0],
+            [2.5, 3.0, 0.6],
+            [4.0, 3.0, 0.2],
+        ]),
+    );
+    let edges = all(&m);
+    let faces = prism_ops::loft::loft(&mut m, &edges).unwrap();
+    assert_eq!(faces.len(), 1);
+    let before = all(&m);
+    if path.len() == 2 {
+        add_segment(
+            &mut m,
+            DVec3::from_array(path[0]),
+            DVec3::from_array(path[1]),
+        );
+    } else {
+        add_spline(&mut m, &open(path));
+    }
+    let path_edges = all(&m).difference(&before).copied().collect();
+    (m, faces[0], path_edges)
+}
+
+/// The faces' edges each have two faces (loose path edges aside).
+fn solid(m: &Model) -> bool {
+    m.edge_faces()
+        .values()
+        .all(|fs| fs.is_empty() || fs.len() == 2)
+        && m.edge_faces().values().any(|fs| fs.len() == 2)
+}
+
+#[test]
+fn a_curved_face_swept_straight_is_an_exact_solid() {
+    // A path straight up, away from the sheet.
+    let (m, face, path) = sheet_and_path(&[[6.0, 0.0, 0.0], [6.0, 0.0, 2.0]]);
+    let faces: BTreeSet<FaceId> = [face].into();
+    let (w, made) = sweep::face_swept(&m, &faces, &path, &sweep::Shape::default()).unwrap();
+    clean(&w);
+    assert!(solid(&w));
+    assert_eq!(made.len(), 6, "the face, its copy and four sides");
+    assert!(w.face(face).is_none(), "the face became the solid");
+    // The copy is the face moved up exactly 2.
+    let f = m.face(face).unwrap().surface.patch().unwrap().clone();
+    let top = made
+        .iter()
+        .filter_map(|id| w.face(*id)?.surface.patch().cloned())
+        .find(|p| p.surface.eval(0.5, 0.5).z > 1.5)
+        .expect("the copy at the top");
+    for (u, v) in [(0.2, 0.3), (0.5, 0.5), (0.9, 0.1)] {
+        let q = f.surface.eval(u, v) + DVec3::new(0.0, 0.0, 2.0);
+        assert!(top.distance(q) < 1e-9, "{}", top.distance(q));
+    }
+    // Every face of it faces out: up on top, down at the bottom.
+    let n = |p: &prism_geom::Patch| p.normal(0.5, 0.5);
+    assert!(n(&top).z > 0.5);
+}
+
+#[test]
+fn a_curved_face_swept_along_a_curve_turns_with_it() {
+    // A path from beneath the sheet, curving over to the side.
+    let (m, face, path) = sheet_and_path(&[
+        [2.0, 1.5, 0.0],
+        [2.0, 1.5, 2.0],
+        [3.0, 1.5, 3.5],
+        [5.0, 1.5, 4.0],
+    ]);
+    let faces: BTreeSet<FaceId> = [face].into();
+    let shape = sweep::Shape {
+        twist: 20f64.to_radians(),
+        scale: 0.8,
+        ..Default::default()
+    };
+    let (w, made) = sweep::face_swept(&m, &faces, &path, &shape).unwrap();
+    clean(&w);
+    assert!(solid(&w));
+    assert_eq!(made.len(), 6);
+    // Refusals: a flat face, two faces, a path along the face.
+    let mut flat = Model::new();
+    prism_ops::add_rect(&mut flat, 0.0, 0.0, 1.0, 1.0, 0.0);
+    let f: BTreeSet<FaceId> = flat.faces().map(|(id, _)| id).collect();
+    let before = all(&flat);
+    add_segment(
+        &mut flat,
+        DVec3::new(3.0, 0.0, 0.0),
+        DVec3::new(3.0, 0.0, 1.0),
+    );
+    let p: BTreeSet<EdgeId> = all(&flat).difference(&before).copied().collect();
+    assert_eq!(
+        sweep::face_swept(&flat, &f, &p, &shape).err(),
+        Some(sweep::FACE_KIND)
+    );
+    let (m, face, path) = sheet_and_path(&[[6.0, 0.0, 0.0], [9.0, 0.0, 0.0]]);
+    assert_eq!(
+        sweep::face_swept(&m, &[face].into(), &path, &shape).err(),
+        Some(sweep::FACE_ALONG)
+    );
+    assert_eq!(
+        sweep::face_swept(&m, &BTreeSet::new(), &path, &shape).err(),
+        Some(sweep::FACE_AND_PATH)
+    );
+}
+
 #[test]
 fn a_ring_of_four_curves_is_patched_exactly_along_all_four() {
     let mut m = Model::new();

@@ -752,7 +752,7 @@ pub struct Session {
     /// The Sweep window's twist, end scale and upright (brief 66 part 5).
     sweep_shape: prism_ops::sweep::Shape,
     /// The curves of the last sweep made, for the window to make it again.
-    sweep_last: Option<BTreeSet<prism_topo::EdgeId>>,
+    sweep_last: Option<(BTreeSet<prism_topo::EdgeId>, BTreeSet<prism_topo::FaceId>)>,
     sweep_notice: Option<&'static str>,
     /// The pointer is over a closed group with a tool that cannot change it.
     over_closed_group: bool,

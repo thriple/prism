@@ -98,6 +98,10 @@ pub enum Command {
         edges: std::collections::BTreeSet<prism_topo::EdgeId>,
         #[serde(default, skip_serializing_if = "prism_ops::sweep::Shape::is_plain")]
         shape: prism_ops::sweep::Shape,
+        /// A freeform face swept along the curve into a solid (brief 66
+        /// part 6); none for a sweep of two curves.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+        faces: std::collections::BTreeSet<FaceId>,
     },
     /// The surface inside a ring of curves (Patch).
     Patch {
@@ -1708,9 +1712,12 @@ impl Command {
             | Command::Soften { edges, .. }
             | Command::Loft { edges, .. }
             | Command::Revolve { edges, .. }
-            | Command::Sweep { edges, .. }
             | Command::Patch { edges, .. }
             | Command::RoundEdges { edges, .. } => t.edges.extend(edges),
+            Command::Sweep { edges, faces, .. } => {
+                t.edges.extend(edges);
+                t.faces.extend(faces);
+            }
             Command::RoundEdge { edge, .. } => {
                 t.edges.insert(*edge);
             }
@@ -1803,9 +1810,16 @@ impl Command {
             Command::Project { edges, face } => {
                 prism_ops::trim::project(&mut m.clone(), edges, *face).err()
             }
-            Command::Sweep { edges, shape } => {
-                prism_ops::sweep::swept_shaped(m, edges, shape).err()
+            Command::Sweep {
+                edges,
+                shape,
+                faces,
+            } => if faces.is_empty() {
+                prism_ops::sweep::swept_shaped(m, edges, shape).map(|_| ())
+            } else {
+                prism_ops::sweep::face_swept(m, faces, edges, shape).map(|_| ())
             }
+            .err(),
             Command::Patch { edges } => prism_ops::sweep::patched(m, edges).err(),
             Command::Weld { edges } => prism_ops::curves::weld_refusal(m, edges),
             Command::ConvertCurve { edges } => prism_ops::convert::refusal(m, edges),
@@ -1943,8 +1957,16 @@ impl Command {
             Command::Project { edges, face } => {
                 let _ = prism_ops::trim::project(m, edges, *face);
             }
-            Command::Sweep { edges, shape } => {
-                let _ = prism_ops::sweep::sweep_shaped(m, edges, shape);
+            Command::Sweep {
+                edges,
+                shape,
+                faces,
+            } => {
+                if faces.is_empty() {
+                    let _ = prism_ops::sweep::sweep_shaped(m, edges, shape);
+                } else if let Ok((w, _)) = prism_ops::sweep::face_swept(m, faces, edges, shape) {
+                    *m = w;
+                }
             }
             Command::Patch { edges } => {
                 let _ = prism_ops::sweep::patch(m, edges);

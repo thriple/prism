@@ -43,6 +43,9 @@ pub struct Shape {
     /// Kept upright: its up stays as near the blue axis as the path
     /// allows, instead of turning with the path's bends.
     pub upright: bool,
+    /// A pipe's open flat ends closed by faces.
+    #[serde(default)]
+    pub caps: bool,
 }
 
 impl Default for Shape {
@@ -51,6 +54,7 @@ impl Default for Shape {
             twist: 0.0,
             scale: 1.0,
             upright: false,
+            caps: false,
         }
     }
 }
@@ -120,6 +124,26 @@ fn carried(
     path: &Nurbs,
     shape: &Shape,
 ) -> Result<(Vec<Nurbs>, Vec<f64>), &'static str> {
+    let (moves, params) = frames(path, shape)?;
+    let copies = moves
+        .iter()
+        .enumerate()
+        .map(|(k, m)| {
+            if k == 0 {
+                // No turn, twist or scale yet: the profile itself.
+                profile.clone()
+            } else {
+                profile.transformed(m)
+            }
+        })
+        .collect();
+    Ok((copies, params))
+}
+
+/// The moves that carry something at `path`'s start along it, turning
+/// with it (or kept upright), twisted and scaled as `shape` says (the
+/// first is no move), and each one's share of the way along.
+fn frames(path: &Nurbs, shape: &Shape) -> Result<(Vec<DAffine3>, Vec<f64>), &'static str> {
     let (lo, hi) = path.domain();
     // Enough copies that a twist turns no more than 15 degrees between two.
     let turns = (shape.twist.abs().to_degrees() / 15.0).ceil() as usize;
@@ -192,23 +216,23 @@ fn carried(
         *p /= length;
     }
     let base = DMat3::from_cols(t0, rs[0], t0.cross(rs[0]));
-    let mut copies = Vec::with_capacity(n + 1);
+    let mut moves = Vec::with_capacity(n + 1);
     for k in 0..=n {
         let (x1, t1, r1, s) = (xs[k], ts[k], rs[k], params[k]);
         if k == 0 {
-            // No turn, twist or scale yet: the profile itself.
-            copies.push(profile.clone());
+            moves.push(DAffine3::IDENTITY);
             continue;
         }
         let turn = DMat3::from_cols(t1, r1, t1.cross(r1)) * base.transpose();
         let twist = DMat3::from_axis_angle(t1, shape.twist * s);
         let size = 1.0 + (shape.scale - 1.0) * s;
-        let m = DAffine3::from_translation(x1)
-            * DAffine3::from_mat3(twist * turn * size)
-            * DAffine3::from_translation(-x0);
-        copies.push(profile.transformed(&m));
+        moves.push(
+            DAffine3::from_translation(x1)
+                * DAffine3::from_mat3(twist * turn * size)
+                * DAffine3::from_translation(-x0),
+        );
     }
-    Ok((copies, params))
+    Ok((moves, params))
 }
 
 /// Of two open curves, which is the profile and which the path (turned
@@ -312,14 +336,16 @@ pub fn swept_shaped(
         (true, true) => return Err(BOTH_CLOSED),
         (false, false) => {
             let (profile, path) = profile_and_path(a, b);
-            if straight(&path)
-                && (shape.is_plain()
-                    || *shape
-                        == Shape {
-                            upright: true,
-                            ..Shape::default()
-                        })
-            {
+            // Caps only close a pipe; an open profile's ends are not flat.
+            let bare = Shape {
+                caps: false,
+                ..*shape
+            };
+            let upright = Shape {
+                upright: true,
+                ..Shape::default()
+            };
+            if straight(&path) && (bare.is_plain() || bare == upright) {
                 // Along a straight path, sliding is turning: exact.
                 let surface = slid(&profile.curve, &path).ok_or(DEGENERATE)?;
                 let path_edges = if std::ptr::eq(profile, a) {
@@ -336,7 +362,7 @@ pub fn swept_shaped(
             } else {
                 // Along a curved path the profile turns with it, as a
                 // pipe's circle does.
-                let (copies, params) = carried(&profile.curve, &path, shape)?;
+                let (copies, params) = carried(&profile.curve, &path, &bare)?;
                 let surface = prism_kernel::kernel().skin(&copies, &params)?;
                 let rows = vec![(0.0, profile.edges.clone()), (1.0, Vec::new())];
                 lay(&mut w, surface, &rows, false)?
@@ -351,7 +377,12 @@ pub fn swept_shaped(
             let p = surface.eval(u0, v0);
             let flipped = surface.normal(u0, v0).dot(p - middle(&profile.curve)) < 0.0;
             let rows = vec![(0.0, profile.edges.clone()), (1.0, Vec::new())];
-            lay(&mut w, surface, &rows, flipped)?
+            let mut faces = lay(&mut w, surface, &rows, flipped)?;
+            if shape.caps {
+                let caps = crate::loft::cap(&mut w, &faces)?;
+                faces.extend(caps);
+            }
+            faces
         }
     };
     Ok((w, faces))
@@ -459,4 +490,214 @@ pub fn patch(model: &mut Model, edges: &BTreeSet<EdgeId>) -> Result<Vec<FaceId>,
     let (w, faces) = patched(model, edges)?;
     *model = w;
     Ok(faces)
+}
+
+pub const FACE_AND_PATH: &str =
+    "Select one curved face and one path (a curve, line or arc) to sweep it into a solid.";
+pub const FACE_KIND: &str =
+    "Only a freeform face can be swept into a solid yet; a flat face is pulled with Push/Pull.";
+pub const FACE_ALONG: &str =
+    "The path runs along the face where it starts, so the face would sweep flat.";
+pub const FACE_SOLID: &str = "The face swept along this path does not close a solid.";
+
+/// The solid a freeform face sweeps (brief 66 part 6): the face carried
+/// along the path (from the path's start, turning, twisting and scaling as
+/// a sweep does), its copy at the end and the sides its edges sweep,
+/// closed and facing out. A straight path with no twist or scale makes an
+/// exact extrusion; otherwise the sides are fitted through the edges'
+/// copies, as a pipe is. The face is replaced by the solid (on a solid,
+/// by its sides and end, as Push/Pull of a freeform face does).
+pub fn face_swept(
+    model: &Model,
+    faces: &BTreeSet<FaceId>,
+    edges: &BTreeSet<EdgeId>,
+    shape: &Shape,
+) -> Result<(Model, Vec<FaceId>), &'static str> {
+    if !(shape.scale > 0.0 && shape.scale <= 100.0) || !shape.twist.is_finite() {
+        return Err(BAD_SCALE);
+    }
+    let [face] = faces.iter().copied().collect::<Vec<_>>()[..] else {
+        return Err(FACE_AND_PATH);
+    };
+    let f = model.face(face).ok_or(FACE_AND_PATH)?;
+    // The face's own edges selected with it are not the path.
+    let own: BTreeSet<EdgeId> = f.edge_ids().collect();
+    let edges: BTreeSet<EdgeId> = edges.difference(&own).copied().collect();
+    let list = sections(model, &edges);
+    let [path] = list.as_slice() else {
+        return Err(FACE_AND_PATH);
+    };
+    if path.curve.is_closed() {
+        return Err(FACE_AND_PATH);
+    }
+    let patch = f.surface.patch().ok_or(FACE_KIND)?.clone();
+    // The path runs from its end nearer the face.
+    let pts: Vec<DVec3> = f.loops().flatten().map(|v| model.vertex(*v)).collect();
+    let centre = pts.iter().sum::<DVec3>() / pts.len().max(1) as f64;
+    let (p0, p1) = ends(&path.curve);
+    let path = if p1.distance(centre) < p0.distance(centre) {
+        path.curve.reversed()
+    } else {
+        path.curve.clone()
+    };
+    let (lo, _) = path.domain();
+    let t0 = path.eval_d(lo).1.try_normalize().ok_or(DEGENERATE)?;
+    let n = patch.normal_at(patch.project(centre));
+    // Out: the face's normal side leads.
+    let lead = t0.dot(n);
+    if lead.abs() < 0.05 {
+        return Err(FACE_ALONG);
+    }
+    let out = lead > 0.0;
+    let bare = Shape {
+        caps: false,
+        ..*shape
+    };
+    let exact = straight(&path)
+        && (bare.is_plain()
+            || bare
+                == Shape {
+                    upright: true,
+                    ..Shape::default()
+                });
+    let (moves, params) = if exact {
+        let (a, b) = ends(&path);
+        (
+            vec![DAffine3::IDENTITY, DAffine3::from_translation(b - a)],
+            vec![0.0, 1.0],
+        )
+    } else {
+        frames(&path, &bare)?
+    };
+    let end = *moves.last().ok_or(DEGENERATE)?;
+    let eps = model.tol().dist * 0.1;
+
+    let mut s = Model::with_tol(model.tol());
+    let mut low: BTreeMap<VertexId, VertexId> = BTreeMap::new();
+    let mut up: BTreeMap<VertexId, VertexId> = BTreeMap::new();
+    for v in f.loops().flatten() {
+        if !low.contains_key(v) {
+            let p = model.vertex(*v);
+            low.insert(*v, s.add_vertex(p));
+            up.insert(*v, s.add_vertex(end.transform_point3(p)));
+        }
+    }
+    let mut rise: BTreeMap<VertexId, EdgeId> = BTreeMap::new();
+    let mut bottom_of: BTreeMap<EdgeId, EdgeId> = BTreeMap::new();
+    let mut top_of: BTreeMap<EdgeId, EdgeId> = BTreeMap::new();
+    for side in f.sides() {
+        if bottom_of.contains_key(&side.edge) {
+            continue;
+        }
+        let e = model.edge(side.edge).ok_or(DEGENERATE)?;
+        let c = sides::piece(model, side.edge, e.a)?;
+        // u along the edge from a to b, v along the path.
+        let surface = if exact {
+            NurbsSurface::extrusion(&c, end.translation).ok_or(DEGENERATE)?
+        } else {
+            let copies: Vec<Nurbs> = moves.iter().map(|m| c.transformed(m)).collect();
+            prism_kernel::kernel().skin(&copies, &params)?
+        };
+        let [(u0, u1), _] = surface.domain();
+        for (v, u) in [(e.a, u0), (e.b, u1)] {
+            if rise.contains_key(&v) {
+                continue;
+            }
+            let r = if exact {
+                s.add_edge(low[&v], up[&v])
+            } else {
+                let path_of = surface.iso(1, u).ok_or(DEGENERATE)?;
+                s.add_curve_edge(
+                    low[&v],
+                    up[&v],
+                    prism_geom::Curve::Spline(prism_geom::Spline::whole(path_of)),
+                    None,
+                )
+            };
+            rise.insert(v, r.ok_or(DEGENERATE)?);
+        }
+        let top_curve = e.curve.transformed(&end).unwrap_or_else(|| {
+            prism_geom::Curve::Spline(prism_geom::Spline::whole(c.transformed(&end)))
+        });
+        let b = s
+            .add_curve_edge(low[&e.a], low[&e.b], e.curve.clone(), None)
+            .ok_or(DEGENERATE)?;
+        let t = s
+            .add_curve_edge(up[&e.a], up[&e.b], top_curve, None)
+            .ok_or(DEGENERATE)?;
+        bottom_of.insert(side.edge, b);
+        top_of.insert(side.edge, t);
+        // As Push/Pull's slab: walked the way the face walks it, the face is
+        // on its left and the side faces right, out of the solid.
+        let flip = (side.from == e.a) != out;
+        let wall = prism_geom::Patch {
+            flipped: flip,
+            ..prism_geom::Patch::whole(surface)
+        };
+        let (va, vb, ua, ub) = (low[&e.a], low[&e.b], up[&e.a], up[&e.b]);
+        let (ra, rb) = (rise[&e.a], rise[&e.b]);
+        let (loop_v, loop_e) = if flip {
+            (vec![va, ua, ub, vb], vec![ra, t, rb, b])
+        } else {
+            (vec![va, vb, ub, ua], vec![b, rb, t, ra])
+        };
+        s.add_face(prism_topo::Face::with_edges(
+            loop_v,
+            vec![],
+            crate::thicken::flat(&wall, eps).unwrap_or(prism_geom::Surface::Nurbs(wall)),
+            vec![loop_e],
+        ));
+    }
+    let copy = |map: &BTreeMap<VertexId, VertexId>,
+                edges: &BTreeMap<EdgeId, EdgeId>,
+                surface: prism_geom::Surface| {
+        let mut vs: Vec<Vec<VertexId>> = f
+            .loops()
+            .map(|l| l.iter().map(|v| map[v]).collect())
+            .collect();
+        let es: Vec<Vec<EdgeId>> = (0..vs.len())
+            .map(|k| f.loop_edges(k).map(|x| edges[&x.edge]).collect())
+            .collect();
+        let outer = vs.remove(0);
+        prism_topo::Face::with_edges(outer, vs, surface, es)
+    };
+    let mut bottom = copy(&low, &bottom_of, f.surface.clone());
+    let mut lid = copy(
+        &up,
+        &top_of,
+        prism_geom::Surface::Nurbs(patch.transformed(&end)),
+    );
+    if out {
+        bottom.reverse();
+    } else {
+        lid.reverse();
+    }
+    let base = s.add_face(bottom);
+    s.add_face(lid);
+    if !crate::boolean::is_solid(&s) {
+        return Err(FACE_SOLID);
+    }
+    // As Push/Pull of a freeform face: a lone face becomes the solid; on
+    // a solid, the face gives way to the new sides and end.
+    let mut w = model.clone();
+    let on_solid = crate::solid::closed_shells(model)
+        .iter()
+        .any(|sh| sh.contains(&face));
+    if on_solid {
+        s.remove_face(base);
+        if !out {
+            let all: BTreeSet<FaceId> = s.faces().map(|(id, _)| id).collect();
+            crate::health::reverse(&mut s, &all);
+        }
+    }
+    let before: BTreeSet<FaceId> = w.faces().map(|(id, _)| id).collect();
+    let tol = model.tol();
+    crate::thicken::remove_faces(&mut w, &[face].into());
+    crate::boolean::join(&mut w, &s, &tol);
+    let made = w
+        .faces()
+        .map(|(id, _)| id)
+        .filter(|id| !before.contains(id))
+        .collect();
+    Ok((w, made))
 }

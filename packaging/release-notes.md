@@ -1,3 +1,9 @@
+**New: sweep a curved face into a solid.** Select a curved face and a path (a line, arc or curve), then Draw > Surface > Sweep. A straight path pushes the face out along it; a curved path carries it round, and the Sweep window twists, scales or keeps it upright.
+
+**New: caps** (Loft and Sweep windows). Close the open flat ends of a loft through closed curves, or of a pipe, to make a solid.
+
+**Better ring fills.** When the edges that close a ring are broken by a line branching off, the Loft tool still highlights them all, and one click takes them. Two sides that meet in a straight line are filled as one side, so the fill has no squeezed corner there.
+
 **New: steer a loft with a rail or spine** (Loft window > Steer). Pick the sections, then one more curve: as a Rail the loft runs out along it between sections; as a Spine the loft stands square to it, like a centreline.
 
 **New: Sweep window** (Draw > Surface > Sweep). Twist the profile as it runs along the path, grow or shrink it toward the end (type 0.5 or 50%), or keep it upright so it stays level up a climbing path. The window shows while you pick the curves, and right after a sweep each change reshapes it in place.

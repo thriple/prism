@@ -17,7 +17,9 @@ fn a_sweep_without_a_shape_reads_as_the_plain_sweep_and_a_shape_is_kept() {
             twist: 1.5,
             scale: 0.25,
             upright: true,
+            caps: true,
         },
+        faces: Default::default(),
     };
     let back: Command = serde_json::from_str(&serde_json::to_string(&shaped).unwrap()).unwrap();
     assert_eq!(format!("{back:?}"), format!("{shaped:?}"));
