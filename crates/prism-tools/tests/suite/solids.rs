@@ -64,3 +64,28 @@ fn selecting_a_row_selects_its_faces() {
     s.select_solid(&rows[0].of);
     assert_eq!(s.selection().faces.len(), 6);
 }
+
+/// Smooth / Subdivide (brief 67 part 1): one face of the cube picked is
+/// enough; its whole body smooths, in one undo step, and the new faces
+/// are selected.
+#[test]
+fn smooth_turns_the_picked_cube_into_a_rounded_solid() {
+    let mut s = Session::new(cube());
+    act(&mut s, "tool.subd");
+    assert_eq!(s.hint(), prism_ops::subd::NOT_CLOSED, "nothing picked");
+    act(&mut s, "edit.selall");
+    act(&mut s, "tool.subd");
+    assert_eq!(s.document().undo_name(), Some("Smooth / Subdivide"));
+    let m = s.model();
+    assert_eq!(m.faces().count(), 6);
+    assert!(m.faces().all(|(_, f)| f.surface.patch().is_some()));
+    assert_eq!(s.selection().faces.len(), 6);
+    let rows = s.solid_rows();
+    assert!(rows[0].valid, "{rows:?}");
+    // Smoothing again is refused: the faces are curved now.
+    act(&mut s, "tool.subd");
+    assert_eq!(s.hint(), prism_ops::subd::NOT_FLAT);
+    act(&mut s, "edit.undo");
+    assert_eq!(s.model().faces().count(), 6);
+    assert!(s.model().faces().all(|(_, f)| f.plane().is_some()));
+}

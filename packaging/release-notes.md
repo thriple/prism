@@ -1,3 +1,5 @@
+**New: Smooth / Subdivide** (dock, Shapes). Pick any face of a box or other body made of flat faces, then Smooth / Subdivide: the body becomes the smooth rounded shape its faces outline, the way subdivision modellers smooth a cage. The result is exact curved faces, ready for the other tools. Undo brings the box back.
+
 **New: sweep a curved face into a solid.** Select a curved face and a path (a line, arc or curve), then Draw > Surface > Sweep. A straight path pushes the face out along it; a curved path carries it round, and the Sweep window twists, scales or keeps it upright.
 
 **New: caps** (Loft and Sweep windows). Close the open flat ends of a loft through closed curves, or of a pipe, to make a solid.

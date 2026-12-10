@@ -287,6 +287,8 @@ fn run_of(id: &str, proto_run: &str) -> Run {
         || id == "edit.weld"
         || id == "conv.curve"
         || id == "conv.patch"
+        // Cage & Subdivision part 1 (brief 67).
+        || id == "tool.subd"
         // Part 3: hiding.
         || matches!(
             id,
@@ -395,6 +397,7 @@ impl Registry {
                                 | "edit.weld"
                                 | "conv.curve"
                                 | "conv.patch"
+                                | "tool.subd"
                         ) =>
                         {
                             When::HasSelection

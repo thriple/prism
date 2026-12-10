@@ -214,6 +214,11 @@ pub enum Command {
     ConvertFaces {
         faces: BTreeSet<FaceId>,
     },
+    /// Smooth / Subdivide (brief 67 part 1): a closed body of flat faces,
+    /// read as a cage, becomes the smooth surface it subdivides toward.
+    Smooth {
+        faces: BTreeSet<FaceId>,
+    },
     /// Edit > Weld (brief 43): these edges, joined end to end, become one
     /// curve.
     Weld {
@@ -926,6 +931,7 @@ impl Command {
             Command::Weld { .. } => "Weld",
             Command::ConvertCurve { .. } => "Convert Curve",
             Command::ConvertFaces { .. } => "Convert Faces",
+            Command::Smooth { .. } => "Smooth / Subdivide",
             Command::Soften { soft: true, .. } => "Soften/Smooth",
             Command::Soften { .. } => "Unsoften",
             Command::HideLoose { hidden: true, .. } => "Hide",
@@ -1731,6 +1737,7 @@ impl Command {
                 t.faces.insert(*face);
             }
             Command::ConvertFaces { faces }
+            | Command::Smooth { faces }
             | Command::ReverseFaces { faces }
             | Command::PlaceTexture { faces, .. }
             | Command::MoveTexture { faces, .. } => {
@@ -1824,6 +1831,7 @@ impl Command {
             Command::Weld { edges } => prism_ops::curves::weld_refusal(m, edges),
             Command::ConvertCurve { edges } => prism_ops::convert::refusal(m, edges),
             Command::ConvertFaces { faces } => prism_ops::convert::faces_refusal(m, faces),
+            Command::Smooth { faces } => prism_ops::subd::smooth(m, faces).err(),
             Command::Shell {
                 faces,
                 open,
@@ -2107,6 +2115,11 @@ impl Command {
             }
             Command::ConvertFaces { faces } => {
                 let _ = prism_ops::convert::convert_faces(m, faces);
+            }
+            Command::Smooth { faces } => {
+                if let Ok((w, _)) = prism_ops::subd::smooth(m, faces) {
+                    *m = w;
+                }
             }
             Command::Soften { edges, soft } => {
                 for e in edges {

@@ -48,6 +48,7 @@ pub mod sides;
 pub mod soften;
 pub mod solid;
 pub mod sticky;
+pub mod subd;
 pub mod sweep;
 pub mod taper;
 pub mod text;

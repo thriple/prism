@@ -2599,6 +2599,29 @@ impl Session {
                     self.run(c);
                 }
             }
+            // Smooth / Subdivide (brief 67 part 1): the closed bodies of the
+            // selected faces, or the status line says why not.
+            "tool.subd" => {
+                let before: BTreeSet<prism_topo::FaceId> =
+                    self.work_model().faces().map(|(id, _)| id).collect();
+                let faces = prism_ops::subd::bodies_of(self.work_model(), &self.selection.faces);
+                let c = Command::Smooth { faces };
+                let why = match &c {
+                    Command::Smooth { faces } if faces.is_empty() => {
+                        Some(prism_ops::subd::NOT_CLOSED)
+                    }
+                    _ => c.refusal(self.work_model()),
+                };
+                if let Some(why) = why {
+                    self.notice = Some(why);
+                    self.overlay_dirty = true;
+                    self.dirty = true;
+                } else {
+                    self.cancel();
+                    self.run(c);
+                    self.select_new_faces(&before);
+                }
+            }
             "edit.orient" => {
                 let faces =
                     (!self.selection.faces.is_empty()).then(|| self.selection.faces.clone());

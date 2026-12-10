@@ -50,6 +50,7 @@ mod step;
 mod sticky;
 mod sticky_curved;
 mod stops_curved;
+mod subd;
 mod sweep;
 mod taper;
 mod texture;
