@@ -80,7 +80,7 @@ pub fn guide(tool: &str) -> Option<Guide> {
                 "Click the new origin.",
                 "Click a point on the red axis, then a point that sets green.",
                 "A group's contents stay where they are; its axes change for every copy of a component.",
-                "Edit > Axes > Reset Axes squares them again; Axes to Centre moves the origin to the middle.",
+                "Arrange > Axes > Reset Axes squares them again; Axes to Centre moves the origin to the middle.",
             ],
         ),
         s::TEXT_TOOL => g(
@@ -98,7 +98,7 @@ pub fn guide(tool: &str) -> Option<Guide> {
                 "Click where it goes: it lies square to the face under the cursor, or on the ground.",
                 "The arrows lock it square to an axis; the click snaps like any drawing tool.",
                 "Then every drawing tool draws on it, in front of the ground and what is behind it.",
-                "Edit > Construction Plane stops using it or deletes it; View > Construction Planes hides them.",
+                "Tools > Construction Plane stops using it or deletes it; View > Construction Planes hides them.",
             ],
         ),
         s::DIM_TOOL => g(
@@ -107,7 +107,7 @@ pub fn guide(tool: &str) -> Option<Guide> {
                 "Click the first point, then the second: both snap like any other point.",
                 "Click where the dimension line goes: it sits square to the measured line, towards that point.",
                 "The label shows the length in the document's unit.",
-                "Click a dimension's line to move it; Esc leaves it. Edit > Dimension > Delete Dimension removes one; View > Dimensions hides them all.",
+                "Click a dimension's line to move it; Esc leaves it. Tools > Dimensions > Delete Dimension removes one; View > Dimensions hides them all.",
             ],
         ),
         s::MIRROR_TOOL => g(
@@ -117,7 +117,7 @@ pub fn guide(tool: &str) -> Option<Guide> {
                 "Click a flat face anywhere in the model: the dashed square shows the plane, and the copy appears the other side of it.",
                 "Hold Alt while you click to turn selected groups themselves over instead of copying them (loose faces are always copied).",
                 "An arrow key locks the plane's direction: it then goes through the point you click, square to that axis.",
-                "Edit > Mirror Copy mirrors across the red, green or blue plane through the middle of the selection.",
+                "Arrange > Mirror Copy mirrors across the red, green or blue plane through the middle of the selection.",
             ],
         ),
         s::ARRAY_TOOL => g(
@@ -201,7 +201,7 @@ pub fn guide(tool: &str) -> Option<Guide> {
                 "Click a flat face to place a plane on it; it faces you.",
                 "Move the mouse to slide it along its normal, then click to set it.",
                 "Click a plane's outline to pick it up again. Esc leaves it where it is.",
-                "Edit > Section Plane flips it, turns its cutting on or off, or deletes it.",
+                "Tools > Section Plane flips it, turns its cutting on or off, or deletes it.",
                 "View > Section Display and Section Planes show or hide the cut and the outlines. The model itself never changes.",
             ],
         ),

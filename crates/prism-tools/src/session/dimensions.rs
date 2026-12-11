@@ -222,7 +222,7 @@ impl Session {
         Some(id.0)
     }
 
-    /// Edit > Dimension > Delete Dimension: the picked one, else the newest.
+    /// Tools > Dimensions > Delete Dimension: the picked one, else the newest.
     pub(super) fn dim_delete(&mut self) {
         let all = self.doc.assembly().dimensions().0;
         let Some(id) = self

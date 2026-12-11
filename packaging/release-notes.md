@@ -1,4 +1,8 @@
-**New: Smooth / Subdivide** (dock, Shapes). Pick any face of a box or other body made of flat faces, then Smooth / Subdivide: the body becomes the smooth rounded shape its faces outline, the way subdivision modellers smooth a cage. The result is exact curved faces, ready for the other tools. Undo brings the box back.
+**Tidier menus.** Two new menus, Modify and Arrange, take the shape-editing and arranging commands out of Edit and Tools, so each menu is shorter and every command is listed once. The right-click menu now shows only what fits what you picked, with Flip Along near the top, and Open Group to step inside a group.
+
+**Flip Along works on loose parts.** Select a whole loose part (triple-click) and Flip Along turns it over about its middle, as it does for groups and components.
+
+**New: Smooth / Subdivide** (Modify menu, the dock's Shapes group, or right-click). Pick any face of a box or other body made of flat faces, then Smooth / Subdivide: the body becomes the smooth rounded shape its faces outline, the way subdivision modellers smooth a cage. The result is exact curved faces, ready for the other tools. Undo brings the box back.
 
 **New: sweep a curved face into a solid.** Select a curved face and a path (a line, arc or curve), then Draw > Surface > Sweep. A straight path pushes the face out along it; a curved path carries it round, and the Sweep window twists, scales or keeps it upright.
 

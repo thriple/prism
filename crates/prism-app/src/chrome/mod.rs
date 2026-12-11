@@ -778,7 +778,9 @@ impl Chrome {
         self.open_menu(MenuKind::Context {
             at,
             heading: sel.label(),
-            entries: actions::registry::context_menu(sel),
+            entries: actions::registry::prune(actions::registry::context_menu(sel), &|id| {
+                self.enabled(id)
+            }),
         });
     }
 

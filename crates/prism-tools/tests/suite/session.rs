@@ -14599,3 +14599,56 @@ fn offset_takes_a_selected_chain_of_edges() {
     d.click(DVec3::new(2.0, 1.0, 0.0));
     assert_eq!(d.s.hint(), prism_ops::offset::CHAIN_FLAT);
 }
+
+/// Menu clean-up (owner, 2026-12-11): Flip Along turns over whole loose
+/// parts about their own centre, refuses part of a body, and Open Group
+/// opens the one selected group as a double-click would.
+#[test]
+fn flip_along_turns_loose_parts_over_and_open_group_opens() {
+    let mut d = Driver::empty();
+    d.tool(LINE);
+    let c = [
+        DVec3::new(0.0, 0.0, 0.0),
+        DVec3::new(2.0, 0.0, 0.0),
+        DVec3::new(0.0, 1.0, 0.0),
+    ];
+    for p in c {
+        d.click(p);
+    }
+    d.click(c[0]);
+    assert_eq!(d.faces(), 1);
+    d.tool(SELECT);
+    let act = |d: &mut Driver, id: &str| d.send(Input::Action { id: id.into() });
+    act(&mut d, "edit.selall");
+    let before: Vec<DVec3> = d.s.model().vertices().map(|(_, p)| p).collect();
+    let (lo, hi) = d.s.model().bbox().expect("a face");
+    act(&mut d, "flip.x");
+    assert_eq!(d.s.document().undo_name(), Some("Flip Along"));
+    // Each point is mirrored across the middle, square to red.
+    let m = d.s.model();
+    for p in before {
+        let q = DVec3::new(lo.x + hi.x - p.x, p.y, p.z);
+        assert!(prism_ops::vertex_at(m, q).is_some(), "{q:?}");
+    }
+    valid(&d);
+    // Part of a body: refused, saying why.
+    let mut d = Driver::empty();
+    rect_on_ground(&mut d, 0.0, 0.0, 2.0, 1.0);
+    d.tool(prism_tools::session::PUSH);
+    d.click(DVec3::new(1.0, 0.5, 0.0));
+    d.hover(DVec3::new(1.0, 0.5, 0.5));
+    d.typed("1");
+    d.tool(SELECT);
+    d.click(DVec3::new(1.0, 0.5, 1.0));
+    assert_eq!(d.s.selection().faces.len(), 1);
+    let before = d.s.document().undo_name();
+    act(&mut d, "flip.x");
+    assert_eq!(d.s.hint(), prism_tools::session::FLIP_WHOLE);
+    assert_eq!(d.s.document().undo_name(), before);
+    // Group it, then Open Group.
+    act(&mut d, "edit.selall");
+    act(&mut d, "edit.group");
+    assert!(d.s.open_path().is_empty());
+    act(&mut d, "edit.open");
+    assert_eq!(d.s.open_path().len(), 1);
+}

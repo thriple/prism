@@ -104,7 +104,8 @@ pub use fit_helper::{FitHelperOp, FitHelperPanel, FitHelperRow};
 pub use fitting::{FIT_FACE, FIT_PICK, FitOp, FitPanel, ProfileField};
 pub use follow::FOLLOW;
 pub use groups::{
-    BEVERLY_TAGS, EntityInfo, FeatureItem, OutlineFilter, OutlineRow, Owner, TagOp, filter_outline,
+    BEVERLY_TAGS, EntityInfo, FLIP_WHOLE, FeatureItem, OutlineFilter, OutlineRow, Owner, TagOp,
+    filter_outline,
 };
 pub use health::{HealthRow, precision_text};
 pub use holing::{HOLE_TOOL, HolePanel, HoleSet, HoleSettings};
@@ -119,6 +120,26 @@ pub use primitives::{PRIM_TOOL, PrimPanel, PrimSet};
 pub use round::{FILLET, ROUNDING, ROUNDING_STOPPED, RoundOp, RoundPanel};
 pub use sections::{SECTION_TOOL, line_param};
 pub use shapes::{CIRCLE, DEFAULT_SIDES, POLYGON, polygon_points};
+/// What the right-click menu needs to know about the selection, beyond
+/// counts ([`Session::context_facts`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ContextFacts {
+    /// Selected groups that are components.
+    pub components: usize,
+    /// A selected component has other copies (Make Unique).
+    pub copies: bool,
+    /// A selected component is glued (Unglue).
+    pub glued: bool,
+    /// A selected group is locked (Unlock).
+    pub locked: bool,
+    /// The selected faces' bodies can be smoothed (Smooth / Subdivide).
+    pub smooth: bool,
+    /// A selected face is freeform (cage, convert to flat faces).
+    pub freeform: bool,
+    /// A selected edge is a NURBS curve (cage).
+    pub curves: bool,
+}
+
 pub use shelling::{JOB_RUNNING, JOB_STOPPED, SHELL, ShellPanel, ShellSet};
 pub use smart::BUDGET_MS as SMART_BUDGET_MS;
 pub use softening::{SoftenOp, SoftenPanel};
@@ -2601,6 +2622,13 @@ impl Session {
             }
             // Smooth / Subdivide (brief 67 part 1): the closed bodies of the
             // selected faces, or the status line says why not.
+            // Open Group (menu clean-up, 2026-12-11): as a double-click.
+            "edit.open" => {
+                if self.selection.is_empty() && self.groups.len() == 1 {
+                    let g = *self.groups.iter().next().expect("one");
+                    self.open_group(g);
+                }
+            }
             "tool.subd" => {
                 let before: BTreeSet<prism_topo::FaceId> =
                     self.work_model().faces().map(|(id, _)| id).collect();

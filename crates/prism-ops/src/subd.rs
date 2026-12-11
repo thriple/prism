@@ -667,6 +667,12 @@ fn cage_of(model: &Model, faces: &BTreeSet<FaceId>) -> Result<(Mesh, Vec<VertexI
     Ok((mesh, ids))
 }
 
+/// Whether `faces` are a cage Smooth takes: a closed body of flat faces
+/// with straight edges and no holes. Cheap: nothing is smoothed.
+pub fn cage_ok(model: &Model, faces: &BTreeSet<FaceId>) -> bool {
+    cage_of(model, faces).is_ok()
+}
+
 /// The closed bodies with any of `faces` in them: what Smooth smooths
 /// when only some of a body's faces are picked. `faces` as they are where
 /// none is on a closed body.

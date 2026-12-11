@@ -13,7 +13,7 @@ The goal, from the PLAN row: a boxy cage is subdivided into a smooth exact surfa
 
 ## Part 1: Smooth / Subdivide
 
-- Pick any face of a closed body of flat faces (a box drawn and pulled, say), then Smooth / Subdivide (dock, Shapes; or command search). The whole body becomes the smooth surface the cage subdivides toward, as freeform faces. One undo step; the new faces are selected.
+- Pick any face of a closed body of flat faces (a box drawn and pulled, say), then Smooth / Subdivide (Modify menu, right-click, the dock's Shapes group, or command search). The whole body becomes the smooth surface the cage subdivides toward, as freeform faces. One undo step; the new faces are selected.
 - How it smooths: the Catmull-Clark rules every SubD modeller uses, so a cage drawn here behaves as a cage drawn elsewhere.
 - What it makes: a four-sided cage face becomes one smooth face; an n-sided face becomes n four-sided faces meeting at its middle. A four-sided face beside an n-sided one has a point halfway along that side, where the n-sided face's pieces meet.
 - Accurate to tolerance (CLAUDE.md): away from the points where other than four faces meet, the faces are exactly the subdivision surface (it is a B-spline there). At such a point the fit is refined toward the point until what is left is under a tenth of the model's tolerance.

@@ -1031,16 +1031,43 @@ impl Session {
         }
     }
 
-    /// Edit > Flip Along: mirror each selected group about its own centre
+    /// Arrange > Flip Along: mirror each selected group about its own centre
     /// along a world axis (0 red, 1 green, 2 blue).
+    ///
+    /// Loose geometry (2026-12-11) is turned over in place about its own
+    /// centre too, but only whole loose parts: a face or edge joined to
+    /// the rest of a body would tear it, so then the status line says so.
     pub(super) fn flip(&mut self, axis: usize) {
-        if self.groups.is_empty() {
+        if self.groups.is_empty() && self.selection.is_empty() {
             return;
         }
+        let loose = if self.selection.is_empty() {
+            None
+        } else {
+            let m = self.work_model();
+            if !whole_parts(m, &self.selection) {
+                self.notice = Some(FLIP_WHOLE);
+                self.overlay_dirty = true;
+                self.dirty = true;
+                return;
+            }
+            let vs = self.selection.all_vertices(m);
+            let (lo, hi) = vs.iter().map(|v| m.vertex(*v)).fold(
+                (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)),
+                |(lo, hi), p| (lo.min(p), hi.max(p)),
+            );
+            let mut normal = DVec3::ZERO;
+            normal[axis] = 1.0;
+            Some(Command::Flip {
+                selection: self.selection.clone(),
+                origin: (lo + hi) / 2.0,
+                normal,
+            })
+        };
         self.cancel();
         let mut factor = DVec3::ONE;
         factor[axis] = -1.0;
-        let commands = self
+        let mut commands: Vec<Command> = self
             .groups
             .iter()
             .filter_map(|g| {
@@ -1052,7 +1079,12 @@ impl Session {
                 })
             })
             .collect();
-        self.run(Command::Batch { commands });
+        commands.extend(loose);
+        if commands.len() == 1 {
+            self.run(commands.pop().expect("one"));
+        } else {
+            self.run(Command::Batch { commands });
+        }
     }
 
     /// Edit > Explode: the selected groups join the open one.
@@ -1702,4 +1734,24 @@ pub(super) fn deform_amount_text(spec: &prism_ops::deform::Deform) -> String {
         DeformKind::Bend | DeformKind::Twist => format!("{}°", round(spec.amount.to_degrees())),
         DeformKind::Taper => format!("×{}", round(spec.amount)),
     }
+}
+
+/// Said when Flip Along is asked to turn over part of a loose body.
+pub const FLIP_WHOLE: &str =
+    "Flip Along turns over whole loose parts: select all of it (triple-click), or make it a group.";
+
+/// Whether every face and edge that touches the selection's points is in
+/// it: the selection is whole loose parts, not part of a body.
+fn whole_parts(m: &prism_topo::Model, sel: &Selection) -> bool {
+    let vs = sel.all_vertices(m);
+    let mut edges_in: BTreeSet<prism_topo::EdgeId> = sel.edges.clone();
+    for f in &sel.faces {
+        if let Some(face) = m.face(*f) {
+            edges_in.extend(face.sides().map(|s| s.edge));
+        }
+    }
+    m.faces()
+        .all(|(id, f)| sel.faces.contains(&id) || !f.loops().flatten().any(|v| vs.contains(v)))
+        && m.edges()
+            .all(|(id, e)| edges_in.contains(&id) || !(vs.contains(&e.a) || vs.contains(&e.b)))
 }

@@ -289,6 +289,8 @@ fn run_of(id: &str, proto_run: &str) -> Run {
         || id == "conv.patch"
         // Cage & Subdivision part 1 (brief 67).
         || id == "tool.subd"
+        // Menu clean-up (2026-12-11).
+        || id == "edit.open"
         // Part 3: hiding.
         || matches!(
             id,
@@ -402,6 +404,8 @@ impl Registry {
                         {
                             When::HasSelection
                         }
+                        // Flip Along turns loose parts over too (2026-12-11).
+                        None if r.id.starts_with("flip.") => When::HasSelection,
                         None if r.id.starts_with("section.") => When::HasSections,
                         None if r.id.starts_with("dim.") => When::HasDimensions,
                         None if r.id.starts_with("cplane.") => When::HasWorkPlanes,
@@ -419,7 +423,7 @@ impl Registry {
                             || r.id == "edit.lock"
                             || r.id == "edit.unlock"
                             || r.id == "edit.isolate"
-                            || r.id.starts_with("flip.")
+                            || r.id == "edit.open"
                             || r.id.starts_with("axes.") =>
                         {
                             When::HasGroups
@@ -556,6 +560,20 @@ pub struct Selection {
     pub annotation: Option<&'static str>,
     /// A live feature is selected: "Fillet" or "Chamfer".
     pub feature: Option<&'static str>,
+    /// Of the groups, how many are components.
+    pub components: usize,
+    /// A selected component has other copies (Make Unique).
+    pub copies: bool,
+    /// A selected component is glued (Unglue).
+    pub glued: bool,
+    /// A selected group is locked (Unlock rather than Lock).
+    pub locked: bool,
+    /// The selected faces' bodies can be smoothed (Smooth / Subdivide).
+    pub smooth: bool,
+    /// A selected face is freeform (its cage, Convert).
+    pub freeform: bool,
+    /// A selected edge is a NURBS curve (its cage).
+    pub curves: bool,
 }
 
 impl Selection {
@@ -628,7 +646,8 @@ pub fn context_menu(sel: Selection) -> Vec<Entry> {
             A("edit.pasteip"),
             S,
             A("edit.selall"),
-            A("edit.unhide"),
+            A("edit.unhidelast"),
+            A("edit.unhideall"),
             S,
             A("edit.undo"),
             A("edit.redo"),
@@ -637,80 +656,151 @@ pub fn context_menu(sel: Selection) -> Vec<Entry> {
             A("win.info"),
         ];
     }
-    let mut items = vec![
-        A("edit.cut"),
-        A("edit.copy"),
-        A("edit.delete"),
-        S,
-        A("edit.hide"),
-        A("edit.isolate"),
-        A("edit.lock"),
-        S,
-        A("edit.group"),
-        A("edit.comp"),
-        A("edit.explode"),
-        A("edit.bake"),
-        A("edit.explode_feature"),
-        A("edit.remove_feature"),
-        A("edit.unique"),
-        A("edit.unglue"),
-        A("file.savecomp"),
-        A("edit.glue"),
-        Sub(
-            "Axes",
-            vec![A("axes.change"), A("axes.reset"), A("axes.centre")],
-        ),
-        S,
-        Sub("Flip Along", vec![A("flip.x"), A("flip.y"), A("flip.z")]),
-        Sub(
-            "Mirror Copy",
-            vec![A("mirror.x"), A("mirror.y"), A("mirror.z")],
-        ),
-        Sub(
-            "Align",
-            vec![
-                A("align.x.low"),
-                A("align.x.middle"),
-                A("align.x.high"),
-                S,
-                A("align.y.low"),
-                A("align.y.middle"),
-                A("align.y.high"),
-                S,
-                A("align.z.low"),
-                A("align.z.middle"),
-                A("align.z.high"),
-            ],
-        ),
-        Sub("Distribute", vec![A("dist.x"), A("dist.y"), A("dist.z")]),
-        A("edit.drop"),
-        A("edit.center"),
-        Sub(
-            "Intersect Faces",
-            vec![A("isect.model"), A("isect.sel"), A("isect.ctx")],
-        ),
-    ];
+    // Menu clean-up (owner, 2026-12-11): only what fits the selection, the
+    // most particular first, with Flip Along high up; lines that cannot
+    // run now are left out when the menu opens (`prune`).
+    let loose = sel.faces + sel.edges + sel.points > 0;
+    let groups = sel.groups > 0;
+    let mut items = Vec::new();
+    if groups && sel.groups == 1 && !loose {
+        items.push(A("edit.open"));
+    }
+    items.push(Sub(
+        "Flip Along",
+        vec![A("flip.x"), A("flip.y"), A("flip.z")],
+    ));
     if sel.faces > 0 {
+        if sel.smooth {
+            items.push(A("tool.subd"));
+        }
+        if sel.freeform {
+            items.push(Sub("Cage", vec![A("cage.edit"), A("cage.add")]));
+            items.push(A("conv.patch"));
+        }
         items.extend([
             A("edit.revface"),
             A("edit.orient"),
-            Sub("Select", vec![A("edit.selmat")]),
             Sub("Texture", vec![A("tool.texture"), A("tex.reset")]),
+            A("edit.selmat"),
         ]);
     }
-    if sel.edges > 0 {
-        items.extend([A("edit.soften"), A("win.soften"), A("edit.weld")]);
+    // Edges picked with their faces (a triple-click) come with them: the
+    // edge lines show for edges picked on their own.
+    if sel.edges > 0 && sel.faces == 0 {
+        if sel.curves {
+            items.push(Sub("Cage", vec![A("cage.edit"), A("cage.add")]));
+        }
+        items.extend([
+            A("edit.soften"),
+            A("win.soften"),
+            A("edit.weld"),
+            A("conv.curve"),
+        ]);
     }
-    items.extend([
-        Sub("Cage", vec![A("cage.edit"), A("cage.add")]),
-        Sub("Convert", vec![A("conv.curve"), A("conv.patch")]),
-        S,
-        A("edit.center"),
-        A("cam.zoomsel"),
-        A("edit.desel"),
-        A("win.info"),
-    ]);
+    if groups {
+        items.push(A("edit.explode"));
+        if sel.copies {
+            items.push(A("edit.unique"));
+        }
+        if sel.components > 0 {
+            items.push(A("file.savecomp"));
+        }
+        if sel.glued {
+            items.push(A("edit.unglue"));
+        }
+    }
+    items.push(S);
+    if loose || sel.groups > 1 {
+        items.push(A("edit.group"));
+    }
+    if loose || (groups && sel.components < sel.groups) {
+        items.push(A("edit.comp"));
+    }
+    let mut arrange = vec![Sub(
+        "Mirror Copy",
+        vec![A("mirror.x"), A("mirror.y"), A("mirror.z")],
+    )];
+    if groups {
+        arrange.extend([
+            Sub(
+                "Align",
+                vec![
+                    A("align.x.low"),
+                    A("align.x.middle"),
+                    A("align.x.high"),
+                    S,
+                    A("align.y.low"),
+                    A("align.y.middle"),
+                    A("align.y.high"),
+                    S,
+                    A("align.z.low"),
+                    A("align.z.middle"),
+                    A("align.z.high"),
+                ],
+            ),
+            Sub("Distribute", vec![A("dist.x"), A("dist.y"), A("dist.z")]),
+            A("edit.drop"),
+            A("edit.center"),
+        ]);
+        if sel.groups > 1 {
+            arrange.extend([S, A("win.align"), A("win.distribute")]);
+        }
+    }
+    items.push(Sub("Arrange", arrange));
+    if groups {
+        items.push(Sub(
+            "Axes",
+            vec![A("axes.change"), A("axes.reset"), A("axes.centre")],
+        ));
+    }
+    if groups || sel.faces > 0 {
+        items.push(Sub(
+            "Intersect Faces",
+            vec![A("isect.model"), A("isect.sel"), A("isect.ctx")],
+        ));
+    }
+    items.extend([S, A("edit.cut"), A("edit.copy"), A("edit.delete"), S]);
+    items.extend([A("edit.hide"), A("edit.isolate")]);
+    if groups {
+        items.push(A(if sel.locked {
+            "edit.unlock"
+        } else {
+            "edit.lock"
+        }));
+    }
+    items.extend([S, A("cam.zoomsel"), A("win.info")]);
     items
+}
+
+/// The right-click menu as shown: lines `can_run` turns down are left out
+/// (not greyed), then submenus left empty, and doubled or dangling
+/// separators.
+pub fn prune(entries: Vec<Entry>, can_run: &dyn Fn(&str) -> bool) -> Vec<Entry> {
+    let kept: Vec<Entry> = entries
+        .into_iter()
+        .filter_map(|e| match e {
+            Entry::Action(id) => can_run(id).then_some(Entry::Action(id)),
+            Entry::Sub(name, sub) => {
+                let sub = prune(sub, can_run);
+                sub.iter()
+                    .any(|x| !matches!(x, Entry::Separator))
+                    .then_some(Entry::Sub(name, sub))
+            }
+            Entry::Separator => Some(Entry::Separator),
+        })
+        .collect();
+    let mut out: Vec<Entry> = Vec::with_capacity(kept.len());
+    for e in kept {
+        let sep = matches!(e, Entry::Separator);
+        if sep && (out.is_empty() || matches!(out.last(), Some(Entry::Separator))) {
+            continue;
+        }
+        out.push(e);
+    }
+    if matches!(out.last(), Some(Entry::Separator)) {
+        out.pop();
+    }
+    out
 }
 
 /// One line in the Planned Features window.
@@ -946,6 +1036,7 @@ mod tests {
                 groups: 1,
                 annotation: None,
                 feature: None,
+                ..Default::default()
             },
             Selection {
                 annotation: Some("section"),
@@ -1073,6 +1164,97 @@ mod tests {
         assert!(!reg.enabled("no.such.action", &ctx));
     }
 
+    /// Menu clean-up (owner, 2026-12-11): Flip Along is near the top for
+    /// loose parts, groups and components; Smooth shows only for a cage it
+    /// takes; and lines that cannot run are left out, not greyed.
+    #[test]
+    fn the_right_click_menu_is_short_and_flip_is_high_up() {
+        let top = |s: Selection| -> Vec<String> {
+            context_menu(s)
+                .iter()
+                .take(3)
+                .map(|e| match e {
+                    Entry::Action(id) => id.to_string(),
+                    Entry::Sub(n, _) => n.to_string(),
+                    Entry::Separator => "-".into(),
+                })
+                .collect()
+        };
+        for s in [
+            Selection {
+                faces: 6,
+                edges: 12,
+                ..Default::default()
+            },
+            Selection {
+                groups: 1,
+                ..Default::default()
+            },
+            Selection {
+                groups: 1,
+                components: 1,
+                ..Default::default()
+            },
+        ] {
+            assert!(
+                top(s).contains(&"Flip Along".to_owned()),
+                "{s:?}: {:?}",
+                top(s)
+            );
+        }
+        let ids = |s| {
+            let mut v = Vec::new();
+            ids_in(&context_menu(s), &mut v);
+            v
+        };
+        let cube = Selection {
+            faces: 6,
+            edges: 12,
+            smooth: true,
+            ..Default::default()
+        };
+        assert!(ids(cube).contains(&"tool.subd"));
+        assert!(
+            !ids(Selection {
+                smooth: false,
+                ..cube
+            })
+            .contains(&"tool.subd")
+        );
+        assert!(!ids(cube).contains(&"cage.edit"), "not freeform");
+        // Unique only with other copies; Unglue only when glued.
+        let comp = Selection {
+            groups: 1,
+            components: 1,
+            ..Default::default()
+        };
+        assert!(!ids(comp).contains(&"edit.unique") && !ids(comp).contains(&"edit.unglue"));
+        let comp = Selection {
+            copies: true,
+            glued: true,
+            ..comp
+        };
+        assert!(ids(comp).contains(&"edit.unique") && ids(comp).contains(&"edit.unglue"));
+        // What cannot run goes, and the menu is a short one.
+        let reg = Registry::new();
+        let ctx = Context {
+            has_selection: true,
+            ..Context::default()
+        };
+        let shown = prune(context_menu(cube), &|id| reg.enabled(id, &ctx));
+        let mut v = Vec::new();
+        ids_in(&shown, &mut v);
+        assert!(v.iter().all(|id| reg.enabled(id, &ctx)), "{v:?}");
+        assert!(shown.len() <= 20, "{} lines", shown.len());
+        assert!(!matches!(shown.first(), Some(Entry::Separator)));
+        assert!(!matches!(shown.last(), Some(Entry::Separator)));
+        assert!(
+            shown
+                .windows(2)
+                .all(|w| !(matches!(w[0], Entry::Separator) && matches!(w[1], Entry::Separator)))
+        );
+    }
+
     #[test]
     fn context_menu_follows_the_selection() {
         let ids = |s| {
@@ -1100,6 +1282,7 @@ mod tests {
                 groups: 0,
                 annotation: None,
                 feature: None,
+                ..Default::default()
             }
             .label(),
             "1 face, 3 edges"

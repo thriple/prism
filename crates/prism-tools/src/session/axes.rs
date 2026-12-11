@@ -201,7 +201,7 @@ impl Session {
             .collect()
     }
 
-    /// Edit > Axes > Change Axes: open the selected group and start the
+    /// Arrange > Axes > Change Axes: open the selected group and start the
     /// Axes tool in it.
     pub(super) fn change_axes(&mut self) {
         if self.groups.len() != 1 {
@@ -214,7 +214,7 @@ impl Session {
         }
     }
 
-    /// Edit > Axes > Reset Axes, or Axes to Centre (`centre`).
+    /// Arrange > Axes > Reset Axes, or Axes to Centre (`centre`).
     pub(super) fn reset_axes(&mut self, centre: bool) {
         let asm = self.doc.assembly();
         let commands: Vec<Command> = self

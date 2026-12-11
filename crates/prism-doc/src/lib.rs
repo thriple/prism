@@ -180,6 +180,14 @@ pub enum Command {
         origin: DVec3,
         normal: DVec3,
     },
+    /// Flip Along on loose geometry (menu clean-up, 2026-12-11): whole
+    /// loose parts turned over in place, across the plane through `origin`
+    /// square to `normal`.
+    Flip {
+        selection: Selection,
+        origin: DVec3,
+        normal: DVec3,
+    },
     /// Offset a face's loops (positive into the face).
     Offset {
         face: FaceId,
@@ -921,6 +929,7 @@ impl Command {
             Command::Copy { count, .. } if *count > 1 => "Array",
             Command::Copy { .. } => "Copy",
             Command::MirrorCopy { .. } => "Mirror Copy",
+            Command::Flip { .. } => "Flip Along",
             Command::Offset { .. } => "Offset",
             Command::AddGuide { .. } => "Guide",
             Command::Import { .. } => "Import",
@@ -1232,6 +1241,15 @@ impl Command {
                 selection: selection.clone(),
                 origin: p(*origin),
                 // A normal moves by the inverse transpose.
+                normal: (to_local.matrix3.inverse().transpose() * *normal).normalize_or_zero(),
+            },
+            Command::Flip {
+                selection,
+                origin,
+                normal,
+            } => Command::Flip {
+                selection: selection.clone(),
+                origin: p(*origin),
                 normal: (to_local.matrix3.inverse().transpose() * *normal).normalize_or_zero(),
             },
             Command::Copy {
@@ -1702,7 +1720,8 @@ impl Command {
         match self {
             Command::Erase { selection }
             | Command::Copy { selection, .. }
-            | Command::MirrorCopy { selection, .. } => {
+            | Command::MirrorCopy { selection, .. }
+            | Command::Flip { selection, .. } => {
                 t.vertices.extend(&selection.vertices);
                 t.edges.extend(&selection.edges);
                 t.faces.extend(&selection.faces);
@@ -2070,6 +2089,21 @@ impl Command {
                     g.retain(|v| m.has_vertex(*v));
                 }
                 prism_ops::settle::settle_rigid(m, &placed);
+            }
+            Command::Flip {
+                selection,
+                origin,
+                normal,
+            } => {
+                let mut vs = selection.all_vertices(m);
+                let across = Change::Mirror {
+                    origin: *origin,
+                    normal: *normal,
+                }
+                .affine(1.0);
+                transform::mirror_only(m, &vs, &across);
+                vs.retain(|v| m.has_vertex(*v));
+                prism_ops::settle::settle_rigid(m, &[vs]);
             }
             Command::MirrorCopy {
                 selection,

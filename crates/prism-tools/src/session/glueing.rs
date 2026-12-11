@@ -422,6 +422,36 @@ impl Session {
         }
     }
 
+    /// What the right-click menu needs to know about the selection
+    /// (menu clean-up, 2026-12-11): which lines apply to it.
+    pub fn context_facts(&self) -> super::ContextFacts {
+        let asm = self.doc.assembly();
+        let mut f = super::ContextFacts::default();
+        for i in &self.groups {
+            if let Some((_, inst)) = asm.find_instance(*i)
+                && asm.def(inst.def).is_some_and(|d| d.is_component())
+            {
+                f.components += 1;
+                f.copies |= asm.uses(inst.def) > 1;
+            }
+            f.glued |= self.host(*i).is_some();
+            f.locked |= asm.is_locked(*i);
+        }
+        let m = self.work_model();
+        let faces = &self.selection.faces;
+        f.freeform = faces
+            .iter()
+            .any(|x| m.face(*x).is_some_and(|x| x.surface.patch().is_some()));
+        f.smooth =
+            !faces.is_empty() && prism_ops::subd::cage_ok(m, &prism_ops::subd::bodies_of(m, faces));
+        f.curves = self
+            .selection
+            .edges
+            .iter()
+            .any(|e| m.edge(*e).is_some_and(|e| e.curve.spline().is_some()));
+        f
+    }
+
     /// What component `def` glues to (Entity Info, the Components window).
     pub fn component_glue(&self, def: DefId) -> Option<Glue> {
         self.doc.assembly().def(def).and_then(|d| d.glue)

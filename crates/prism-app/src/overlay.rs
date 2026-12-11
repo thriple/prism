@@ -152,7 +152,7 @@ fn viewport_controls(ui: &mut egui::Ui, v: &mut Viewport) {
     mono(
         ui,
         format!(
-            "aperture {:.2}x   release {:.2}x   wake {:.0} ms   (Edit > Preferences)",
+            "aperture {:.2}x   release {:.2}x   wake {:.0} ms   (Window > Preferences)",
             s.settings.aperture,
             s.settings.release,
             s.settings.wake * 1000.0

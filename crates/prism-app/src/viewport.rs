@@ -262,6 +262,7 @@ impl Viewport {
 
     pub fn counts(&self) -> Counts {
         let s = self.session.selection();
+        let facts = self.session.context_facts();
         Counts {
             faces: s.faces.len(),
             edges: s.edges.len(),
@@ -269,6 +270,13 @@ impl Viewport {
             groups: self.session.selected_groups().len(),
             annotation: self.session.picked_annotation(),
             feature: self.session.selected_feature_name(),
+            components: facts.components,
+            copies: facts.copies,
+            glued: facts.glued,
+            locked: facts.locked,
+            smooth: facts.smooth,
+            freeform: facts.freeform,
+            curves: facts.curves,
         }
     }
 
