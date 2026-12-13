@@ -903,3 +903,60 @@ fn a_loft_follows_a_section_moved_until_exploded() {
     assert!(d.assembly().root().stack.is_none());
     assert_eq!(d.model().face_count(), faces);
 }
+
+/// Brief 67 part 2: Smooth keeps its cage as a live feature. Moving cage
+/// points smooths the body again (one undo step); a move that cannot
+/// smooth is not taken; the cage is saved with the file; Bake drops it.
+#[test]
+fn a_smooth_keeps_its_cage_until_baked() {
+    let (mut d, inst, def) = grouped_cube();
+    let faces: BTreeSet<FaceId> = model(&d, def).faces().map(|(id, _)| id).collect();
+    assert!(d.run_in(&[inst], Command::Smooth { faces }));
+    let stack = d.assembly().def(def).unwrap().stack.clone().expect("live");
+    assert_eq!(stack.features.len(), 1);
+    assert_eq!(stack.features[0].name(), "Smooth");
+    let cage = stack.features[0].smooth_cage().expect("its cage").clone();
+    assert_eq!(cage.pts.len(), 8);
+    assert_eq!(stack.base.faces().count(), 0, "the cage faces are gone");
+    let top: BTreeSet<usize> = (0..8).filter(|k| cage.pts[*k].z > 1.0).collect();
+    let high = |d: &Document| model(d, def).bbox().unwrap().1.z;
+    let h0 = high(&d);
+    let t = std::time::Instant::now();
+    assert!(d.run(Command::MoveSmoothCage {
+        def,
+        index: 0,
+        points: top.clone(),
+        m: prism_math::DAffine3::from_translation(DVec3::Z),
+    }));
+    eprintln!("re-smooth of a cube: {:?}", t.elapsed());
+    assert_eq!(d.undo_name(), Some("Move Control Points"));
+    assert!(high(&d) > h0 + 0.5);
+    assert!(prism_ops::check::problems(model(&d, def)).is_empty());
+    // Saved and read back, the cage is still there.
+    let text = serde_json::to_string(d.assembly()).unwrap();
+    let back: prism_doc::Assembly = serde_json::from_str(&text).unwrap();
+    let kept = back.def(def).unwrap().stack.as_ref().unwrap().features[0]
+        .smooth_cage()
+        .unwrap()
+        .clone();
+    assert!(top.iter().all(|k| (kept.pts[*k].z - 3.0).abs() < 1e-9));
+    // The top points onto one place, or pushed down through the bottom
+    // (inside out): no solid, refused, nothing changes.
+    let before = model(&d, def).to_json();
+    let mut asm = d.assembly().clone();
+    for m in [
+        prism_math::DAffine3::from_scale(DVec3::new(0.0, 0.0, 1.0)),
+        prism_math::DAffine3::from_translation(DVec3::Z * -5.0),
+    ] {
+        assert!(!asm.move_smooth_cage(def, 0, &top, &m));
+        assert_eq!(asm.def(def).unwrap().model.to_json(), before);
+    }
+    // Undo puts the body back.
+    d.undo();
+    assert!((high(&d) - h0).abs() < 1e-9);
+    // Bake: plain geometry, the same shape.
+    let shown = model(&d, def).to_json();
+    assert!(d.run(Command::BakeFeatures { def }));
+    assert!(d.assembly().def(def).unwrap().stack.is_none());
+    assert_eq!(model(&d, def).to_json(), shown);
+}

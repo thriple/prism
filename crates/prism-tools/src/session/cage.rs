@@ -11,20 +11,34 @@
 //! - a Select drag boxes control points (Shift toggles, Ctrl adds).
 //!
 //! Esc ends a step, then leaves the cage.
+//!
+//! The same works on the kept cage of a live Smooth (brief 67 part 2):
+//! Edit Cage on its faces shows the cage, and each move smooths the body
+//! again, one undo step.
 
 use std::collections::BTreeSet;
 
-use prism_doc::Command;
+use prism_doc::{Command, DefId, ROOT};
 use prism_math::{DAffine3, DVec2, DVec3};
 use prism_ops::cage::{self, Cage};
 use prism_view::overlay::{Line, Mark, Overlay, Shape};
 
 use super::{MOVE, ROTATE, SCALE, SELECT, Session};
 
+/// Edit Cage cannot add points to a smooth cage.
+pub const SMOOTH_NO_ADD: &str = "A smooth cage takes no added points yet";
+
+/// Which cage: a freeform curve's or face's, or a live smooth's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Target {
+    Nurbs(Cage),
+    Smooth { def: DefId, index: usize },
+}
+
 /// The cage being edited.
 #[derive(Clone, Debug)]
 pub(super) struct CageEdit {
-    pub cage: Cage,
+    pub cage: Target,
     /// The picked control points (places in `cage::points`).
     pub picked: BTreeSet<usize>,
     /// A step's first click.
@@ -51,10 +65,50 @@ impl Session {
         let Some(c) = &self.cage else {
             return Vec::new();
         };
-        cage::points(self.work_model(), c.cage)
+        let local = match c.cage {
+            Target::Nurbs(n) => cage::points(self.work_model(), n),
+            Target::Smooth { def, index } => self
+                .smooth_mesh(def, index)
+                .map_or(Vec::new(), |m| m.pts.clone()),
+        };
+        local
             .into_iter()
             .map(|p| self.to_world.transform_point3(p))
             .collect()
+    }
+
+    /// The kept cage of a live smooth.
+    fn smooth_mesh(&self, def: DefId, index: usize) -> Option<&prism_ops::subd::Mesh> {
+        self.doc
+            .assembly()
+            .def(def)?
+            .stack
+            .as_ref()?
+            .features
+            .get(index)?
+            .smooth_cage()
+    }
+
+    /// The live smooth that made one of the selected faces, if any.
+    pub(super) fn smooth_of_selection(&self) -> Option<Target> {
+        let def = self.doc.assembly().context_def(&self.ctx).unwrap_or(ROOT);
+        let index = self
+            .selection
+            .faces
+            .iter()
+            .find_map(|f| self.feature_of_face(*f))?;
+        self.smooth_mesh(def, index)?;
+        Some(Target::Smooth { def, index })
+    }
+
+    /// The cage's lines, as pairs of places in [`Session::cage_points`].
+    fn cage_lines(&self, c: &CageEdit) -> Vec<(usize, usize)> {
+        match c.cage {
+            Target::Nurbs(n) => cage::lines(self.work_model(), n),
+            Target::Smooth { def, index } => {
+                self.smooth_mesh(def, index).map_or(Vec::new(), mesh_lines)
+            }
+        }
     }
 
     /// Pick control points by their places (for MCP and tests).
@@ -75,7 +129,10 @@ impl Session {
             return;
         }
         let m = self.work_model();
-        match cage::cage_of(m, &self.selection.edges, &self.selection.faces) {
+        let found = cage::cage_of(m, &self.selection.edges, &self.selection.faces)
+            .map(Target::Nurbs)
+            .or_else(|| self.smooth_of_selection());
+        match found {
             Some(c) => {
                 self.cancel();
                 self.selection = Default::default();
@@ -102,13 +159,20 @@ impl Session {
 
     /// Add control points to the cage (or to the selected curve or face).
     pub(super) fn cage_add(&mut self) {
-        let target = self.cage.as_ref().map(|c| c.cage).or_else(|| {
-            cage::cage_of(
+        let target = match self.cage.as_ref().map(|c| c.cage) {
+            Some(Target::Nurbs(n)) => Some(n),
+            Some(Target::Smooth { .. }) => {
+                self.cage_notice = Some(SMOOTH_NO_ADD);
+                self.overlay_dirty = true;
+                self.dirty = true;
+                return;
+            }
+            None => cage::cage_of(
                 self.work_model(),
                 &self.selection.edges,
                 &self.selection.faces,
-            )
-        });
+            ),
+        };
         let Some(target) = target else {
             self.cage_notice = Some(cage::NO_CAGE);
             return;
@@ -241,10 +305,18 @@ impl Session {
 
     pub(super) fn cage_command(&self, m: DAffine3) -> Option<Command> {
         let c = self.cage.as_ref()?;
-        (!c.picked.is_empty()).then(|| Command::MoveCage {
-            cage: c.cage,
-            points: c.picked.clone(),
-            m,
+        if c.picked.is_empty() {
+            return None;
+        }
+        let points = c.picked.clone();
+        Some(match c.cage {
+            Target::Nurbs(cage) => Command::MoveCage { cage, points, m },
+            Target::Smooth { def, index } => Command::MoveSmoothCage {
+                def,
+                index,
+                points,
+                m,
+            },
         })
     }
 
@@ -252,7 +324,17 @@ impl Session {
     fn cage_refusal(&self, m: &DAffine3) -> Option<&'static str> {
         let c = self.cage.as_ref()?;
         let local = self.to_world.inverse() * *m * self.to_world;
-        cage::moved(self.work_model(), c.cage, &c.picked, &local).err()
+        match c.cage {
+            Target::Nurbs(n) => cage::moved(self.work_model(), n, &c.picked, &local).err(),
+            Target::Smooth { def, index } => {
+                let mut mesh = self.smooth_mesh(def, index)?.clone();
+                for &k in &c.picked {
+                    let p = mesh.pts.get_mut(k)?;
+                    *p = local.transform_point3(*p);
+                }
+                prism_ops::subd::smooth_body(self.work_model(), &mesh).err()
+            }
+        }
     }
 
     fn cage_commit(&mut self, m: DAffine3) {
@@ -388,9 +470,13 @@ impl Session {
         let Some(to) = self.inference.as_ref().map(|i| i.point) else {
             return;
         };
+        let smooth = matches!(
+            self.cage.as_ref().map(|c| c.cage),
+            Some(Target::Smooth { .. })
+        );
         let shown = self
             .cage_motion(to)
-            .filter(|m| self.cage_refusal(m).is_none())
+            .filter(|m| smooth || self.cage_refusal(m).is_none())
             .and_then(|m| self.cage_command(m))
             .map(|c| self.preview_of(&c));
         self.set_preview_scene(shown);
@@ -476,7 +562,7 @@ impl Session {
         }
         let m = self.work_model();
         let mut edges: Vec<prism_topo::EdgeId> = self.selection.edges.iter().copied().collect();
-        if let Some(Cage::Curve(e)) = self.cage.as_ref().map(|c| c.cage) {
+        if let Some(Target::Nurbs(Cage::Curve(e))) = self.cage.as_ref().map(|c| c.cage) {
             edges.push(e);
         }
         // A selected freeform face: its sides (View & Materials Polish
@@ -590,7 +676,7 @@ impl Session {
                 _ => p,
             })
             .collect();
-        for (a, b) in cage::lines(self.work_model(), c.cage) {
+        for (a, b) in self.cage_lines(c) {
             o.lines.push(Line {
                 a: pts[a],
                 b: pts[b],
@@ -619,6 +705,30 @@ impl Session {
 }
 
 impl Session {
+    /// A selected smooth body's kept cage, dashed (brief 67 part 2): it
+    /// stays with the body until baked.
+    pub(super) fn smooth_cage_overlay(&self, o: &mut Overlay) {
+        if self.cage.is_some() {
+            return;
+        }
+        let Some(Target::Smooth { def, index }) = self.smooth_of_selection() else {
+            return;
+        };
+        let Some(mesh) = self.smooth_mesh(def, index) else {
+            return;
+        };
+        let fb = &self.style.feedback;
+        for (a, b) in mesh_lines(mesh) {
+            o.lines.push(Line {
+                a: self.to_world.transform_point3(mesh.pts[a]),
+                b: self.to_world.transform_point3(mesh.pts[b]),
+                color: fb.rubber_band,
+                width: fb.guide_width,
+                dash: [4.0, 3.0],
+            });
+        }
+    }
+
     /// Rotate's protractor about the picked points' middle: the turn's
     /// plane, the line to the start and to where it is now, and the angle.
     fn cage_protractor(&self, o: &mut Overlay) {
@@ -729,4 +839,16 @@ fn bends_of(pts: &[DVec3]) -> Vec<DVec3> {
     out.insert(0, out[0]);
     out.push(out[out.len() - 1]);
     out
+}
+
+/// The edges of a smooth cage's faces, each once.
+fn mesh_lines(m: &prism_ops::subd::Mesh) -> Vec<(usize, usize)> {
+    let mut seen = BTreeSet::new();
+    for f in &m.faces {
+        for (k, &a) in f.iter().enumerate() {
+            let b = f[(k + 1) % f.len()];
+            seen.insert((a.min(b), a.max(b)));
+        }
+    }
+    seen.into_iter().collect()
 }

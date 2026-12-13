@@ -470,6 +470,22 @@ impl Session {
                     note,
                 ));
             }
+            prism_doc::Feature::Smooth { cage, .. } => {
+                let note = if f.is_broken() {
+                    "Broken: the cage no longer smooths to a solid. Remove it or bake.".into()
+                } else {
+                    format!(
+                        "Cage of {} points: Edit Cage moves them, Bake drops it",
+                        cage.pts.len()
+                    )
+                };
+                fields.push(field(
+                    &format!("feature.{i}.kind"),
+                    f.name(),
+                    FieldKind::Fixed,
+                    note,
+                ));
+            }
             prism_doc::Feature::Boolean { .. } => {
                 let note = if f.is_broken() {
                     "Broken: the shapes no longer make a solid. Remove it or bake."
@@ -774,7 +790,8 @@ impl Session {
                 prism_doc::Feature::Shell { thickness, .. } => *thickness = *size,
                 prism_doc::Feature::Boolean { .. }
                 | prism_doc::Feature::Deform { .. }
-                | prism_doc::Feature::Loft { .. } => {
+                | prism_doc::Feature::Loft { .. }
+                | prism_doc::Feature::Smooth { .. } => {
                     return None;
                 }
             },

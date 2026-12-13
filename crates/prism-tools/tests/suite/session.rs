@@ -14652,3 +14652,99 @@ fn flip_along_turns_loose_parts_over_and_open_group_opens() {
     act(&mut d, "edit.open");
     assert_eq!(d.s.open_path().len(), 1);
 }
+
+/// Brief 67 part 2: Smooth keeps its cage. Edit Cage on the smooth body
+/// shows it; moving, boxing and turning its points smooths the body
+/// again, one undo step each; Bake drops the cage.
+#[test]
+fn a_smooth_bodys_cage_stays_live_until_baked() {
+    let mut d = Driver::empty();
+    rect_on_ground(&mut d, 0.0, 0.0, 2.0, 2.0);
+    d.tool(PUSH);
+    d.click(DVec3::new(1.0, 1.0, 0.0));
+    d.hover(DVec3::new(1.0, 1.0, 0.5));
+    d.typed("2");
+    action(&mut d, "edit.selall");
+    action(&mut d, "tool.subd");
+    assert_eq!(d.s.document().undo_name(), Some("Smooth / Subdivide"));
+    assert_eq!(d.s.model().faces().count(), 6);
+    let (_, hi0) = d.s.model().bbox().expect("smooth body");
+    // The kept cage is drawn dashed round the selected smooth body.
+    let dashed = |d: &Driver| {
+        d.s.overlay()
+            .lines
+            .iter()
+            .filter(|l| l.dash[0] > 0.0)
+            .count()
+    };
+    assert_eq!(dashed(&d), 12, "the cube's twelve edges");
+    action(&mut d, "cage.edit");
+    assert!(d.s.cage_active());
+    let pts = d.s.cage_points();
+    assert_eq!(pts.len(), 8);
+    let top: Vec<usize> = (0..8).filter(|k| pts[*k].z > 1.0).collect();
+    assert_eq!(top.len(), 4);
+    // Box the four top points.
+    let screen: Vec<DVec2> = pts.iter().map(|p| d.screen(*p)).collect();
+    let lo = top
+        .iter()
+        .fold(DVec2::splat(f64::MAX), |a, k| a.min(screen[*k]))
+        - DVec2::splat(10.0);
+    let hi = top
+        .iter()
+        .fold(DVec2::splat(f64::MIN), |a, k| a.max(screen[*k]))
+        + DVec2::splat(10.0);
+    let inside = |p: DVec2| p.x > lo.x && p.x < hi.x && p.y > lo.y && p.y < hi.y;
+    assert!(
+        (0..8).all(|k| top.contains(&k) || !inside(screen[k])),
+        "only the top points in the box"
+    );
+    d.tool(SELECT);
+    drag_px(&mut d, lo, hi);
+    assert_eq!(d.s.cage_picked(), top);
+    // Move them 1 m up: the body follows, one undo step.
+    d.tool(MOVE);
+    d.click(DVec3::new(6.0, 0.0, 0.0));
+    d.hover(DVec3::new(6.0, 0.0, 0.5));
+    d.typed("1");
+    assert_eq!(d.s.document().undo_name(), Some("Move Control Points"));
+    let pts = d.s.cage_points();
+    assert!(
+        top.iter().all(|k| (pts[*k].z - 3.0).abs() < 1e-9),
+        "{pts:?}"
+    );
+    let (_, hi1) = d.s.model().bbox().expect("smooth body");
+    assert!(hi1.z > hi0.z + 0.5, "{hi0:?} -> {hi1:?}");
+    assert!(
+        d.s.model()
+            .faces()
+            .all(|(_, f)| f.surface.patch().is_some())
+    );
+    // Turn them a quarter about their middle: still a smooth solid.
+    let before = d.s.cage_points();
+    d.tool(ROTATE);
+    d.click(DVec3::new(2.0, 1.0, 3.0));
+    d.typed("45");
+    let pts = d.s.cage_points();
+    let mid = DVec3::new(1.0, 1.0, 3.0);
+    assert!(pts[top[0]].distance(before[top[0]]) > 0.5, "{pts:?}");
+    assert!((pts[top[0]].distance(mid) - 2f64.sqrt()).abs() < 1e-9);
+    assert_eq!(d.s.model().faces().count(), 6);
+    // One undo puts the turn back, another the move.
+    action(&mut d, "edit.undo");
+    let pts = d.s.cage_points();
+    assert!(top.iter().all(|k| (pts[*k].z - 3.0).abs() < 1e-9));
+    action(&mut d, "edit.undo");
+    assert!(d.s.cage_points().iter().all(|p| p.z < 2.0 + 1e-9));
+    let (_, hi2) = d.s.model().bbox().expect("smooth body");
+    assert!((hi2.z - hi0.z).abs() < 1e-9);
+    // Bake: the cage is dropped, the smooth body stays.
+    d.send(Input::Key { key: Key::Escape });
+    assert!(!d.s.cage_active());
+    action(&mut d, "edit.selall");
+    action(&mut d, "edit.bake");
+    assert_eq!(d.s.model().faces().count(), 6);
+    assert_eq!(dashed(&d), 0, "no cage once baked");
+    action(&mut d, "cage.edit");
+    assert!(!d.s.cage_active());
+}

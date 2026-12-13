@@ -144,6 +144,15 @@ pub enum Feature {
         #[serde(default)]
         broken: bool,
     },
+    /// The smooth body of a control cage (brief 67 part 2): the cage is
+    /// kept here, its points can be moved, and the body follows until
+    /// baked.
+    Smooth {
+        cage: prism_ops::subd::Mesh,
+        /// Set by the last run: the cage no longer smooths to a solid.
+        #[serde(default)]
+        broken: bool,
+    },
 }
 
 /// What a live boolean does with its tool.
@@ -186,6 +195,7 @@ impl Feature {
             } => "Intersect",
             Feature::Deform { spec, .. } => spec.kind.name(),
             Feature::Loft { .. } => "Loft",
+            Feature::Smooth { .. } => "Smooth",
         }
     }
 
@@ -195,7 +205,8 @@ impl Feature {
             | Feature::Shell { broken, .. }
             | Feature::Boolean { broken, .. }
             | Feature::Deform { broken, .. }
-            | Feature::Loft { broken, .. } => *broken,
+            | Feature::Loft { broken, .. }
+            | Feature::Smooth { broken, .. } => *broken,
         }
     }
 
@@ -308,6 +319,13 @@ impl Feature {
                     Err(_) => *broken = true,
                 }
             }
+            Feature::Smooth { cage, broken } => match prism_ops::subd::with_smooth(m, cage) {
+                Ok((t, _)) => {
+                    *m = t;
+                    *broken = false;
+                }
+                Err(_) => *broken = true,
+            },
         }
     }
 }
@@ -922,7 +940,16 @@ impl Feature {
             Feature::Round { .. }
             | Feature::Shell { .. }
             | Feature::Deform { .. }
-            | Feature::Loft { .. } => None,
+            | Feature::Loft { .. }
+            | Feature::Smooth { .. } => None,
+        }
+    }
+
+    /// The control cage of a live smooth.
+    pub fn smooth_cage(&self) -> Option<&prism_ops::subd::Mesh> {
+        match self {
+            Feature::Smooth { cage, .. } => Some(cage),
+            _ => None,
         }
     }
 
@@ -959,7 +986,10 @@ impl Feature {
         match self {
             Feature::Round { size, .. } => Some(*size),
             Feature::Shell { thickness, .. } => Some(*thickness),
-            Feature::Boolean { .. } | Feature::Deform { .. } | Feature::Loft { .. } => None,
+            Feature::Boolean { .. }
+            | Feature::Deform { .. }
+            | Feature::Loft { .. }
+            | Feature::Smooth { .. } => None,
         }
     }
 
@@ -971,7 +1001,8 @@ impl Feature {
             Feature::Boolean { .. }
             | Feature::Shell { .. }
             | Feature::Deform { .. }
-            | Feature::Loft { .. } => &[],
+            | Feature::Loft { .. }
+            | Feature::Smooth { .. } => &[],
         }
     }
 
@@ -980,7 +1011,10 @@ impl Feature {
         match self {
             Feature::Round { edges, .. } => edges.iter_mut().collect(),
             Feature::Loft { sides, .. } => sides.iter_mut().flatten().collect(),
-            Feature::Boolean { .. } | Feature::Shell { .. } | Feature::Deform { .. } => Vec::new(),
+            Feature::Boolean { .. }
+            | Feature::Shell { .. }
+            | Feature::Deform { .. }
+            | Feature::Smooth { .. } => Vec::new(),
         }
     }
 
@@ -991,7 +1025,8 @@ impl Feature {
             Feature::Round { .. }
             | Feature::Boolean { .. }
             | Feature::Deform { .. }
-            | Feature::Loft { .. } => Vec::new(),
+            | Feature::Loft { .. }
+            | Feature::Smooth { .. } => Vec::new(),
         }
     }
 }
@@ -1011,6 +1046,17 @@ impl Stack {
             }
             if let Feature::Boolean { tool, .. } = f {
                 prism_ops::transform::affine(tool, by);
+            }
+            if let Feature::Smooth { cage, .. } = f {
+                for p in &mut cage.pts {
+                    *p = by.transform_point3(*p);
+                }
+                // A mirror turns the faces inside out: keep them outward.
+                if by.matrix3.determinant() < 0.0 {
+                    for face in &mut cage.faces {
+                        face.reverse();
+                    }
+                }
             }
             if let Feature::Deform { spec, .. } = f {
                 // The axis goes where the body goes; lengths along it grow

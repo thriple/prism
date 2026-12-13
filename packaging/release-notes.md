@@ -1,3 +1,5 @@
+**Smooth keeps its cage.** After Smooth / Subdivide the box you started from stays with the smooth body, drawn dashed when you select it. Choose Edit Cage, pick cage points (click, or drag a box), then Move, Rotate or Scale them: the body smooths again to follow, one undo step each move. Bake (Edit menu or the Inspector) drops the cage and keeps the shape.
+
 **Tidier menus.** Two new menus, Modify and Arrange, take the shape-editing and arranging commands out of Edit and Tools, so each menu is shorter and every command is listed once. The right-click menu now shows only what fits what you picked, with Flip Along near the top, and Open Group to step inside a group.
 
 **Flip Along works on loose parts.** Select a whole loose part (triple-click) and Flip Along turns it over about its middle, as it does for groups and components.

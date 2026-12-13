@@ -28,10 +28,11 @@ pub const HOLED: &str =
     "A face of the cage has a hole in it. Split it into faces without holes first.";
 pub const TOO_FINE: &str = "The smooth surface needs more detail than this model's tolerance allows. Make the cage less tight, or the tolerance coarser.";
 pub const FAILED: &str = "The smooth surface could not be fitted.";
+pub const COLLAPSED: &str = "Cage points meet, or the cage turns inside out: it no longer makes a solid. Try a smaller move.";
 
 /// A cage: points, and faces as lists of point indices walked
 /// anticlockwise seen from outside.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Mesh {
     pub pts: Vec<DVec3>,
     pub faces: Vec<Vec<usize>>,
@@ -650,21 +651,38 @@ fn cage_of(model: &Model, faces: &BTreeSet<FaceId>) -> Result<(Mesh, Vec<VertexI
         return Err(NOT_CLOSED);
     }
     // Outward: a positive volume.
-    let vol: f64 = mesh
-        .faces
+    if volume6(&mesh) < 0.0 {
+        for f in &mut mesh.faces {
+            f.reverse();
+        }
+    }
+    Ok((mesh, ids))
+}
+
+/// Six times the volume the cage's faces close round (each face fanned
+/// from its first point, so a bent face counts too): negative when they
+/// face in.
+fn volume6(mesh: &Mesh) -> f64 {
+    mesh.faces
         .iter()
         .map(|f| {
             (1..f.len() - 1)
                 .map(|i| mesh.pts[f[0]].dot(mesh.pts[f[i]].cross(mesh.pts[f[i + 1]])))
                 .sum::<f64>()
         })
-        .sum();
-    if vol < 0.0 {
-        for f in &mut mesh.faces {
-            f.reverse();
-        }
+        .sum()
+}
+
+/// A moved cage still makes a body: no edge shorter than the tolerance,
+/// and it has not turned inside out.
+fn cage_sound(cage: &Mesh, tol: f64) -> Result<(), &'static str> {
+    let short = cage.faces.iter().any(|f| {
+        (0..f.len()).any(|k| cage.pts[f[k]].distance(cage.pts[f[(k + 1) % f.len()]]) <= tol)
+    });
+    if short || volume6(cage) <= 6.0 * tol.powi(3) {
+        return Err(COLLAPSED);
     }
-    Ok((mesh, ids))
+    Ok(())
 }
 
 /// Whether `faces` are a cage Smooth takes: a closed body of flat faces
@@ -686,6 +704,45 @@ pub fn bodies_of(model: &Model, faces: &BTreeSet<FaceId>) -> BTreeSet<FaceId> {
     if out.is_empty() { faces.clone() } else { out }
 }
 
+/// The cage `faces` make (a closed body of flat faces), as a mesh: what a
+/// live Smooth keeps and lets its points be moved (brief 67 part 2).
+pub fn cage_mesh(model: &Model, faces: &BTreeSet<FaceId>) -> Result<Mesh, &'static str> {
+    Ok(cage_of(model, faces)?.0)
+}
+
+/// The smooth body of `cage` (its faces need not be flat: a point moved
+/// bends them), as a model of its own with `model`'s tolerance.
+pub fn smooth_body(model: &Model, cage: &Mesh) -> Result<Model, &'static str> {
+    let tol = model.tol();
+    cage_sound(cage, tol.dist)?;
+    let charts = smooth_mesh(cage, tol.dist * 0.1)?;
+    let s = charts_model(&charts, &tol)?;
+    if !crate::boolean::is_solid(&s) {
+        return Err(FAILED);
+    }
+    Ok(s)
+}
+
+/// `model` with the smooth body of `cage` joined in, and its faces.
+pub fn with_smooth(model: &Model, cage: &Mesh) -> Result<(Model, BTreeSet<FaceId>), &'static str> {
+    let s = smooth_body(model, cage)?;
+    let mut w = model.clone();
+    let before: BTreeSet<FaceId> = w.faces().map(|(id, _)| id).collect();
+    crate::boolean::join(&mut w, &s, &model.tol());
+    let made = w
+        .faces()
+        .map(|(id, _)| id)
+        .filter(|id| !before.contains(id))
+        .collect();
+    Ok((w, made))
+}
+
+/// Take the cage `faces` out of `model`, as Smooth does before the smooth
+/// body goes in.
+pub fn remove_cage(model: &mut Model, faces: &BTreeSet<FaceId>) {
+    crate::thicken::remove_faces(model, faces);
+}
+
 /// Smooth / Subdivide: `faces` (a closed body of flat faces) give way to
 /// the smooth surface of the cage they make. The model after, and the
 /// new faces.
@@ -695,11 +752,7 @@ pub fn smooth(
 ) -> Result<(Model, BTreeSet<FaceId>), &'static str> {
     let (cage, _) = cage_of(model, faces)?;
     let tol = model.tol();
-    let charts = smooth_mesh(&cage, tol.dist * 0.1)?;
-    let s = charts_model(&charts, &tol)?;
-    if !crate::boolean::is_solid(&s) {
-        return Err(FAILED);
-    }
+    let s = smooth_body(model, &cage)?;
     let mut w = model.clone();
     let before: BTreeSet<FaceId> = w.faces().map(|(id, _)| id).collect();
     crate::thicken::remove_faces(&mut w, faces);

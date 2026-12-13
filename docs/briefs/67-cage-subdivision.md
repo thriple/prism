@@ -1,6 +1,6 @@
 # Brief 67: Cage & Subdivision
 
-Status: **started** (part 1 built 2026-12-10, waiting on the owner's look at the pictures; NOTES). Owner: "finish off brief 66 then start on the next chunk" (2026-12-10).
+Status: **started** (part 1 built 2026-12-10, pictures approved by the owner 2026-12-13: "Smooth / Subdivide pics look good"; part 2 built 2026-12-13; NOTES). Owner: "finish off brief 66 then start on the next chunk" (2026-12-10).
 
 Scope: the PLAN row "Cage & Subdivision", `docs/feature-map.md` row C (Smooth / Subdivide, insert edge loop, box select and turning of control points, cage edits across seams and on trimmed faces, surfaces that come to a point), PLAN 1.1 (cage editing, "Smooth" with G1/G2).
 

@@ -3720,6 +3720,7 @@ impl Session {
         self.dim_overlay(&mut o);
         self.joints_overlay(&mut o);
         self.text_overlay(&mut o);
+        self.smooth_cage_overlay(&mut o);
         if !self.wants_inference() {
             return o;
         }

@@ -1796,6 +1796,77 @@ impl Assembly {
         true
     }
 
+    /// Smooth the closed body `faces` make (brief 67 part 2): the faces go,
+    /// and a live feature keeps them as the control cage of the smooth body
+    /// that takes their place. False, and nothing changes, if they do not
+    /// make a cage or it does not smooth to a solid.
+    pub fn smooth_live(&mut self, ctx: DefId, faces: &BTreeSet<FaceId>) -> bool {
+        let Some(d) = self.def_mut_live(ctx) else {
+            return false;
+        };
+        let Ok(cage) = prism_ops::subd::cage_mesh(&d.model, faces) else {
+            return false;
+        };
+        let mut next = d.clone();
+        let targets = crate::stack::Targets {
+            faces: faces.clone(),
+            ..Default::default()
+        };
+        next.edit_direct(Some(targets), |m| prism_ops::subd::remove_cage(m, faces));
+        let mut stack = next
+            .stack
+            .clone()
+            .unwrap_or_else(|| Stack::new(next.model.clone()));
+        let model = stack.push_on(
+            &next.model,
+            Feature::Smooth {
+                cage,
+                broken: false,
+            },
+        );
+        if stack.features.last().is_some_and(Feature::is_broken) {
+            return false;
+        }
+        d.model = model;
+        d.stack = Some(stack);
+        true
+    }
+
+    /// Move the `points` of a live smooth's cage by `m` (in the body's own
+    /// coordinates) and run the features again. A move after which the
+    /// cage does not smooth to a solid is not taken.
+    pub fn move_smooth_cage(
+        &mut self,
+        def: DefId,
+        index: usize,
+        points: &BTreeSet<usize>,
+        m: &DAffine3,
+    ) -> bool {
+        let Some(d) = self.def_mut_live(def) else {
+            return false;
+        };
+        let Some(stack) = &d.stack else {
+            return false;
+        };
+        let mut next = stack.clone();
+        let Some(Feature::Smooth { cage, .. }) = next.features.get_mut(index) else {
+            return false;
+        };
+        if points.is_empty() || points.iter().any(|&i| i >= cage.pts.len()) {
+            return false;
+        }
+        for &i in points {
+            cage.pts[i] = m.transform_point3(cage.pts[i]);
+        }
+        let model = next.evaluate();
+        if next.features[index].is_broken() {
+            return false;
+        }
+        d.model = model;
+        d.stack = Some(next);
+        true
+    }
+
     /// Shell or thicken the bodies of `faces`, leaving `open` open, and
     /// keep it live (like a round). False, and nothing changes, if the
     /// kernel refuses.

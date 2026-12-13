@@ -6088,3 +6088,14 @@ Loft & Sweep Controls is built: parts 1 to 6. Left over from it, for later: two 
 - Text that named old menu paths (the guides, the precision overlay) now names the new ones.
 - Tests: `the_right_click_menu_is_short_and_flip_is_high_up`; tools `flip_along_turns_loose_parts_over_and_open_group_opens`; the menu-path, registry and context tests as before.
 
+
+## Cage & Subdivision part 2: the live cage (brief 67, 2026-12-13)
+
+- The owner approved part 1's pictures (2026-12-13): "Smooth / Subdivide pics look good", and would rather try the tool itself (it is in build 532).
+- Smooth is now a live feature, `Feature::Smooth { cage: subd::Mesh }` (the cage's points and faces, saved with the file). `Command::Smooth` runs `Assembly::smooth_live`: the cage faces are taken out of the body as a direct edit (`edit_direct`, so earlier features stay live where they can), and the feature joins the smooth body in when it runs (`subd::with_smooth`). The plain `Command::apply` path (previews, refusal) is unchanged.
+- `Command::MoveSmoothCage { def, index, points, m }` ("Move Control Points") moves kept cage points (`Assembly::move_smooth_cage`) and runs the features again. Not taken if the smooth then fails. `m` is in world coordinates in the session and brought into the group's by `to_local`, as for `MoveCage`.
+- `subd`: `cage_mesh`, `smooth_body`, `with_smooth`, `remove_cage`; `smooth` uses them. New refusal `COLLAPSED`: two neighbouring cage points closer than the tolerance, or a cage turned inside out (its volume, faces fanned, under the tolerance cubed). Without it a cage squashed to a point "smoothed" to a body of no size.
+- Session: `CageEdit.cage` is now a `Target`, `Nurbs(Cage)` or `Smooth { def, index }`. Edit Cage on a face a live Smooth made opens its cage; Select (click, box), Move, Rotate and Scale, typed values and inference work as on a NURBS cage. The refusal comes from `smooth_body` on the moved cage (the hover preview skips it, so a move is smoothed once per mouse move: about 0.1 s for a cube in a debug build). Add Control Points says a smooth cage takes none yet. While the smooth body is selected, its cage is drawn dashed (outside Edit Cage too). Inspector: "Smooth", with the cage's point count, Explode, Remove and Bake.
+- Tests: ops `a_kept_cage_smooths_after_its_points_move`; doc `a_smooth_keeps_its_cage_until_baked`; tools `a_smooth_bodys_cage_stays_live_until_baked`.
+- DECISIONS #64 and the #44 row have part 2 notes; #43 unchanged.
+- Left over: a re-smooth on every mouse move may feel slow on big cages (not measured past a cube); a cage that crosses itself without turning inside out overall is not caught.

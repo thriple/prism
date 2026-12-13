@@ -641,6 +641,14 @@ pub enum Command {
         index: usize,
         size: f64,
     },
+    /// Move the `points` of a live smooth's control cage by `m`, in the
+    /// body's own coordinates (brief 67 part 2); the smooth body follows.
+    MoveSmoothCage {
+        def: DefId,
+        index: usize,
+        points: BTreeSet<usize>,
+        m: prism_math::DAffine3,
+    },
     /// Move and stretch a live boolean's second solid so its box is
     /// `min..max`, in the body's own coordinates (Inspector part 3b).
     SetCutter {
@@ -899,7 +907,7 @@ impl Command {
             Command::Loop { .. } => "Shape",
             Command::Circle { .. } => "Circle",
             Command::Spline { .. } => "Curve",
-            Command::MoveCage { .. } => "Move Control Points",
+            Command::MoveCage { .. } | Command::MoveSmoothCage { .. } => "Move Control Points",
             Command::Loft { .. } => "Loft",
             Command::Shell { .. } => "Shell / Thicken",
             Command::Revolve { .. } => "Revolve",
@@ -1152,6 +1160,17 @@ impl Command {
             },
             Command::MoveCage { cage, points, m } => Command::MoveCage {
                 cage: *cage,
+                points: points.clone(),
+                m: *to_local * *m * to_local.inverse(),
+            },
+            Command::MoveSmoothCage {
+                def,
+                index,
+                points,
+                m,
+            } => Command::MoveSmoothCage {
+                def: *def,
+                index: *index,
                 points: points.clone(),
                 m: *to_local * *m * to_local.inverse(),
             },
@@ -1531,6 +1550,18 @@ impl Command {
             }
             Command::SetFeatureSize { def, index, size } => {
                 asm.set_feature_size(*def, *index, *size);
+            }
+            Command::MoveSmoothCage {
+                def,
+                index,
+                points,
+                m,
+            } => {
+                asm.move_smooth_cage(*def, *index, points, m);
+            }
+            // Smooth stays live: its cage is kept, to be moved.
+            Command::Smooth { faces } => {
+                asm.smooth_live(ctx, faces);
             }
             Command::SetCutter {
                 def,
@@ -2213,6 +2244,7 @@ impl Command {
             | Command::CopyInstances { .. }
             | Command::EraseInstances { .. }
             | Command::SetFeatureSize { .. }
+            | Command::MoveSmoothCage { .. }
             | Command::SetCutter { .. }
             | Command::SetBoolKind { .. }
             | Command::SetFeatureEdges { .. }

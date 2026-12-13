@@ -136,3 +136,47 @@ fn an_open_cage_or_a_curved_face_is_refused() {
         subd::NOT_FLAT
     );
 }
+
+/// Brief 67 part 2: the kept cage smooths on its own, bent faces and all;
+/// a cage whose points meet or that turns inside out is refused.
+#[test]
+fn a_kept_cage_smooths_after_its_points_move() {
+    let m = cube();
+    let all: BTreeSet<FaceId> = m.faces().map(|(id, _)| id).collect();
+    let mut cage = subd::cage_mesh(&m, &all).unwrap();
+    assert_eq!(cage.pts.len(), 8);
+    // As Smooth does: the same body from the cage alone.
+    let (whole, _) = subd::smooth(&m, &all).unwrap();
+    let mut empty = m.clone();
+    subd::remove_cage(&mut empty, &all);
+    assert_eq!(empty.faces().count(), 0);
+    let (alone, made) = subd::with_smooth(&empty, &cage).unwrap();
+    assert_eq!(made.len(), 6);
+    assert_eq!(alone.bbox(), whole.bbox());
+    // One corner pulled out: its faces bend, and it still smooths.
+    let top = (0..8)
+        .max_by(|a, b| {
+            cage.pts[*a]
+                .length_squared()
+                .total_cmp(&cage.pts[*b].length_squared())
+        })
+        .unwrap();
+    let p = cage.pts[top];
+    cage.pts[top] = p * 1.5;
+    let (bent, _) = subd::with_smooth(&empty, &cage).unwrap();
+    assert!(check::problems(&bent).is_empty());
+    assert!(bent.bbox().unwrap().1.max_element() > whole.bbox().unwrap().1.max_element());
+    // Two points in one place, or every point through the middle.
+    let mut met = cage.clone();
+    let other = cage.faces.iter().find(|f| f.contains(&top)).unwrap();
+    let k = other.iter().position(|v| *v == top).unwrap();
+    met.pts[top] = met.pts[other[(k + 1) % other.len()]];
+    assert_eq!(subd::smooth_body(&m, &met).err(), Some(subd::COLLAPSED));
+    // Mirrored in place, its faces point in.
+    let mut inside = cage.clone();
+    let mid = inside.pts.iter().copied().sum::<DVec3>() / 8.0;
+    for p in &mut inside.pts {
+        p.x = 2.0 * mid.x - p.x;
+    }
+    assert_eq!(subd::smooth_body(&m, &inside).err(), Some(subd::COLLAPSED));
+}
