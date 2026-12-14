@@ -234,6 +234,17 @@ fn out(p: DVec3, o: &ExportOptions) -> DVec3 {
     }
 }
 
+/// A model direction (a normal) in the file's frame: turned as points
+/// are, not scaled.
+fn out_dir(n: DVec3, o: &ExportOptions) -> DVec3 {
+    let n = n.normalize_or_zero();
+    if o.y_up {
+        DVec3::new(n.x, n.z, -n.y)
+    } else {
+        n
+    }
+}
+
 /// A file point back in metres, Z up.
 pub fn into_model(p: DVec3, metres_per_unit: f64, y_up: bool) -> DVec3 {
     let p = if y_up { DVec3::new(p.x, -p.z, p.y) } else { p };
@@ -374,7 +385,9 @@ use prism_view::tess as prism_view_tess;
 
 /// The faces of a model (or just `faces`) as triangles with their front
 /// materials and texture coordinates, as the viewport draws them (Basic
-/// Materials part 3). Each face has its own corners.
+/// Materials part 3). Each face has its own corners, with the normals
+/// the viewport shades with: a flat face's own, a curved face's from its
+/// exact surface, so curved faces look smooth in other programs too.
 pub fn to_painted_mesh(
     m: &Model,
     faces: Option<&BTreeSet<FaceId>>,
@@ -410,6 +423,8 @@ pub fn to_painted_mesh(
                     *corner.entry(i).or_insert_with(|| {
                         mesh.positions
                             .push(out(scene.mesh.positions[i as usize], o));
+                        mesh.normals
+                            .push(out_dir(scene.mesh.normals[i as usize], o));
                         let q = size.map_or(DVec2::ZERO, |s| scene.mesh.uvs[i as usize] / s);
                         mesh.uvs.push(DVec2::new(q.x, -q.y));
                         (mesh.positions.len() - 1) as u32
@@ -447,10 +462,13 @@ pub fn export_with(
         Format::Stl => stl::write(&to_mesh(m, faces, o, false)),
         Format::Obj => obj::write(&to_mesh(m, faces, o, true)),
         Format::Ply => ply::write(&to_mesh(m, faces, o, true)),
-        Format::Glb => gltf::write(&match painted {
-            Some(a) => to_painted_mesh(m, faces, o, a),
-            None => to_mesh(m, faces, o, false),
-        }),
+        // As drawn, with normals, painted or not.
+        Format::Glb => gltf::write(&to_painted_mesh(
+            m,
+            faces,
+            o,
+            painted.unwrap_or(&prism_doc::Assembly::default()),
+        )),
         Format::ThreeMf => threemf::write(
             &match painted {
                 Some(a) => to_coloured_mesh(m, faces, o, a),

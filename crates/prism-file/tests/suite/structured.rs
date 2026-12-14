@@ -535,3 +535,62 @@ fn a_primitive_group_is_still_a_primitive_after_saving_and_opening() {
         "each still knows what it is"
     );
 }
+
+/// A closed solid whose outline has points in line with their neighbours
+/// (a split side, exactly and within rounding) comes back from GLB still
+/// closed, with no face of no width (owner's star, 2026-12-14: the export
+/// left those points out, a crack, or made a sliver triangle of them), and
+/// the file carries normals.
+#[test]
+fn a_solid_with_points_in_line_comes_back_closed() {
+    let mut d = Document::new();
+    let a = DVec3::new(2.789881944656372, 2.4303412437438965, 0.0);
+    let b = DVec3::new(3.5443530082702637, 5.246065139770508, 0.0);
+    d.run(Command::Loop {
+        points: vec![
+            DVec3::ZERO,
+            DVec3::new(1.0, 0.0, 0.0),
+            DVec3::new(2.0, 0.0, 0.0),
+            a,
+            a.lerp(b, 0.47),
+            b,
+            DVec3::new(0.0, 5.0, 0.0),
+        ],
+    });
+    let f = d.model().faces().next().unwrap().0;
+    assert_eq!(
+        d.model().face(f).unwrap().outer.len(),
+        7,
+        "the points in line are kept"
+    );
+    let up = d.model().face(f).unwrap().plane().unwrap().normal.z;
+    d.run(Command::PushPull {
+        face: f,
+        distance: 1.6 * up,
+        new_loop: false,
+    });
+    let before = prism_ops::health::check(d.model());
+    assert_eq!((before.watertight, before.leaky), (1, 0));
+    let o = ExportOptions::for_format(Format::Glb);
+    for glb in [
+        prism_file::mesh::export_structured(d.assembly(), &o, "star", true),
+        prism_file::mesh::export(d.model(), None, &o),
+    ] {
+        let n = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+        let json: serde_json::Value = serde_json::from_slice(&glb[20..20 + n]).unwrap();
+        let attrs = &json["meshes"][0]["primitives"][0]["attributes"];
+        let (p, k) = (&attrs["POSITION"], &attrs["NORMAL"]);
+        assert!(k.is_u64(), "normals written: {attrs}");
+        let count =
+            |a: &serde_json::Value| &json["accessors"][a.as_u64().unwrap() as usize]["count"];
+        assert_eq!(count(p), count(k));
+        let sc = prism_file::mesh::read_structured(&glb).unwrap();
+        for merge in [true, false] {
+            let asm = prism_file::mesh::assembly_of_with(&sc, 1.0, true, merge, d.model().tol());
+            // The plain export comes back as one group.
+            let r = prism_ops::health::check(&asm.flattened_visible());
+            assert_eq!((r.watertight, r.leaky), (1, 0), "closed (merge {merge})");
+            assert!(r.degenerate.is_empty(), "{:?}", r.degenerate);
+        }
+    }
+}

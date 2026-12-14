@@ -564,8 +564,18 @@ fn blocks(m: DVec2, v: DVec2, p: DVec2, q: DVec2) -> bool {
         || (p != v && q != v && on(p, q, v))
 }
 
+/// How thin an ear may be before it waits for a better one: twice its
+/// area over the sum of its sides squared (about 0.29 for an even
+/// triangle, about width / (2 × length) for a long thin one). A corner
+/// almost in line with its neighbours would make an ear this thin; left
+/// for later, it is joined to a corner across the face instead.
+const THIN_EAR: f64 = 1e-6;
+
 /// Ear clipping of one counter-clockwise ring (which may touch itself along
-/// bridges).
+/// bridges). Every corner of the ring is a corner of some triangle, a
+/// corner in line with its neighbours too (dropping it would leave a crack
+/// beside the face that shares the edge), and no triangle is near zero
+/// width while another ear is left.
 fn clip(pts: &[DVec2], ring: &[usize]) -> Vec<[usize; 3]> {
     let n = ring.len();
     let mut out = Vec::with_capacity(n.saturating_sub(2));
@@ -575,12 +585,34 @@ fn clip(pts: &[DVec2], ring: &[usize]) -> Vec<[usize; 3]> {
     let mut next: Vec<usize> = (0..n).map(|i| (i + 1) % n).collect();
     let mut prev: Vec<usize> = (0..n).map(|i| (i + n - 1) % n).collect();
     let p = |i: usize| pts[ring[i]];
-    let turn = |prev: &[usize], next: &[usize], i: usize| orient2d(p(prev[i]), p(i), p(next[i]));
-    let mut reflex: Vec<bool> = (0..n).map(|i| turn(&prev, &next, i) < 0.0).collect();
+    // Twice the area over the sides squared (negative turning back).
+    let shape = |a: usize, b: usize, c: usize| {
+        let (pa, pb, pc) = (p(a), p(b), p(c));
+        let sides = pa.distance_squared(pb) + pb.distance_squared(pc) + pc.distance_squared(pa);
+        orient2d(pa, pb, pc) / sides.max(f64::MIN_POSITIVE)
+    };
+    let thin = |a: usize, b: usize, c: usize| shape(a, b, c) <= THIN_EAR;
     let mut left = n;
     let mut cur = 0usize;
     let mut stuck = 0usize;
     while left > 3 {
+        if left == 4 {
+            // The last four corners: split across whichever diagonal
+            // gives the better pair (three of them in line would make
+            // one of no width across the other).
+            let q = [cur, next[cur], next[next[cur]], prev[cur]];
+            let one = shape(q[0], q[1], q[2]).min(shape(q[0], q[2], q[3]));
+            let two = shape(q[1], q[2], q[3]).min(shape(q[1], q[3], q[0]));
+            if one.max(two) > 0.0 {
+                let pick = if one >= two {
+                    [[q[0], q[1], q[2]], [q[0], q[2], q[3]]]
+                } else {
+                    [[q[1], q[2], q[3]], [q[1], q[3], q[0]]]
+                };
+                out.extend(pick.map(|t| t.map(|i| ring[i])));
+                return out;
+            }
+        }
         let (a, c) = (prev[cur], next[cur]);
         let o = orient2d(p(a), p(cur), p(c));
         let remove = |cur: usize, next: &mut Vec<usize>, prev: &mut Vec<usize>| {
@@ -588,30 +620,30 @@ fn clip(pts: &[DVec2], ring: &[usize]) -> Vec<[usize; 3]> {
             next[a] = c;
             prev[c] = a;
         };
-        if o == 0.0 {
-            // A straight (or zero-width) corner: drop it, no triangle.
+        // A corner where the outline turns straight back (a slit's tip) or
+        // stands still: no area, no triangle.
+        if o == 0.0 && (p(cur) - p(a)).dot(p(c) - p(cur)) <= 0.0 {
             remove(cur, &mut next, &mut prev);
             left -= 1;
-            reflex[a] = turn(&prev, &next, a) < 0.0;
-            reflex[c] = turn(&prev, &next, c) < 0.0;
             cur = a;
             stuck = 0;
             continue;
         }
-        let ear = o > 0.0 && is_ear(pts, ring, &next, &reflex, a, cur, c);
-        if ear || (stuck > left && o > 0.0) {
+        // A thin ear waits a round for a better one; after another, a
+        // corner that is not an ear (the ring was not simple) is taken.
+        let ear =
+            o > 0.0 && (stuck > left || !thin(a, cur, c)) && is_ear(pts, ring, &next, a, cur, c);
+        if ear || (stuck > 2 * left && o > 0.0) {
             out.push([ring[a], ring[cur], ring[c]]);
             remove(cur, &mut next, &mut prev);
             left -= 1;
-            reflex[a] = turn(&prev, &next, a) < 0.0;
-            reflex[c] = turn(&prev, &next, c) < 0.0;
             cur = c;
             stuck = 0;
             continue;
         }
         cur = next[cur];
         stuck += 1;
-        if stuck > 2 * left + 2 {
+        if stuck > 3 * left + 2 {
             // Nothing convex is left (the input was not a simple polygon).
             break;
         }
@@ -626,31 +658,28 @@ fn clip(pts: &[DVec2], ring: &[usize]) -> Vec<[usize; 3]> {
     out
 }
 
-/// Whether no reflex vertex lies in the triangle `a`, `b`, `c` (or on its
-/// boundary), apart from copies of its own corners.
-fn is_ear(
-    pts: &[DVec2],
-    ring: &[usize],
-    next: &[usize],
-    reflex: &[bool],
-    a: usize,
-    b: usize,
-    c: usize,
-) -> bool {
+/// Whether no corner of the ring lies in the triangle `a`, `b`, `c` (or on
+/// its boundary), apart from copies of its own corners. A reflex corner
+/// inside is the usual test; where corners are in line, one (convex or
+/// reflex) can lie on the new side `c`–`a`, and is caught within rounding
+/// too: the side would run through it, leaving a triangle of no width.
+fn is_ear(pts: &[DVec2], ring: &[usize], next: &[usize], a: usize, b: usize, c: usize) -> bool {
     let (pa, pb, pc) = (pts[ring[a]], pts[ring[b]], pts[ring[c]]);
+    let (lo, hi) = (pa.min(pb).min(pc), pa.max(pb).max(pc));
+    let slack = THIN_EAR * pa.distance_squared(pc);
     let mut i = next[c];
     while i != a {
-        if reflex[i] {
-            let q = pts[ring[i]];
-            if q != pa
-                && q != pb
-                && q != pc
-                && orient2d(pa, pb, q) >= 0.0
-                && orient2d(pb, pc, q) >= 0.0
-                && orient2d(pc, pa, q) >= 0.0
-            {
-                return false;
-            }
+        let q = pts[ring[i]];
+        if q != pa
+            && q != pb
+            && q != pc
+            && q.cmpge(lo).all()
+            && q.cmple(hi).all()
+            && orient2d(pa, pb, q) >= 0.0
+            && orient2d(pb, pc, q) >= 0.0
+            && orient2d(pc, pa, q) >= -slack
+        {
+            return false;
         }
         i = next[i];
     }
@@ -972,5 +1001,62 @@ mod tests {
         let t = triangulate(&s, &[]);
         let expect = signed_area2(&s) * 0.5;
         assert!((area(&s, &t) - expect).abs() < 1e-9);
+    }
+
+    /// Every corner is in some triangle, and no triangle is near zero
+    /// width: a corner in line with its neighbours (exactly, or within
+    /// rounding) is joined across the face, not dropped or made a sliver.
+    fn check_corners(outer: &[DVec2]) {
+        let t = triangulate(outer, &[]);
+        assert_eq!(t.len(), outer.len() - 2, "{t:?}");
+        for k in 0..outer.len() {
+            assert!(t.iter().any(|x| x.contains(&k)), "corner {k} left out");
+        }
+        for x in &t {
+            let (a, b, c) = (outer[x[0]], outer[x[1]], outer[x[2]]);
+            let o = orient2d(a, b, c);
+            let sides = a.distance_squared(b) + b.distance_squared(c) + c.distance_squared(a);
+            assert!(o > 0.01 * sides, "thin {x:?}");
+        }
+        assert!((tri_area(outer, &t) - signed_area2(outer) * 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn corners_in_line_are_kept_without_slivers() {
+        let v = |x: f64, y: f64| DVec2::new(x, y);
+        // Exactly in line: a square with a point halfway along two sides.
+        check_corners(&[
+            v(0.0, 0.0),
+            v(1.0, 0.0),
+            v(2.0, 0.0),
+            v(2.0, 2.0),
+            v(2.0, 4.0),
+            v(0.0, 4.0),
+        ]);
+        // In line within rounding (a split point on a slanted side, as on
+        // the owner's star, 2026-12-14).
+        check_corners(&[
+            v(2.789881944656372, -2.4303412437438965),
+            v(3.1454076766967773, -3.757181167602539),
+            v(3.5443530082702637, -5.246065139770508),
+            v(5.0, -2.0),
+            v(4.0, 0.0),
+        ]);
+        // A cut whose new side would run through a corner in line with it
+        // (within rounding): the end of the owner's curved band, the
+        // straight end edge in line with a corner further on.
+        let a = v(2.812282489839566, 0.26649366486459547);
+        let c = v(3.566753456628128, -2.5492303160259286);
+        let n = (c - a).perp();
+        // In line with a and c but a hair past the side a–c, as rounding
+        // leaves it; the ear at b, tried first, would run through it.
+        let m = a.lerp(c, 0.47) + n * 1e-12;
+        let ring = [(a + c) * 0.5 - n * 0.5, c, m, (a + m) * 0.5 + n * 0.3, a];
+        assert!(signed_area2(&ring) > 0.0);
+        check_corners(&ring);
+        // A run of points in line along one side of an L.
+        let mut l: Vec<DVec2> = (0..=4).map(|i| v(f64::from(i), 0.0)).collect();
+        l.extend([v(4.0, 1.0), v(1.0, 1.0), v(1.0, 3.0), v(0.0, 3.0)]);
+        check_corners(&l);
     }
 }

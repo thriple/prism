@@ -1,3 +1,7 @@
+**Fixed: GLB export left cracks.** A face with a corner in line with its neighbours (a side split by a point, say) was exported with a crack beside it, and sometimes a triangle of no width, so a solid re-imported from GLB came back open, with a Degenerate face in Model Health. It now comes back closed. The same fix removes hairline cracks in the viewport.
+
+**GLB export now includes normals.** Curved faces shade smoothly in other programs and game engines, instead of showing their facets.
+
 **Smooth keeps its cage.** After Smooth / Subdivide the box you started from stays with the smooth body, drawn dashed when you select it. Choose Edit Cage, pick cage points (click, or drag a box), then Move, Rotate or Scale them: the body smooths again to follow, one undo step each move. Bake (Edit menu or the Inspector) drops the cage and keeps the shape.
 
 **Tidier menus.** Two new menus, Modify and Arrange, take the shape-editing and arranging commands out of Edit and Tools, so each menu is shorter and every command is listed once. The right-click menu now shows only what fits what you picked, with Flip Along near the top, and Open Group to step inside a group.

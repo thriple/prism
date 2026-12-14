@@ -6099,3 +6099,16 @@ Loft & Sweep Controls is built: parts 1 to 6. Left over from it, for later: two 
 - Tests: ops `a_kept_cage_smooths_after_its_points_move`; doc `a_smooth_keeps_its_cage_until_baked`; tools `a_smooth_bodys_cage_stays_live_until_baked`.
 - DECISIONS #64 and the #44 row have part 2 notes; #43 unchanged.
 - Left over: a re-smooth on every mouse move may feel slow on big cages (not measured past a cube); a cage that crosses itself without turning inside out overall is not caught.
+
+## GLB export: closed solids stay closed, and normals (owner, 2026-12-14)
+
+- The owner exported a solid to GLB and re-imported it: Model Health showed one Degenerate face. Checked with their file: the re-import also had 12 open edges (no longer watertight). Both came from the triangulator (`prism_view::tess::clip`, which the viewport and every mesh export share):
+  - a corner exactly in line with its neighbours was dropped (no triangle used it, but the side wall beside it did: a crack);
+  - a corner in line within rounding was cut off as an ear of no width;
+  - an ear's new side could run through a corner in line with it (the end of a curved band whose straight edge lines up with a corner further on), leaving a triangle of no width at the end.
+- Now: corners in line are kept and joined across the face; ears thinner than `THIN_EAR` (twice the area over the sides squared under 1e-6: a shape ratio, not a distance, so not a tolerance) wait while a better ear is left; the ear test checks every corner (not only reflex ones) against the new side, within that same ratio; the last four corners take whichever diagonal gives the better pair. A slit's tip (a corner turning straight back) is still dropped.
+- GLB now carries normals (`NORMAL`): the viewport's, so flat faces stay flat and curved faces shade smoothly in other programs. The plain GLB export (with groups merged) goes through the same drawn mesh as the structured one, painted or not.
+- The owner's file round-trips closed with nothing Degenerate (faces 14 → 204 with Merge on: curved faces come back as flat pieces, as any mesh does; `.prism` is the lossless format).
+- Tests: view `corners_in_line_are_kept_without_slivers`; file `a_solid_with_points_in_line_comes_back_closed`. The golden `tests/data/merged-textured.glb` was made again: it now has normals, and each box face's two triangles are listed in another order.
+- DECISIONS #43 and #44 unchanged (no geometry edit changed).
+- Left over: OBJ and PLY still write a face without holes as one polygon; a reader that fans it from its first corner gets a concave face wrong. The GLB reader does not read normals back (an import rebuilds them).
