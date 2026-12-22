@@ -710,6 +710,13 @@ fn dim(c: vec3f) -> vec3f {
 
 // ---- A path ----
 
+// Light that gets to a face if nothing is in between.
+struct Ray {
+    light: vec3f,
+    far: f32,
+    d: vec3f,
+}
+
 fn path(o0: vec3f, d0: vec3f) -> vec3f {
     var o = o0;
     var d = d0;
@@ -826,6 +833,13 @@ fn path(o0: vec3f, d0: vec3f) -> vec3f {
         let below = p - flat_n * nudge(p);
         start += flat_n * nudge(start);
 
+        // What is aimed at: its light, which way, and how far. Whether it
+        // gets here is asked in one place below: shader compilers copy the
+        // walk to every place it is called from, and Windows' own then
+        // takes minutes.
+        var rays: array<Ray, 4>;
+        var count = 0u;
+
         // The sun.
         if u.sun_light > 0.0 && !inside {
             let r = rand2();
@@ -839,7 +853,8 @@ fn path(o0: vec3f, d0: vec3f) -> vec3f {
                 if !seen { got = dim(got); }
                 // The ground hides the sun from what is under it.
                 if !(u.ground == 1u && start.z < u.ground_z && sun.z > 0.0) {
-                    light += got * lit(start, sun, FAR);
+                    rays[count] = Ray(got, FAR, sun);
+                    count++;
                 }
             }
         }
@@ -857,7 +872,8 @@ fn path(o0: vec3f, d0: vec3f) -> vec3f {
                 let there = a.p * far * far / facing;
                 var got = carry * f.rgb * a.light * trust(there, f.w) / there;
                 if !seen { got = dim(got); }
-                light += got * lit(start, l, far * 0.9999 - nudge(a.at));
+                rays[count] = Ray(got, far * 0.9999 - nudge(a.at), l);
+                count++;
             }
         }
 
@@ -870,7 +886,8 @@ fn path(o0: vec3f, d0: vec3f) -> vec3f {
                     && start.z + a.l.z * a.far < u.ground_z) {
                 var got = carry * f.rgb * a.light * trust(a.p, f.w) / a.p;
                 if !seen { got = dim(got); }
-                light += got * lit(start, a.l, a.far * 0.9999);
+                rays[count] = Ray(got, a.far * 0.9999, a.l);
+                count++;
             }
         }
 
@@ -882,8 +899,12 @@ fn path(o0: vec3f, d0: vec3f) -> vec3f {
             if p > 0.0 && f.w > 0.0 && !(bumped && dot(l, flat_n) <= 0.0) {
                 var got = carry * f.rgb * sky_image(l) * u.sky_light * trust(p, f.w) / p;
                 if !seen { got = dim(got); }
-                light += got * lit(start, l, FAR);
+                rays[count] = Ray(got, FAR, l);
+                count++;
             }
+        }
+        for (var i = 0u; i < count; i++) {
+            light += rays[i].light * lit(start, rays[i].d, rays[i].far);
         }
 
         let way = choose(k, v);
