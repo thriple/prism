@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        v: [p3, p4, p5, p6]
+        v: [p3, p5, p6, p6-dxc]
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
@@ -20,11 +20,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cp .github/trace-variants/${{ matrix.v }}.wgsl crates/prism-render/src/trace/trace.wgsl
+      - run: |
+          v=${{ matrix.v }}
+          cp .github/trace-variants/${v%-dxc}.wgsl crates/prism-render/src/trace/trace.wgsl
+          cat .github/trace-variants/probe.rs >> crates/prism-render/tests/trace.rs
       - run: cargo test -p prism-render --test trace --no-run
       - run: |
-          for t in a_white_ball_vanishes_in_a_white_sky a_box_shades_the_ground a_bump_leans_the_face a_bright_spot_in_the_image_casts_a_shadow lamps_light_the_floor a_mirror_shows_a_lamp; do
-            s=$SECONDS
-            timeout 200 cargo test -q -p prism-render --test trace $t -- --nocapture --test-threads 1 2>&1 | grep -v "^$" | cut -c1-400 | head -30
-            echo "@@ $t took $((SECONDS - s)) s"
-          done
+          set +e
+          if [[ ${{ matrix.v }} == *-dxc ]]; then
+            export WGPU_DX12_COMPILER=dxc
+            d=$(ls -d "/c/Program Files (x86)/Windows Kits/10/bin/"10.*/x64 | tail -1)
+            ls -l "$d" | grep -i "dxc\|dxil"
+            cp "$d"/dxcompiler.dll "$d"/dxil.dll crates/prism-render/
+            export PATH="$d:$PATH"
+          fi
+          timeout 1000 cargo test -q -p prism-render --test trace zz_probe -- --nocapture 2>&1 | cut -c1-600 | head -200
+          true
