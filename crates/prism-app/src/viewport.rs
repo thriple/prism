@@ -30,6 +30,8 @@ pub struct Viewport {
     /// Ctrl, Alt and Cmd (Meta) keys down now, from key events: a
     /// modifier tapped while another is down is not a tap.
     mods_down: [bool; 3],
+    /// When each press waiting for the next frame really happened.
+    presses: std::collections::VecDeque<(PointerButton, web_time::Instant)>,
     /// The preview being built beside the window (brief 59 Part B).
     worker: PreviewWorker,
 }
@@ -230,6 +232,7 @@ impl Viewport {
             tap: None,
             held_keys: (false, false),
             mods_down: [false; 3],
+            presses: std::collections::VecDeque::new(),
             worker: PreviewWorker::default(),
         }
     }
@@ -244,6 +247,28 @@ impl Viewport {
     /// server's `use_tool`).
     pub fn drive(&mut self, input: Input) -> prism_tools::Response {
         self.send(input)
+    }
+
+    /// A mouse button went down `age` seconds ago; the next frame reads it.
+    pub fn note_press(&mut self, button: PointerButton, age: f64) {
+        let now = web_time::Instant::now();
+        let at = now
+            .checked_sub(std::time::Duration::from_secs_f64(age))
+            .unwrap_or(now);
+        self.presses.push_back((button, at));
+    }
+
+    /// The time a press of `button` really happened, on the session's
+    /// clock (egui's events carry none, and a slow frame reads them late,
+    /// so two quick clicks could seem slow).
+    fn press_time(&mut self, button: PointerButton) -> Option<f64> {
+        let i = self.presses.iter().position(|(b, _)| *b == button)?;
+        let (_, at) = self.presses.drain(..=i).next_back()?;
+        let (t, frame) = self.clock?;
+        Some(match frame.checked_duration_since(at) {
+            Some(before) => t - before.as_secs_f64(),
+            None => t + at.duration_since(frame).as_secs_f64(),
+        })
     }
 
     fn send(&mut self, input: Input) -> prism_tools::Response {
@@ -531,6 +556,7 @@ impl Viewport {
                         PointerButton::Secondary => Button::Right,
                         _ => continue,
                     };
+                    let at = pressed.then(|| self.press_time(*button)).flatten();
                     if *pressed {
                         // Ctrl-click and the like: not a tap.
                         self.tap = None;
@@ -541,14 +567,18 @@ impl Viewport {
                             chrome.menu_close();
                         }
                         let (x, y) = self.local(*pos);
-                        let r = self.send(Input::Press {
+                        let input = Input::Press {
                             button: b,
                             x,
                             y,
                             shift: modifiers.shift,
                             ctrl: modifiers.command,
                             alt: modifiers.alt,
-                        });
+                        };
+                        let r = match at {
+                            Some(t) => self.session.handle(&Event { t, input }),
+                            None => self.send(input),
+                        };
                         if let Some(at) = r.context_menu {
                             let p = rect.min + egui::vec2(at.x as f32, at.y as f32);
                             chrome.open_context(p, self.counts());
@@ -620,6 +650,8 @@ impl Viewport {
                 _ => {}
             }
         }
+        // Presses egui kept for itself.
+        self.presses.clear();
     }
 
     /// Where a model point is on screen (for labels), in egui points.
@@ -758,6 +790,22 @@ mod tests {
         v.key("AltLeft", true, &mut chrome);
         v.key("AltLeft", false, &mut chrome);
         assert!(tapped(&v));
+    }
+
+    /// Two presses read late by a slow frame keep the time between them.
+    #[test]
+    fn a_press_keeps_the_time_it_happened() {
+        use egui::PointerButton::{Primary, Secondary};
+        let mut v = super::Viewport::new();
+        v.time(10.0);
+        v.note_press(Secondary, 0.9);
+        v.note_press(Primary, 0.5);
+        v.note_press(Primary, 0.3);
+        let a = v.press_time(Primary).expect("noted");
+        let b = v.press_time(Primary).expect("noted");
+        assert!((b - a - 0.2).abs() < 0.02, "{a} {b}");
+        assert!((a - 9.5).abs() < 0.02, "{a}");
+        assert!(v.press_time(Primary).is_none());
     }
 
     #[test]

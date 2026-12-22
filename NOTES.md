@@ -75,6 +75,8 @@ Things noticed while building that are outside the current chunk, defaults that 
 
 ## For the next Claude Code session (written 2026-11-05)
 
+**Next chunk (2026-12-22):** Rendering (owner). It has no brief yet: write one first, and say in it how Render View opens without the mode switcher (Modes & Scenes comes later). Cage & Subdivision parts 3 to 7 are paused.
+
 **Start here (updated 2026-12-02):** read `docs/HANDOFF.md`, its first section: where the project is, what comes next, and how the owner works.
 
 **Research for the next chunks (2026-11-06):** read `docs/research/files-and-formats.md` (the next chunk) and `docs/research/groups-and-components.md` (the one after). The first has one fix to make before saving is built: turn on serde_json's `float_roundtrip`, or about 11% of coordinates come back from JSON one bit off.
@@ -6112,3 +6114,20 @@ Loft & Sweep Controls is built: parts 1 to 6. Left over from it, for later: two 
 - Tests: view `corners_in_line_are_kept_without_slivers`; file `a_solid_with_points_in_line_comes_back_closed`. The golden `tests/data/merged-textured.glb` was made again: it now has normals, and each box face's two triangles are listed in another order.
 - DECISIONS #43 and #44 unchanged (no geometry edit changed).
 - Left over: OBJ and PLY still write a face without holes as one polygon; a reader that fans it from its first corner gets a concave face wrong. The GLB reader does not read normals back (an import rebuilds them).
+
+## Input & Feel (brief 68, owner, 2026-12-22)
+
+All 7 parts are built.
+
+- **Feel Panel:** `chrome/feel.rs`, the same values as Preferences. Ease zoom is now a preference, so its toggle left the Debug Panel.
+- **Smart and Angle Guides:** sums in `prism-tools/src/smart.rs`, the session side in `session/smart.rs`, the Line tool's in `prism-infer` (`GuideSource::Near`).
+- **Mouse and navigation:** `prism-tools/src/session/nav.rs`; saved in the preferences and in recordings (DECISIONS #67).
+- **Menus:** F10 is `help.menus`. The Mac's menu bar is `mac_menu.rs`, built from the registry (DECISIONS #66).
+- **Double-clicks:** `platform::event_age` asks the system how long ago a press happened (Windows, Mac and web; Linux uses its arrival). `Viewport::note_press` keeps it until the frame reads egui's event.
+- **Hint pictures:** `chrome/hint_pictures.rs`, drawn in the theme's colours. A test fails if a tool has no picture or draws off its paper.
+
+**Checked:** the panels, the F10 menu and a hint picture in the running app on Linux; every picture on one sheet. The Mac and Windows code passes clippy for those targets.
+
+**Not checked:** the Mac menu bar on a real Mac; press timing on Windows, a Mac and the web; Scale's slope guide through a whole session (only its sums are tested).
+
+**Left over:** Quit in the Mac's menu closes Prism without asking about unsaved changes, as winit's own menu did before; closing the window does ask.

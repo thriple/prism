@@ -1,6 +1,6 @@
 # Brief 68: Input & Feel
 
-Status: **started** (2026-12-22). Owner (2026-12-22): "let's jump to Input & Feel and do Feel Panel, Smarter Guides, angle guides, Mouse and navigation, then Menu access, double clicks, tool hint panel. Scrap the rest for now. We'll move onto Rendering after those."
+Status: **built** (2026-12-22, all 7 parts; NOTES). Waiting for a person to try it, above all on a Mac. Owner (2026-12-22): "let's jump to Input & Feel and do Feel Panel, Smarter Guides, angle guides, Mouse and navigation, then Menu access, double clicks, tool hint panel. Scrap the rest for now. We'll move onto Rendering after those."
 
 Read `CLAUDE.md`, PLAN 1.6, 1.12 and 5.1, briefs 33 and 38 (Smart Guides, Angle Guides), and `docs/feature-map.md` first.
 

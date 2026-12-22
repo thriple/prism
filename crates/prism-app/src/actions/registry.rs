@@ -115,7 +115,7 @@ pub struct Context {
 }
 
 /// Actions Rust runs in this chunk (opens a window, toggles a panel).
-const COMMANDS: [&str; 40] = [
+const COMMANDS: [&str; 41] = [
     // The Soften Edges window (Drawing & Edit Polish part 3).
     "win.soften",
     // The Tolerance window (Fit & Mechanisms part 4).
@@ -134,6 +134,8 @@ const COMMANDS: [&str; 40] = [
     // Everyday Commands part 3 (brief 33).
     "win.prefs",
     "help.about",
+    // The menu bar from the keyboard (brief 68).
+    "help.menus",
     "help.hints",
     "help.feel",
     // MCP Server (brief 21).

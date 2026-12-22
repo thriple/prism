@@ -255,10 +255,10 @@ impl Session {
                 }
                 if let Some(b) = self.group_box(*id).and_then(Bounds::around) {
                     boxes.push(b);
-                    if let Step::Turn(n) = step {
-                        if let Some(dir) = self.group_heading(*id, n) {
-                            headings.push(Heading { dir, bounds: b });
-                        }
+                    if let Step::Turn(n) = step
+                        && let Some(dir) = self.group_heading(*id, n)
+                    {
+                        headings.push(Heading { dir, bounds: b });
                     }
                     edges.push(Edges {
                         bounds: b,
@@ -272,10 +272,10 @@ impl Session {
             if let Some(bb) = Bounds::around(b.iter().map(|v| model.vertex(*v))) {
                 boxes.push(bb);
                 let set: BTreeSet<VertexId> = b.iter().copied().collect();
-                if let Step::Turn(n) = step {
-                    if let Some(dir) = longest_edge(model, n, |v| set.contains(&v)) {
-                        headings.push(Heading { dir, bounds: bb });
-                    }
+                if let Step::Turn(n) = step
+                    && let Some(dir) = longest_edge(model, n, |v| set.contains(&v))
+                {
+                    headings.push(Heading { dir, bounds: bb });
                 }
                 edges.push(Edges {
                     bounds: bb,

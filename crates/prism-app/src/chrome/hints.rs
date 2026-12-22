@@ -26,6 +26,8 @@ pub(super) fn card(chrome: &Chrome, ui: &mut Ui, p: &mut Panels) {
             };
             ui.add(egui::Label::new(RichText::new(g.what).color(color::INK)).wrap());
             ui.add_space(size::MENU_PAD);
+            super::hint_pictures::show(ui, tool);
+            ui.add_space(size::MENU_PAD);
             for (k, step) in g.steps.iter().enumerate() {
                 ui.horizontal_top(|ui| {
                     ui.label(

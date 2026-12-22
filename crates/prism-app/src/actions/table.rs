@@ -1660,6 +1660,14 @@ pub const ACTIONS: &[RawAction] = &[
         proto_run: "",
         when: "",
     },
+    // Input & Feel (brief 68): not in the prototype.
+    RawAction {
+        id: "help.menus",
+        name: "Open the Menu Bar",
+        key: "F10",
+        proto_run: "",
+        when: "",
+    },
     RawAction {
         id: "help.search",
         name: "Command Search…",
@@ -2339,6 +2347,7 @@ pub const MENUBAR: &[(&str, &[Item])] = &[
         "Help",
         &[
             Item::Action("help.search"),
+            Item::Action("help.menus"),
             Item::Action("help.keys"),
             Item::Action("help.hints"),
             Item::Action("help.features"),

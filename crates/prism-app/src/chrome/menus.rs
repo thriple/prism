@@ -99,7 +99,7 @@ fn entries_at(top: &[Entry], open: &OpenMenu, depth: usize) -> Vec<Entry> {
     list
 }
 
-fn selectable(chrome: &Chrome, e: &Entry) -> bool {
+pub(super) fn selectable(chrome: &Chrome, e: &Entry) -> bool {
     match e {
         Entry::Action(id) => chrome.enabled(id),
         Entry::Sub(_, sub) => sub.iter().any(|s| selectable(chrome, s)),

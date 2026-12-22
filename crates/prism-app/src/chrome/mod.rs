@@ -8,6 +8,7 @@ mod deforming;
 mod drafting;
 mod feel;
 mod fillet;
+mod hint_pictures;
 mod hints;
 mod holing;
 mod inspector;
@@ -200,6 +201,8 @@ pub struct Chrome {
     pub tolerance: String,
     /// Help > About.
     pub(crate) about_open: bool,
+    /// The menus are in the system's menu bar (a Mac), not in the window.
+    pub system_menu: bool,
 }
 
 impl Chrome {
@@ -300,6 +303,7 @@ impl Chrome {
             prefs_open: false,
             tolerance: String::new(),
             about_open: false,
+            system_menu: false,
         }
     }
 
@@ -615,6 +619,21 @@ impl Chrome {
                     "help.mcp" => self.mcp_open = true,
                     "win.prefs" => self.prefs_open = true,
                     "help.about" => self.about_open = true,
+                    "help.menus" if self.system_menu => {
+                        self.status_note(
+                            "The menus are at the top of the screen: Ctrl+F2 opens them.".into(),
+                        );
+                    }
+                    "help.menus" => {
+                        self.open_menu(MenuKind::Bar(0));
+                        // The first item is ready for Enter and the arrows.
+                        let first = Entry::from_items(self.reg.menubar()[0].1)
+                            .iter()
+                            .position(|e| menus::selectable(self, e));
+                        if let Some(m) = &mut self.menu {
+                            m.levels[0].highlight = first;
+                        }
+                    }
                     "help.hints" => self.panels.hints = true,
                     "help.feel" => {
                         self.panels.feel = true;
@@ -655,7 +674,10 @@ impl Chrome {
                 self.status = a.name.trim_end_matches('…').to_owned();
             }
         }
-        self.menu = None;
+        // Every command closes the menus but the one that opens them.
+        if id != "help.menus" {
+            self.menu = None;
+        }
         self.events.push(ActionEvent { id, source });
     }
 
@@ -965,6 +987,20 @@ mod tests {
         // The hint panel docks in the side column, like the Outliner.
         c.run("help.hints", Source::Menu);
         assert!(c.panels.hints && c.side_open() && !c.ui_open());
+    }
+
+    /// F10 opens the first menu with its first item picked; the arrows go
+    /// on from there. On a Mac it says where the menus are.
+    #[test]
+    fn f10_opens_the_menus() {
+        let mut c = chrome();
+        assert!(c.key(&press("F10"), false));
+        let m = c.menu.as_ref().expect("open");
+        assert!(matches!(m.kind, MenuKind::Bar(0)) && m.levels[0].highlight.is_some());
+        assert!(c.key(&press("Escape"), false));
+        assert!(c.menu.is_none());
+        c.system_menu = true;
+        assert!(c.key(&press("F10"), false) && c.menu.is_none());
     }
 
     /// The Feel Panel docks at the side, and shows the preferences' values.

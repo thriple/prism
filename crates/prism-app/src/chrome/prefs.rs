@@ -41,7 +41,7 @@ const LABEL_WIDTH: f32 = 110.0;
 
 /// A named slider with its value beside it (the kit's slider shows the
 /// value only while held).
-fn slider(ui: &mut egui::Ui, v: &mut f64, (lo, hi): (f64, f64), k: f64, label: &str, unit: &str) {
+fn slider(ui: &mut egui::Ui, v: &mut f64, range: (f64, f64), k: f64, label: &str, unit: &str) {
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(
             egui::vec2(LABEL_WIDTH, size::SLIDER_HANDLE),
@@ -54,26 +54,43 @@ fn slider(ui: &mut egui::Ui, v: &mut f64, (lo, hi): (f64, f64), k: f64, label: &
             theme::body(),
             color::INK,
         );
-        let mut f = (*v * k) as f32;
-        if ui
-            .add(SoftSlider::new(&mut f, (lo * k) as f32..=(hi * k) as f32, label).suffix(unit))
-            .changed()
-        {
-            *v = f64::from(f) / k;
-        }
-        let shown = *v * k;
-        // Whole numbers (decimals, milliseconds) without a fraction.
-        let text = if k > 1.0 || unit.is_empty() {
-            format!("{shown:.0}{unit}")
-        } else {
-            format!("{shown:.2}{unit}")
-        };
+        rail(ui, v, range, k, label, unit);
+        let text = shown(*v * k, k, unit);
         ui.label(RichText::new(text).font(theme::mono()).color(color::MUTED));
     });
 }
 
-/// The inference engine's sliders (here and in the Feel Panel).
-pub(super) fn feel_sliders(ui: &mut egui::Ui, p: &mut Prefs) {
+/// The same with the name and value above it: a side card is too narrow
+/// for one row.
+fn stacked(ui: &mut egui::Ui, v: &mut f64, range: (f64, f64), k: f64, label: &str, unit: &str) {
+    let text = format!("{label} {}", shown(*v * k, k, unit));
+    ui.label(RichText::new(text).color(color::MUTED));
+    rail(ui, v, range, k, label, unit);
+}
+
+fn rail(ui: &mut egui::Ui, v: &mut f64, (lo, hi): (f64, f64), k: f64, label: &str, unit: &str) {
+    let mut f = (*v * k) as f32;
+    if ui
+        .add(SoftSlider::new(&mut f, (lo * k) as f32..=(hi * k) as f32, label).suffix(unit))
+        .changed()
+    {
+        *v = f64::from(f) / k;
+    }
+}
+
+/// A value as text; whole numbers (decimals, milliseconds) without a
+/// fraction.
+fn shown(v: f64, k: f64, unit: &str) -> String {
+    if k > 1.0 || unit.is_empty() {
+        format!("{v:.0}{unit}")
+    } else {
+        format!("{v:.2}{unit}")
+    }
+}
+
+/// The inference engine's sliders (here and, `narrow`, in the Feel Panel).
+pub(super) fn feel_sliders(ui: &mut egui::Ui, p: &mut Prefs, narrow: bool) {
+    let slider = if narrow { stacked } else { slider };
     let i = &mut p.inference;
     slider(ui, &mut i.aperture, APERTURE, 1.0, "Pick aperture", "x");
     slider(ui, &mut i.release, RELEASE, 1.0, "Snap release", "x");
@@ -233,7 +250,7 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
                     );
 
                     heading(ui, "Inference");
-                    feel_sliders(ui, &mut p);
+                    feel_sliders(ui, &mut p, false);
                     if ui.add(SoftButton::new("Reset Inference").small()).clicked() {
                         p.inference = prism_infer::Settings::default();
                     }

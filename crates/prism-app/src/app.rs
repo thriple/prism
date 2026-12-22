@@ -22,9 +22,11 @@ const LOG_CAPACITY: usize = 14;
 /// Start the app. Natively this blocks until the window closes. On the web it
 /// returns once the event loop is handed to the browser.
 pub fn run() {
-    let event_loop = EventLoop::<UserEvent>::with_user_event()
-        .build()
-        .expect("could not create the event loop");
+    let mut builder = EventLoop::<UserEvent>::with_user_event();
+    // Prism makes the Mac's menu bar itself (`mac_menu`).
+    #[cfg(target_os = "macos")]
+    winit::platform::macos::EventLoopBuilderExtMacOS::with_default_menu(&mut builder, false);
+    let event_loop = builder.build().expect("could not create the event loop");
     // One running Prism (brief 11): a later start hands its files to the
     // first and quits; macOS sends double-clicked files as Apple events.
     if crate::instance::claim(&start_files()) {
@@ -118,6 +120,9 @@ pub enum UserEvent {
     /// Files arrived from another start or from the system (native only).
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Files,
+    /// A menu item was picked in the Mac's menu bar.
+    #[cfg(target_os = "macos")]
+    Menu,
     /// The MCP server has a tool call waiting (brief 21).
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Mcp,
@@ -167,6 +172,9 @@ struct App {
     thumbs_seen: Option<(usize, u64, u64)>,
     /// The model version the Solids window's rows were made for.
     solids_version: Option<u64>,
+    /// The Mac's menu bar, made with the window.
+    #[cfg(target_os = "macos")]
+    mac_menu: Option<crate::mac_menu::MacMenu>,
     /// Screenshots the assistant asked for, taken after the next frame.
     shots: Vec<crate::mcp::Call>,
 }
@@ -219,6 +227,8 @@ impl App {
             health_version: None,
             thumbs_seen: None,
             solids_version: None,
+            #[cfg(target_os = "macos")]
+            mac_menu: None,
             shots: Vec::new(),
         }
     }
@@ -727,6 +737,10 @@ impl App {
             viewport
                 .session
                 .set_smart_budget(chrome.prefs.smart_budget_ms);
+            #[cfg(target_os = "macos")]
+            if let Some(m) = &mut self.mac_menu {
+                m.update(chrome);
+            }
             chrome.set_on("view.smart", chrome.prefs.smart_guides);
             chrome.set_on("edit.glue", viewport.session.glue_on());
             chrome.set_on("fit.check", viewport.session.check_fit_on());
@@ -923,6 +937,15 @@ impl ApplicationHandler<UserEvent> for App {
         if self.window.is_some() {
             return;
         }
+        #[cfg(target_os = "macos")]
+        {
+            let proxy = std::sync::Mutex::new(self.proxy.clone());
+            self.mac_menu = crate::mac_menu::MacMenu::new(&self.chrome, move || {
+                let p = proxy.lock().unwrap_or_else(|e| e.into_inner());
+                let _ = p.send_event(UserEvent::Menu);
+            });
+            self.chrome.system_menu = self.mac_menu.is_some();
+        }
 
         #[allow(unused_mut)]
         let mut attributes = Window::default_attributes().with_title(crate::files::app_name());
@@ -982,6 +1005,11 @@ impl ApplicationHandler<UserEvent> for App {
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: UserEvent) {
         let gpu = match event {
             UserEvent::Gpu(gpu) => *gpu,
+            #[cfg(target_os = "macos")]
+            UserEvent::Menu => {
+                self.request_redraw();
+                return;
+            }
             UserEvent::Mcp => {
                 self.serve_mcp();
                 return;
@@ -1029,6 +1057,20 @@ impl ApplicationHandler<UserEvent> for App {
         }
         if matches!(event, WindowEvent::CursorLeft { .. }) {
             self.cursor = None;
+        }
+        if let WindowEvent::MouseInput {
+            state: ElementState::Pressed,
+            button,
+            ..
+        } = &event
+            && let Some(b) = match button {
+                MouseButton::Left => Some(egui::PointerButton::Primary),
+                MouseButton::Middle => Some(egui::PointerButton::Middle),
+                MouseButton::Right => Some(egui::PointerButton::Secondary),
+                _ => None,
+            }
+        {
+            self.viewport.note_press(b, crate::platform::event_age());
         }
         let mut redraw = false;
         if let Some(input) = self.input_event(&event) {

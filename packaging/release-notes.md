@@ -1,3 +1,17 @@
+**New: Mouse and Navigation settings** (Window > Preferences). Choose which button orbits, pans and zooms, what a two-finger scroll does, the zoom and orbit speed, and which way the wheel zooms.
+
+**New: Feel Panel** (Help > Developer). The snapping and zoom sliders in a side window, live while you draw.
+
+**Smart Guides see more.** Every equal gap in a row is marked, a width can match a neighbour's height, and a copy lines up with its original. Parts of a guide behind the model are faint, and labels keep apart. View Settings has a switch for the guides.
+
+**Angle Guides in more tools.** Move follows the direction of a neighbour's edge, Line turns square or parallel to the edges near it, and Scale stops when a slope matches its neighbour's. Curved edges count too.
+
+**Pictures in the Tool Hint Panel** (Help menu). Each tool has a small picture that shows what its clicks do.
+
+**Menus from the keyboard.** F10 opens the menu bar; the arrows, Enter and Esc do the rest. On a Mac the menus are now at the top of the screen.
+
+**Quick double-clicks count on slow frames.** Two clicks are timed by when you pressed, not by when a heavy model got round to them.
+
 **Fixed: GLB export left cracks.** A face with a corner in line with its neighbours (a side split by a point, say) was exported with a crack beside it, and sometimes a triangle of no width, so a solid re-imported from GLB came back open, with a Degenerate face in Model Health. It now comes back closed. The same fix removes hairline cracks in the viewport.
 
 **GLB export now includes normals.** Curved faces shade smoothly in other programs and game engines, instead of showing their facets.

@@ -212,6 +212,12 @@ pub mod size {
     pub const FOCUS_WIDTH: f32 = 2.0;
     /// The faint border of floating cards.
     pub const EDGE_WIDTH: f32 = 1.0;
+    /// The tool hint panel's pictures: lines, dashes, arrow heads and
+    /// numbered clicks.
+    pub const HINT_LINE: f32 = 1.6;
+    pub const HINT_DASH: f32 = 4.0;
+    pub const HINT_ARROW: f32 = 7.0;
+    pub const HINT_CLICK: f32 = 8.0;
     pub const FOCUS_GAP: f32 = 4.0;
     pub const PANEL_PAD: f32 = 18.0;
     pub const PANEL_WIDTH: f32 = 300.0;

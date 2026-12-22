@@ -20,7 +20,7 @@ pub(super) fn card(ui: &mut Ui, p: &mut Panels, prefs: &mut Prefs) {
         ui,
         p.folded.contains(TITLE),
         |ui| {
-            feel_sliders(ui, prefs);
+            feel_sliders(ui, prefs, true);
             ui.add_space(size::MENU_PAD);
             ui.add(SoftToggle::new(&mut prefs.ease_zoom, "Ease zoom"));
             note(ui, "The view glides to its new place after a wheel step.");

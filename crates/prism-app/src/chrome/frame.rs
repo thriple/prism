@@ -386,7 +386,12 @@ fn top_bar(chrome: &mut Chrome, ctx: &Context, rect: Rect) {
             // switches lose their labels, then the menu titles tighten, then
             // the app's name goes, and last the menus that still do not fit
             // move into a "More" menu at the end.
-            let menus = chrome.reg.menubar();
+            let menus = if chrome.system_menu {
+                // On a Mac they are at the top of the screen.
+                Default::default()
+            } else {
+                chrome.reg.menubar()
+            };
             let widths = |pad: f32| -> Vec<f32> {
                 menus
                     .iter()

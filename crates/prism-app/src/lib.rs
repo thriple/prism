@@ -16,6 +16,8 @@ pub mod mcp;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod instance;
 pub mod library;
+#[cfg(target_os = "macos")]
+mod mac_menu;
 mod mesh_files;
 mod overlay;
 pub mod platform;

@@ -77,8 +77,6 @@ Written 2026-11-16 (owner: "make sure every planned feature is assigned to the p
 | USD / USDZ and FBX; mesh export controls (chord and angle tolerance, edge length) with a preview and triangle count (1.3) | More Formats |
 | Text, left over after part 3 (three bundled fonts, shaping, outline / face / solid as a group): exact glyph curves (they are short straight pieces now), text along a path, bold and italic, alignment, a font list beyond the three (the owner chose three bundled fonts, no system fonts, 2026-11-18), editable text (it is baked into a group when set down), text on curved faces, screen labels (1.4) | Annotation & Sections |
 | Keymap presets for Blender and Fusion (1.5a); a printable cheat sheet (1.12) | Input & Feel 2 |
-| The Mouse and navigation settings (1.12) | Input & Feel |
-| The Mac system menu bar, and a key to open the menu bar (Alt or F10) (1.6) | Input & Feel |
 
 ## C. Leftovers in NOTES (from each chunk's "Left over" list)
 
@@ -97,8 +95,6 @@ Done since and left out: the camera items (Everyday Commands), Intersect within 
 | A Soften Edges window: a slider for the angle below which the selected edges soften (owner, 2026-12-08). Guides picked, deleted and carried by Move was dropped the same day (owner: not needed; the Eraser still erases them) | Drawing & Edit Polish |
 | Offset of edge chains; Tape Measure's "type a length to resize the model" (Edit Tools 2) | Drawing & Edit Polish |
 | Retyping the previous segment while a line chains; measurement-box arithmetic (the parser is built) and `[x,y,z]` / `<dx,dy,dz>`; a bare number in the document's unit (Inference & Drawing, Inspector & Features 1) | Drawing & Edit Polish |
-| Smart Guides: equal sizes, chains of more than two, Rotate and Scale, hidden behind faces, overlapping labels, settings in View Settings (Everyday Commands 4), moved 2026-12-06 | Input & Feel |
-| Angle Guides for curved edges and in Move, Line and Scale (Angle Guides), moved 2026-12-06 | Input & Feel |
 | Typed values in the Axes tool (Group Axes; Freehand's Shift for a 3D stroke is done) | Drawing & Edit Polish |
 | A midpoint snap on a spline (Freeform NURBS 1; a curve that crosses itself is cut there since 2026-11-13) | Drawing & Edit Polish |
 | Edit tools on a closed group say "double-click the group to open it" (the Fillet window) | Tool Pass |
@@ -125,8 +121,6 @@ Done since and left out: the camera items (Everyday Commands), Intersect within 
 | Section planes, left over: corners and edges on the cut-away side still snap (only crossing guides are dropped); a smooth cap for cut curved faces; caps in the ground shadow (Annotation & Sections 1) | Annotation & Sections |
 | Construction planes, left over after the gap pass: a grid drawn on the plane, naming planes in a list window, inference snapping to the plane's own origin, a plane square to an edge (1.4); the model's axes: typed values, the camera's up following tilted axes | Annotation & Sections |
 | Walk collision (Everyday Commands 2) | Input & Feel 2 |
-| Double-clicks timed by frame on a slow renderer (Viewport) | Input & Feel |
-| The hint panel's pictures (Everyday Commands 3) | Input & Feel |
 | The Windows installer and file-type registration; the Mac Apple event handler; a thumbnail in the file; recent files on the web (Files & Formats 1, 3) | Packaging & App Polish |
 | Dragging tabs to reorder, more than one window, the system clipboard and dragging between windows (Files & Formats 3, Everyday Commands 1) | Packaging & App Polish |
 | Preferences: reset units, colours and autosave timing (Everyday Commands 3) | Packaging & App Polish |
