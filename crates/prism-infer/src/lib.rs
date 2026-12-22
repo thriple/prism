@@ -197,6 +197,9 @@ pub enum GuideSource {
     /// At 45° to woken edge number `n` through the start point, the `k`th
     /// of its diagonals (Line tool only; owner, 2026-12-07).
     Diagonal(u32, u8),
+    /// Parallel to edge `n` near the start point, or square to it (Angle
+    /// Guides, the Line tool's; the edge need not be woken).
+    Near(u32, bool),
 }
 
 /// A guide line: infinite, through `origin` along unit `dir`.
@@ -219,6 +222,8 @@ impl Guide {
             GuideSource::Crossing(..) => "Face Intersection".to_owned(),
             GuideSource::Tangent(..) => "Tangent".to_owned(),
             GuideSource::Diagonal(..) => "45° from Edge".to_owned(),
+            GuideSource::Near(_, false) => "Parallel to Edge".to_owned(),
+            GuideSource::Near(_, true) => "Square to Edge".to_owned(),
         }
     }
 
@@ -231,7 +236,8 @@ impl Guide {
             | GuideSource::Stored(_)
             | GuideSource::Crossing(..)
             | GuideSource::Tangent(..)
-            | GuideSource::Diagonal(..) => None,
+            | GuideSource::Diagonal(..)
+            | GuideSource::Near(..) => None,
             GuideSource::Woken(n, _) => Some(n),
         }
     }
@@ -370,6 +376,9 @@ pub struct Context {
     /// Guides at 45° to woken edges through the start point (the Line
     /// tool's).
     pub diagonals: bool,
+    /// Guides parallel and square to the edges near the start point (Angle
+    /// Guides in the Line tool).
+    pub near: bool,
 }
 
 /// A construction plane the cursor can land on: a square of side `2 * half`
@@ -542,6 +551,75 @@ fn diagonals(scene: &Scene, mem: &Memory, s: DVec3, gl: &mut Vec<Guide>) {
                     axis: None,
                 });
                 k = k.saturating_add(1);
+            }
+        }
+    }
+}
+
+/// At most this many edge directions near the start point make guides.
+const NEAR_EDGES: usize = 4;
+
+/// Guides through the start point `s` parallel and square to the edges
+/// near it: those that end or run there, then the nearest of the flat
+/// faces whose plane holds it. Guides that repeat one in `gl` are left out.
+fn near_edges(scene: &Scene, s: DVec3, exclude: &BTreeSet<VertexId>, gl: &mut Vec<Guide>) {
+    let tol = scene.tol.dist;
+    // (distance from the start, direction, the plane it is turned in, id)
+    let mut near: Vec<(f64, DVec3, DVec3, u32)> = Vec::new();
+    for e in &scene.edges {
+        if exclude.contains(&e.va) || exclude.contains(&e.vb) {
+            continue;
+        }
+        let (d, dist) = if e.curve.is_curved() {
+            if e.a.distance(s) <= tol {
+                (e.curve.start_tangent(e.a, e.b), 0.0)
+            } else if e.b.distance(s) <= tol {
+                (e.curve.end_tangent(e.a, e.b), 0.0)
+            } else {
+                continue;
+            }
+        } else {
+            let u = e.b - e.a;
+            let t = ((s - e.a).dot(u) / u.length_squared()).clamp(0.0, 1.0);
+            (u.normalize_or_zero(), (e.a + u * t).distance(s))
+        };
+        if d == DVec3::ZERO {
+            continue;
+        }
+        let touches = dist <= tol;
+        let holds = |n: &DVec3| ((s - e.a).dot(*n)).abs() <= tol;
+        let plane = e.normals.iter().flatten().copied().find(holds);
+        let n = match plane {
+            Some(n) => n,
+            // A lone edge: turned flat on the ground, or upright.
+            None if touches && d.cross(DVec3::Z).length() > 1e-9 => {
+                let side = d.cross(DVec3::Z);
+                side.cross(d).normalize()
+            }
+            None if touches => DVec3::X,
+            None => continue,
+        };
+        near.push((dist, d, n, e.id.0));
+    }
+    near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.3.cmp(&b.3)));
+    let mut used: Vec<DVec3> = Vec::new();
+    for (_, d, n, id) in near {
+        if used.iter().any(|u| u.cross(d).length() < 1e-6) {
+            continue;
+        }
+        if used.len() == NEAR_EDGES {
+            break;
+        }
+        used.push(d);
+        for (dir, square) in [(d, false), (n.cross(d).normalize_or_zero(), true)] {
+            let known = |g: &Guide| g.origin == s && g.dir.cross(dir).length() < 1e-9;
+            if dir != DVec3::ZERO && !gl.iter().any(known) {
+                gl.push(Guide {
+                    source: GuideSource::Near(id, square),
+                    origin: s,
+                    dir,
+                    axis: None,
+                });
             }
         }
     }
@@ -782,6 +860,11 @@ pub fn infer(
         && let Some(s) = ctx.start
     {
         diagonals(scene, mem, s, &mut gl);
+    }
+    if ctx.near
+        && let Some(s) = ctx.start
+    {
+        near_edges(scene, s, &ctx.exclude, &mut gl);
     }
     if ctx.origin {
         push(

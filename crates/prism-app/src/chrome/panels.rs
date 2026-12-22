@@ -382,7 +382,7 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
                     tags(ui, &mut p, &data, &mut ops);
                     health(ui, &mut p, &data, &mut ops);
                     solids(ui, &mut p, &data, &mut ops);
-                    view(ui, &mut p, &data, &style_pictures, &mut ops);
+                    view(ui, &mut p, &data, &style_pictures, &mut prefs, &mut ops);
                     // Room for the last card's shadow.
                     ui.add_space(size::GAP);
                 });
@@ -964,6 +964,7 @@ fn view(
     p: &mut Panels,
     data: &PanelData,
     pictures: &std::collections::BTreeMap<String, egui::TextureId>,
+    prefs: &mut crate::prefs::Prefs,
     ops: &mut Vec<PanelOp>,
 ) {
     use prism_view::style::HiddenLines;
@@ -997,6 +998,11 @@ fn view(
                 ] {
                     ui.add(prism_ui::widgets::SoftToggle::new(on, label));
                 }
+                // Kept in the preferences, not in the style.
+                ui.add(prism_ui::widgets::SoftToggle::new(
+                    &mut prefs.smart_guides,
+                    "Smart Guides",
+                ));
             });
             ui.add_space(size::MENU_PAD);
             const FACES: [&str; 5] = [

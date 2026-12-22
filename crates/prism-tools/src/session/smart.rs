@@ -22,6 +22,7 @@ use prism_view::View;
 use prism_view::overlay::{Label, Line, Mark, Overlay, Shape};
 
 use super::Session;
+use super::edit::EditOp;
 use crate::smart::{
     self, Ask, Bounds, EdgeDir, Edges, Guide, Heading, Index, Level, ScaleAsk, TurnAsk, edge_dirs,
 };
@@ -38,6 +39,17 @@ const SLOW_IN_A_ROW: u8 = 3;
 const ARROW_PX: f64 = 8.0;
 const ARROW_HALF_PX: f64 = 5.0;
 const BAR_PX: f64 = 7.0;
+/// A line's pieces checked for being behind the model, how strong a hidden
+/// piece is drawn, and the most face tests spent on it.
+const FADE_STEPS: usize = 24;
+const FADED: f32 = 0.3;
+const FADE_BUDGET: usize = 2_000_000;
+/// A label's size on screen, near enough to keep two apart.
+const LABEL_CHAR: f64 = 7.0;
+const LABEL_PAD: f64 = 18.0;
+const LABEL_HEIGHT: f64 = 24.0;
+/// A curve's end direction counts as an edge this much of its span long.
+const TANGENT_PIECE: f64 = 0.5;
 const DOT_SIZE: f32 = 4.5;
 const END_SIZE: f32 = 3.5;
 
@@ -45,6 +57,9 @@ const END_SIZE: f32 = 3.5;
 #[derive(Clone, Debug)]
 pub(super) struct SmartOp {
     index: Index,
+    /// The same with the moving object where it started: a copy leaves the
+    /// original there.
+    with_own: Index,
     /// The moving box where the move started.
     moving: Bounds,
     level: Level,
@@ -158,18 +173,24 @@ impl Session {
                     .first()
                     .and_then(|g| self.group_heading(*g, n))
                     .or_else(|| longest_edge(self.work_model(), n, |v| verts.contains(&v)));
-                let model = self.work_model();
-                let mut segs: Vec<(DVec3, DVec3)> = line_segments(model, |v| verts.contains(&v));
-                for g in &self.groups {
-                    segs.extend(self.group_segments(*g));
-                }
-                let mine_edges = edge_dirs(segs);
                 match (mine, self.smart.as_mut()) {
-                    (Some(m), Some(op)) => {
-                        op.mine = Some(m);
-                        op.mine_edges = mine_edges;
-                    }
+                    (Some(m), Some(op)) => op.mine = Some(m),
                     _ => self.smart = None,
+                }
+            }
+            let model = self.work_model();
+            let mut segs = line_segments(model, |v| verts.contains(&v));
+            for g in &self.groups {
+                segs.extend(self.group_segments(*g));
+            }
+            if let Some(op) = &mut self.smart {
+                op.mine_edges = edge_dirs(segs);
+                if step == Step::Move {
+                    // Along its own edges too.
+                    op.edges.push(Edges {
+                        bounds: moving,
+                        edges: op.mine_edges.clone(),
+                    });
                 }
             }
         }
@@ -238,11 +259,11 @@ impl Session {
                         if let Some(dir) = self.group_heading(*id, n) {
                             headings.push(Heading { dir, bounds: b });
                         }
-                        edges.push(Edges {
-                            bounds: b,
-                            edges: edge_dirs(self.group_segments(*id)),
-                        });
                     }
+                    edges.push(Edges {
+                        bounds: b,
+                        edges: edge_dirs(self.group_segments(*id)),
+                    });
                 }
             }
         }
@@ -250,20 +271,26 @@ impl Session {
         for b in bodies(model, verts) {
             if let Some(bb) = Bounds::around(b.iter().map(|v| model.vertex(*v))) {
                 boxes.push(bb);
+                let set: BTreeSet<VertexId> = b.iter().copied().collect();
                 if let Step::Turn(n) = step {
-                    let set: BTreeSet<VertexId> = b.iter().copied().collect();
                     if let Some(dir) = longest_edge(model, n, |v| set.contains(&v)) {
                         headings.push(Heading { dir, bounds: bb });
                     }
-                    edges.push(Edges {
-                        bounds: bb,
-                        edges: edge_dirs(line_segments(model, |v| set.contains(&v))),
-                    });
                 }
+                edges.push(Edges {
+                    bounds: bb,
+                    edges: edge_dirs(line_segments(model, |v| set.contains(&v))),
+                });
             }
         }
+        let with_own = if step == Step::Move {
+            Index::new(boxes.iter().copied().chain([moving]).collect())
+        } else {
+            Index::default()
+        };
         self.smart = Some(SmartOp {
             index: Index::new(boxes),
+            with_own,
             moving,
             level: Level::Full,
             slow: 0,
@@ -326,6 +353,7 @@ impl Session {
     /// The move `raw` adjusted by the guides.
     pub(super) fn smart_adjust(&mut self, raw: DVec3, view: &View) -> DVec3 {
         let point_snap = self.smart_point_snap();
+        let copying = matches!(self.edit, Some(EditOp::Move { copy: true, .. }));
         let axes = match self.lock {
             prism_infer::Lock::Axis(a) => [0, 1, 2].map(|q| q == usize::from(a)),
             prism_infer::Lock::None => [true; 3],
@@ -338,17 +366,21 @@ impl Session {
         let (d, guides) = if point_snap {
             (raw, Vec::new())
         } else {
-            smart::snap(
-                &op.index,
-                &Ask {
-                    moving: op.moving,
-                    delta: raw,
-                    tol,
-                    axes,
-                    level: op.level,
-                    cap: CAP,
-                },
-            )
+            let ask = Ask {
+                moving: op.moving,
+                delta: raw,
+                tol,
+                axes,
+                level: op.level,
+                cap: CAP,
+            };
+            let index = if copying { &op.with_own } else { &op.index };
+            let (d, guides) = smart::snap(index, &ask);
+            // Nothing to line up with: along an edge's direction.
+            match smart::snap_along(&op.edges, &ask) {
+                Some((d, g)) if guides.is_empty() => (d, vec![g]),
+                _ => (d, guides),
+            }
         };
         if let Some(op) = &mut self.smart {
             op.delta = d;
@@ -392,7 +424,13 @@ impl Session {
         let (t, guides) = if snapped || scaled == [false; 3] {
             (t, Vec::new())
         } else {
-            smart::snap_scale(&op.index, &ScaleAsk { tol, ..ask })
+            let ask = ScaleAsk { tol, ..ask };
+            let (k, guides) = smart::snap_scale(&op.index, &ask);
+            // A slope made parallel, when nothing lines up nearer.
+            match smart::snap_slope(&op.edges, &op.mine_edges, &ask) {
+                Some((s, g)) if guides.is_empty() || (s - t).abs() < (k - t).abs() => (s, vec![g]),
+                _ => (k, guides),
+            }
         };
         if let Some(op) = &mut self.smart {
             let k = DVec3::from_array([0, 1, 2].map(|a| if scaled[a] { t } else { 1.0 }));
@@ -480,6 +518,7 @@ impl Session {
         let fb = &self.style.feedback;
         let now = op.now;
         let mc = now.centre();
+        let (lines, labels) = (o.lines.len(), o.labels.len());
         if op.ring {
             o.marks.push(Mark {
                 at: mc,
@@ -489,7 +528,7 @@ impl Session {
             });
         }
         for g in &op.guides {
-            match *g {
+            match g.clone() {
                 Guide::Align {
                     axis,
                     at,
@@ -556,13 +595,14 @@ impl Session {
                 }
                 Guide::Size {
                     axis,
+                    other_axis,
                     size,
                     mine,
                     other,
                 } => {
                     // Along the bottom front edge of each box.
-                    let word = ["Width", "Depth", "Height"][axis];
-                    for b in [mine, other] {
+                    for (b, axis) in [(mine, axis), (other, other_axis)] {
+                        let word = ["Width", "Depth", "Height"][axis];
                         let (mut p, mut q) = (b.lo, b.lo);
                         q[axis] = b.hi[axis];
                         p[axis] = b.lo[axis];
@@ -633,6 +673,94 @@ impl Session {
                         color: fb.smart_align,
                     });
                 }
+                Guide::Along {
+                    from,
+                    to,
+                    other_at,
+                    along,
+                    other_half,
+                } => {
+                    let h = along * other_half * 1.25;
+                    for (a, b) in [(from, to), (other_at - h, other_at + h)] {
+                        o.lines.push(Line {
+                            a,
+                            b,
+                            color: fb.smart_align,
+                            width: fb.guide_width,
+                            dash: fb.guide_dash,
+                        });
+                    }
+                    o.labels.push(Label {
+                        at: to,
+                        offset: [10.0, -14.0],
+                        text: "Along Edge".to_owned(),
+                        color: fb.smart_align,
+                    });
+                }
+            }
+        }
+        self.smart_fade(o, lines);
+        self.smart_spread(o, labels);
+    }
+
+    /// Fade the part of each line from `first` on that the model hides.
+    fn smart_fade(&self, o: &mut Overlay, first: usize) {
+        let scene = self.display_scene();
+        let eye = self.view().eye;
+        let added = o.lines.split_off(first);
+        // A long check would make the guides late: draw them plain.
+        if scene.faces.len() * added.len() * FADE_STEPS > FADE_BUDGET {
+            o.lines.extend(added);
+            return;
+        }
+        for l in added {
+            let at = |k: usize| l.a.lerp(l.b, k as f64 / FADE_STEPS as f64);
+            let hidden: Vec<bool> = (0..FADE_STEPS)
+                .map(|k| scene.occluded(eye, at(k).midpoint(at(k + 1))))
+                .collect();
+            let mut k = 0;
+            while k < FADE_STEPS {
+                let end = (k..FADE_STEPS)
+                    .find(|&i| hidden[i] != hidden[k])
+                    .unwrap_or(FADE_STEPS);
+                let [_, _, _, alpha] = l.color.0;
+                o.lines.push(Line {
+                    a: at(k),
+                    b: at(end),
+                    color: if hidden[k] {
+                        l.color.with_alpha((f32::from(alpha) * FADED) as u8)
+                    } else {
+                        l.color
+                    },
+                    ..l
+                });
+                k = end;
+            }
+        }
+    }
+
+    /// Move the labels from `first` on up until none sits on another.
+    fn smart_spread(&self, o: &mut Overlay, first: usize) {
+        let view = self.view();
+        let place = |l: &Label| {
+            let (s, _) = view.to_screen(l.at)?;
+            let w = l.text.chars().count() as f64 * LABEL_CHAR + LABEL_PAD;
+            Some((
+                s + prism_math::DVec2::new(l.offset[0].into(), l.offset[1].into()),
+                w,
+            ))
+        };
+        for i in first..o.labels.len() {
+            // Each move clears at least one label, so this ends.
+            for _ in 0..i {
+                let Some((p, w)) = place(&o.labels[i]) else {
+                    break;
+                };
+                let under = o.labels[..i].iter().filter_map(place).find(|(q, v)| {
+                    (p.y - q.y).abs() < LABEL_HEIGHT && p.x < q.x + v && q.x < p.x + w
+                });
+                let Some((q, _)) = under else { break };
+                o.labels[i].offset[1] -= (p.y - q.y + LABEL_HEIGHT) as f32;
             }
         }
     }
@@ -698,16 +826,48 @@ fn longest_edge(
         .map(DVec3::normalize)
 }
 
-/// The straight edges of `model` whose ends `keep` takes.
+/// The edges of `model` whose ends `keep` takes, as straight pieces: a
+/// line as it is; an arc or curve that ends in a corner by the line between
+/// its ends and a short piece along its direction there. A curve that runs
+/// on smoothly (a circle's halves) has no direction of its own.
 fn line_segments(
     model: &prism_topo::Model,
     keep: impl Fn(VertexId) -> bool,
 ) -> Vec<(DVec3, DVec3)> {
-    model
-        .edges()
-        .filter(|(_, e)| keep(e.a) && keep(e.b) && !e.curve.is_curved())
-        .map(|(_, e)| (model.vertex(e.a), model.vertex(e.b)))
-        .collect()
+    let mut out = Vec::new();
+    // Each curved edge's ends: the corner, and the way it points there.
+    let mut curves = Vec::new();
+    let mut at: BTreeMap<VertexId, Vec<DVec3>> = BTreeMap::new();
+    for (_, e) in model.edges().filter(|(_, e)| keep(e.a) && keep(e.b)) {
+        let (a, b) = (model.vertex(e.a), model.vertex(e.b));
+        if !e.curve.is_curved() {
+            out.push((a, b));
+            continue;
+        }
+        let ends = [
+            (e.a, e.curve.start_tangent(a, b).normalize_or_zero()),
+            (e.b, e.curve.end_tangent(a, b).normalize_or_zero()),
+        ];
+        for (v, d) in ends {
+            at.entry(v).or_default().push(d);
+        }
+        curves.push((ends, a, b));
+    }
+    for (ends, a, b) in curves {
+        let runs_on = |(v, d): (VertexId, DVec3)| {
+            let smooth = at[&v].iter().filter(|o| o.cross(d).length() < 1e-6);
+            smooth.count() > 1
+        };
+        if ends.iter().any(|e| runs_on(*e)) {
+            continue;
+        }
+        out.push((a, b));
+        let half = a.distance(b) * TANGENT_PIECE / 2.0;
+        for ((_, d), p) in ends.into_iter().zip([a, b]) {
+            out.push((p - d * half, p + d * half));
+        }
+    }
+    out
 }
 
 /// The loose bodies (pieces joined by edges) of `model`, leaving out any

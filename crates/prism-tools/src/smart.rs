@@ -109,7 +109,7 @@ impl Level {
 }
 
 /// What a guide shows.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Guide {
     /// The moving box lines up with `other` along `axis` at `at`.
     Align {
@@ -121,11 +121,14 @@ pub enum Guide {
         /// Drawn: a centre match shows only once it is really lined up.
         show: bool,
     },
-    /// Two equal gaps along `axis`, each from one value to another.
+    /// Equal gaps along `axis`, each from one value to another: the new
+    /// one (or two, in the middle of a gap) and all in the row as wide.
     Space { axis: usize, gaps: Gaps, gap: f64 },
-    /// Scale: the scaled box `mine` is as big as `other` along `axis`.
+    /// Scale: the scaled box `mine` is as big along `axis` as `other` is
+    /// along `other_axis`.
     Size {
         axis: usize,
+        other_axis: usize,
         size: f64,
         mine: Bounds,
         other: Bounds,
@@ -150,10 +153,19 @@ pub enum Guide {
         along: DVec3,
         other_half: f64,
     },
+    /// Move (Angle Guides): the object goes from `from` to `to` along the
+    /// direction of an edge (through `other_at` along `along`).
+    Along {
+        from: DVec3,
+        to: DVec3,
+        other_at: DVec3,
+        along: DVec3,
+        other_half: f64,
+    },
 }
 
-/// Two gaps along an axis, each from one value to another.
-type Gaps = [(f64, f64); 2];
+/// Gaps along an axis, each from one value to another.
+type Gaps = Vec<(f64, f64)>;
 
 /// The neighbours' boxes, sorted per axis for alignment.
 #[derive(Clone, Debug, Default)]
@@ -288,45 +300,82 @@ pub fn snap(index: &Index, ask: &Ask) -> (DVec3, Vec<Guide>) {
                     .iter()
                     .all(|&q| o.lo[q] <= now.hi[q] + tol && o.hi[q] >= now.lo[q] - tol)
             };
-            let mut row: Vec<&Bounds> = pool.iter().copied().filter(|o| in_row(o)).collect();
-            row.sort_by(|p, q| p.lo[a].total_cmp(&q.lo[a]));
+            let row = spans(a, pool.iter().copied().filter(|o| in_row(o)));
             let size = now.hi[a] - now.lo[a];
-            let cur = now.lo[a];
+            let (cur, mid) = (now.lo[a], (now.lo[a] + now.hi[a]) / 2.0);
+            // The neighbours on either side, and every gap in the row.
+            let split = row.partition_point(|(l, h)| (l + h) / 2.0 <= mid);
+            let left = split.checked_sub(1).map(|i| row[i]);
+            let right = row.get(split).copied();
+            let between: Vec<(f64, f64)> = row
+                .windows(2)
+                .map(|w| (w[0].1, w[1].0))
+                .filter(|(p, q)| q - p >= tol)
+                .collect();
             let mut best: Option<(f64, f64, Gaps)> = None;
-            for w in row.windows(2) {
-                let (p, q) = (w[0], w[1]);
-                let g = q.lo[a] - p.hi[a];
-                if g < tol {
-                    continue;
+            let mut offer = |at: f64, gap: f64, new: Gaps| {
+                // It has to fit between its neighbours.
+                if left.is_some_and(|l| at < l.1 - tol)
+                    || right.is_some_and(|r| at + size > r.0 + tol)
+                {
+                    return;
                 }
-                // After the pair, before it, or in the middle of its gap.
-                let mut cands = vec![
-                    (q.hi[a] + g, g, [(p.hi[a], q.lo[a]), (q.hi[a], q.hi[a] + g)]),
-                    (
-                        p.lo[a] - g - size,
-                        g,
-                        [(p.lo[a] - g, p.lo[a]), (p.hi[a], q.lo[a])],
-                    ),
-                ];
-                if g - size > 2.0 * tol {
-                    let half = (g - size) / 2.0;
-                    let t = p.hi[a] + half;
-                    cands.push((t, half, [(p.hi[a], t), (t + size, q.lo[a])]));
+                let df = at - cur;
+                if df.abs() < tol && best.as_ref().is_none_or(|b| df.abs() < b.0.abs()) {
+                    best = Some((df, gap, new));
                 }
-                for (t, shown, gaps) in cands {
-                    let df = t - cur;
-                    if df.abs() < tol && best.is_none_or(|(bdf, _, _)| df.abs() < bdf.abs()) {
-                        best = Some((df, shown, gaps));
-                    }
+            };
+            // As far from a neighbour as any two of the row are apart...
+            for (p, q) in &between {
+                let g = q - p;
+                if let Some((_, h)) = left {
+                    offer(h + g, g, vec![(h, h + g)]);
+                }
+                if let Some((l, _)) = right {
+                    offer(l - g - size, g, vec![(l - g, l)]);
                 }
             }
-            if let Some((df, gap, gaps)) = best {
+            // ...or in the middle of its own two.
+            if let (Some((_, h)), Some((l, _))) = (left, right) {
+                let half = (l - h - size) / 2.0;
+                if half > tol {
+                    offer(h + half, half, vec![(h, h + half), (l - half, l)]);
+                }
+            }
+            if let Some((df, gap, mut gaps)) = best {
                 d[a] += df;
+                // The whole chain: every gap of the row that is as wide
+                // (not the one it stands in).
+                let (lo, hi) = (cur + df, cur + df + size);
+                let slack = gap * SAME_GAP;
+                gaps.extend(
+                    between
+                        .iter()
+                        .filter(|(p, q)| ((q - p) - gap).abs() <= slack && (*q <= lo || *p >= hi)),
+                );
+                gaps.sort_by(|p, q| p.0.total_cmp(&q.0));
                 guides.push(Guide::Space { axis: a, gaps, gap });
             }
         }
     }
     (d, guides)
+}
+
+/// Gaps this close to equal (relative) are one size.
+const SAME_GAP: f64 = 1e-6;
+
+/// What the boxes cover along `a`, low to high, overlapping ones merged.
+fn spans<'a>(a: usize, boxes: impl Iterator<Item = &'a Bounds>) -> Vec<(f64, f64)> {
+    let mut all: Vec<(f64, f64)> = boxes.map(|b| (b.lo[a], b.hi[a])).collect();
+    all.sort_by(|p, q| p.0.total_cmp(&q.0));
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for (l, h) in all {
+        match out.last_mut() {
+            Some(last) if l <= last.1 => last.1 = last.1.max(h),
+            _ => out.push((l, h)),
+        }
+    }
+    out
 }
 
 /// How a Scale step asks: the factor `t` on the axes in `scaled`, about
@@ -414,24 +463,31 @@ pub fn snap_scale(index: &Index, ask: &ScaleAsk) -> (f64, Vec<Guide>) {
         let size = ask.moving.hi[a] - ask.moving.lo[a];
         if ask.level == Level::Full && size > tol * 1e-6 {
             for b in &pool {
-                let other = b.hi[a] - b.lo[a];
-                if other < tol || !near_enough(b) {
+                if !near_enough(b) {
                     continue;
                 }
-                let k = other / size;
-                let dist = (k - t).abs() * far;
-                if dist < tol {
-                    cands.push((
-                        dist,
-                        k,
-                        (b.centre() - centre).length(),
-                        Guide::Size {
-                            axis: a,
-                            size: other,
-                            mine: now,
-                            other: **b,
-                        },
-                    ));
+                // Its size along the same axis, then along the others.
+                for c in [a, (a + 1) % 3, (a + 2) % 3] {
+                    let other = b.hi[c] - b.lo[c];
+                    if other < tol {
+                        continue;
+                    }
+                    let k = other / size;
+                    let dist = (k - t).abs() * far;
+                    if dist < tol {
+                        cands.push((
+                            dist,
+                            k,
+                            (b.centre() - centre).length(),
+                            Guide::Size {
+                                axis: a,
+                                other_axis: c,
+                                size: other,
+                                mine: now,
+                                other: **b,
+                            },
+                        ));
+                    }
                 }
             }
         }
@@ -447,7 +503,14 @@ pub fn snap_scale(index: &Index, ask: &ScaleAsk) -> (f64, Vec<Guide>) {
     // Every match the chosen factor makes, one per axis and kind: the
     // sides before centres (the dragged side is what is watched), then the
     // nearest neighbour.
-    let centre_used = |g: &Guide| matches!(g, Guide::Align { centre: true, .. });
+    let centre_used = |g: &Guide| match g {
+        Guide::Align { centre, .. } => *centre,
+        // The same way round before a width that matches a height.
+        Guide::Size {
+            axis, other_axis, ..
+        } => axis != other_axis,
+        _ => false,
+    };
     cands.sort_by(|p, q| {
         centre_used(&p.3)
             .cmp(&centre_used(&q.3))
@@ -468,9 +531,14 @@ pub fn snap_scale(index: &Index, ask: &ScaleAsk) -> (f64, Vec<Guide>) {
         }
         guides.push(match g {
             Guide::Size {
-                axis, size, other, ..
+                axis,
+                other_axis,
+                size,
+                other,
+                ..
             } => Guide::Size {
                 axis,
+                other_axis,
                 size,
                 mine,
                 other,
@@ -678,6 +746,120 @@ pub fn snap_angle(neighbours: &[Edges], mine: &[EdgeDir], ask: &TurnAsk) -> Opti
     ))
 }
 
+/// Move (Angle Guides): the move `ask.delta` turned onto the direction of
+/// the nearest matching edge of `edges` (the neighbours' and the object's
+/// own), and the guide. Edges along an axis are left out: the axes have
+/// their own guides. None when nothing is within the pull.
+pub fn snap_along(edges: &[Edges], ask: &Ask) -> Option<(DVec3, Guide)> {
+    let d = ask.delta;
+    if ask.level == Level::Paused
+        || ask.axes != [true; 3]
+        || ask.tol <= 0.0
+        || d.length() <= ALONG_MIN * ask.tol
+    {
+        return None;
+    }
+    let centre = ask.moving.moved(d).centre();
+    let reach = (ask.moving.hi - ask.moving.lo).length().max(ask.tol) * NEAR_SIZES;
+    let mut best: Option<(f64, f64, DVec3, EdgeDir)> = None;
+    for nb in edges {
+        let far = (nb.bounds.centre() - centre).length();
+        if ask.level == Level::Near && far > reach {
+            continue;
+        }
+        for e in &nb.edges {
+            if e.dir.abs().max_element() > ON_AXIS {
+                continue;
+            }
+            let on = e.dir * d.dot(e.dir);
+            let off = on.distance(d);
+            if off < ask.tol
+                && best.as_ref().is_none_or(|b| {
+                    off < b.0 - ask.tol * 1e-9 || (off <= b.0 + ask.tol * 1e-9 && far < b.1)
+                })
+            {
+                best = Some((off, far, on, *e));
+            }
+        }
+    }
+    let (_, _, on, e) = best?;
+    let from = ask.moving.centre();
+    Some((
+        on,
+        Guide::Along {
+            from,
+            to: from + on,
+            other_at: e.mid,
+            along: e.dir,
+            other_half: e.half,
+        },
+    ))
+}
+
+/// A move shorter than this many pulls has no direction yet.
+const ALONG_MIN: f64 = 4.0;
+/// A direction this near an axis (its largest part) is the axis's.
+const ON_AXIS: f64 = 0.999_95;
+/// A part of a direction smaller than this is none (Scale's angles).
+const NO_PART: f64 = 1e-3;
+
+/// Scale (Angle Guides): the factor nearest `ask.t` that turns one of the
+/// scaled object's sloped edges `mine` (before scaling) parallel to a
+/// neighbour's, and the guide. Scaling all three axes alike turns nothing.
+pub fn snap_slope(neighbours: &[Edges], mine: &[EdgeDir], ask: &ScaleAsk) -> Option<(f64, Guide)> {
+    if ask.level == Level::Paused || ask.tol <= 0.0 || ask.scaled == [true; 3] {
+        return None;
+    }
+    let m = DVec3::from_array(ask.scaled.map(|s| f64::from(u8::from(s))));
+    let grow = |v: DVec3, t: f64| v * (m * t + (DVec3::ONE - m));
+    let far = ((ask.moving.hi - ask.anchor).abs())
+        .max((ask.moving.lo - ask.anchor).abs())
+        .dot(m);
+    let now = ask.scaled_box(ask.t);
+    let reach = (now.hi - now.lo).length() * NEAR_SIZES;
+    let mut best: Option<(f64, f64, EdgeDir, EdgeDir)> = None;
+    for nb in neighbours {
+        if ask.level == Level::Near && (nb.bounds.centre() - now.centre()).length() > reach {
+            continue;
+        }
+        for o in &nb.edges {
+            let (os, or) = (o.dir * m, o.dir * (DVec3::ONE - m));
+            for e in mine {
+                let (es, er) = (e.dir * m, e.dir * (DVec3::ONE - m));
+                if [os, or, es, er].iter().any(|v| v.length() < NO_PART) {
+                    continue;
+                }
+                // Both parts have to point the same way, or both opposite.
+                let (cs, cr) = (
+                    os.normalize().dot(es.normalize()),
+                    or.normalize().dot(er.normalize()),
+                );
+                if cs.abs() < 1.0 - 1e-9 || cr.abs() < 1.0 - 1e-9 || cs * cr < 0.0 {
+                    continue;
+                }
+                let t = (os.length() / or.length()) * (er.length() / es.length());
+                let off = (t - ask.t).abs() * far;
+                if off < ask.tol && best.as_ref().is_none_or(|b| off < b.0) {
+                    best = Some((off, t, *e, *o));
+                }
+            }
+        }
+    }
+    let (_, t, e, o) = best?;
+    let dir = grow(e.dir, t);
+    Some((
+        t,
+        Guide::Angle {
+            at: ask.anchor + grow(e.mid - ask.anchor, t),
+            mine: dir.normalize(),
+            half: e.half * dir.length(),
+            other_at: o.mid,
+            along: o.dir,
+            other_half: o.half,
+        },
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -746,10 +928,10 @@ mod tests {
         let (d, g) = snap(&index, &ask(start, DVec3::new(-5.95, 0.0, 0.0)));
         assert!((start.lo.x + d.x - 4.0).abs() < 1e-12, "{d}");
         let space = g.iter().find_map(|g| match g {
-            Guide::Space { gaps, gap, .. } => Some((*gaps, *gap)),
+            Guide::Space { gaps, gap, .. } => Some((gaps.clone(), *gap)),
             _ => None,
         });
-        assert_eq!(space, Some(([(1.0, 2.0), (3.0, 4.0)], 1.0)));
+        assert_eq!(space, Some((vec![(1.0, 2.0), (3.0, 4.0)], 1.0)));
         // Before: high side at -1.
         let (d, _) = snap(&index, &ask(start, DVec3::new(-11.96, 0.0, 0.0)));
         assert!((start.hi.x + d.x + 1.0).abs() < 1e-12, "{d}");
@@ -761,6 +943,118 @@ mod tests {
             g.iter()
                 .any(|g| matches!(g, Guide::Space { gap, .. } if (*gap - 1.0).abs() < 1e-12))
         );
+    }
+
+    #[test]
+    fn a_chain_shows_every_equal_gap_and_takes_a_gap_from_further_along() {
+        let gaps = |g: &[Guide]| {
+            g.iter().find_map(|g| match g {
+                Guide::Space { gaps, .. } => Some(gaps.clone()),
+                _ => None,
+            })
+        };
+        // Four cubes 1 apart: the fifth shows all four gaps.
+        let index = Index::new([0.0, 2.0, 4.0, 6.0].map(cube).to_vec());
+        let (d, g) = snap(&index, &ask(cube(20.0), DVec3::new(-11.95, 0.0, 0.0)));
+        assert!((20.0 + d.x - 8.0).abs() < 1e-12, "{d}");
+        assert_eq!(
+            gaps(&g),
+            Some(vec![(1.0, 2.0), (3.0, 4.0), (5.0, 6.0), (7.0, 8.0)])
+        );
+        // Gaps of 1 and then 3: after the last cube the first gap counts.
+        let index = Index::new([0.0, 2.0, 6.0].map(cube).to_vec());
+        let (d, g) = snap(&index, &ask(cube(20.0), DVec3::new(-11.95, 0.0, 0.0)));
+        assert!((20.0 + d.x - 8.0).abs() < 1e-12, "{d}");
+        assert_eq!(gaps(&g), Some(vec![(1.0, 2.0), (7.0, 8.0)]));
+        // It never lands on top of a neighbour to make a gap.
+        let index = Index::new([0.0, 2.0, 3.5].map(cube).to_vec());
+        let (_, g) = snap(&index, &ask(cube(20.0), DVec3::new(-15.95, 0.0, 0.0)));
+        assert_eq!(gaps(&g), None);
+    }
+
+    fn slope(at: DVec3, dir: DVec3) -> Edges {
+        Edges {
+            bounds: Bounds::new(at, at + DVec3::ONE),
+            edges: edge_dirs([(at, at + dir)]),
+        }
+    }
+
+    #[test]
+    fn a_move_runs_along_a_sloped_edge() {
+        let dir = DVec3::new(3.0, 1.0, 0.0);
+        let near = [slope(DVec3::splat(20.0), dir)];
+        let a = ask(cube(0.0), DVec3::new(6.0, 2.05, 0.0));
+        let (d, g) = snap_along(&near, &a).expect("along it");
+        assert!(d.cross(dir).length() < 1e-12, "{d}");
+        assert!(matches!(g, Guide::Along { .. }));
+        // Too short to have a direction, out of the pull, or locked: no.
+        for (delta, axes) in [
+            (DVec3::new(0.3, 0.1, 0.0), [true; 3]),
+            (DVec3::new(6.0, 2.5, 0.0), [true; 3]),
+            (DVec3::new(6.0, 2.05, 0.0), [true, false, false]),
+        ] {
+            assert!(snap_along(&near, &Ask { delta, axes, ..a }).is_none());
+        }
+        // An edge along an axis has the axis's own guide.
+        let flat = [slope(DVec3::ZERO, DVec3::X)];
+        let delta = DVec3::new(6.0, 0.05, 0.0);
+        assert!(snap_along(&flat, &Ask { delta, ..a }).is_none());
+    }
+
+    #[test]
+    fn a_scale_turns_a_slope_parallel_to_a_neighbours() {
+        // Rising 1 in 1; the neighbour rises 1 in 2: twice as long in x.
+        let mine = edge_dirs([(DVec3::ZERO, DVec3::new(1.0, 0.0, 1.0))]);
+        let near = [slope(DVec3::splat(20.0), DVec3::new(-2.0, 0.0, -1.0))];
+        let ask = ScaleAsk {
+            moving: cube(0.0),
+            anchor: DVec3::ZERO,
+            scaled: [true, false, false],
+            t: 1.95,
+            tol: 0.1,
+            level: Level::Full,
+            cap: 200,
+        };
+        let (t, g) = snap_slope(&near, &mine, &ask).expect("parallel");
+        assert!((t - 2.0).abs() < 1e-12, "{t}");
+        let Guide::Angle { mine: d, along, .. } = g else {
+            panic!("{g:?}")
+        };
+        assert!(d.cross(along).length() < 1e-12);
+        // Leaning the other way never becomes parallel.
+        let other = [slope(DVec3::splat(20.0), DVec3::new(-2.0, 0.0, 1.0))];
+        assert!(snap_slope(&other, &mine, &ask).is_none());
+        // All axes alike turn nothing.
+        let all = ScaleAsk {
+            scaled: [true; 3],
+            ..ask
+        };
+        assert!(snap_slope(&near, &mine, &all).is_none());
+    }
+
+    #[test]
+    fn a_width_matches_a_neighbours_height() {
+        // A neighbour 1 wide, 2 deep and 3 high, away from the scaled cube.
+        let other = Bounds::new(DVec3::splat(20.0), DVec3::new(21.0, 22.0, 23.0));
+        let ask = ScaleAsk {
+            moving: cube(0.0),
+            anchor: DVec3::ZERO,
+            scaled: [true, false, false],
+            t: 2.96,
+            tol: 0.1,
+            level: Level::Full,
+            cap: 200,
+        };
+        let (t, g) = snap_scale(&Index::new(vec![other]), &ask);
+        assert!((t - 3.0).abs() < 1e-12, "{t}");
+        assert!(matches!(
+            g[..],
+            [Guide::Size {
+                axis: 0,
+                other_axis: 2,
+                ..
+            }]
+        ));
     }
 
     #[test]

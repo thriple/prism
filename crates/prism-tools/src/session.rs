@@ -2788,6 +2788,7 @@ impl Session {
             LINE => Context {
                 start: self.line_start,
                 diagonals: true,
+                near: self.smart_on,
                 ..Default::default()
             },
             RECT => Context {

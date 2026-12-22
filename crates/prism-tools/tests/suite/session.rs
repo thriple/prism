@@ -14748,3 +14748,118 @@ fn a_smooth_bodys_cage_stays_live_until_baked() {
     action(&mut d, "cage.edit");
     assert!(!d.s.cage_active());
 }
+
+// ---------- Brief 68: Smart and Angle Guides ----------
+
+/// Move with Ctrl leaves the original, so the copy lines up with it too.
+#[test]
+fn a_copy_lines_up_with_its_original() {
+    use prism_tools::smart::Guide;
+    let (mut d, _) = row_of_groups(10.0);
+    let lined = |d: &Driver| {
+        d.s.smart_shown()
+            .iter()
+            .any(|g| matches!(g, Guide::Align { axis: 0, at, .. } if (*at - 12.0).abs() < 1e-9))
+    };
+    d.tool(MOVE);
+    d.click(DVec3::new(11.0, 0.0, 0.0));
+    // The low side by the original's high side.
+    let to = DVec3::new(13.03, -4.0, 0.0);
+    d.hover(to);
+    assert!(!lined(&d), "it moves away: nothing is there");
+    d.send(Input::CtrlTap);
+    d.hover(to + DVec3::new(0.0, 0.01, 0.0));
+    assert!(lined(&d), "{:?}", d.s.smart_shown());
+}
+
+/// The labels of a chain of gaps are kept apart, and a guide behind the
+/// boxes is drawn fainter there.
+#[test]
+fn guide_labels_keep_apart_and_hidden_parts_fade() {
+    let (mut d, _) = row_of_groups(10.0);
+    d.tool(MOVE);
+    d.click(DVec3::new(11.0, 0.0, 0.0));
+    d.hover(DVec3::new(7.02, 0.0, 0.0));
+    assert!(is_one(spacing(&d)), "{:?}", d.s.smart_shown());
+    let o = d.s.overlay();
+    let c = d.s.style.feedback.smart_space.0;
+    let shades: std::collections::BTreeSet<u8> = o
+        .lines
+        .iter()
+        .filter(|l| l.color.0[..3] == c[..3])
+        .map(|l| l.color.0[3])
+        .collect();
+    assert!(shades.len() == 2, "seen and hidden parts: {shades:?}");
+    let at: Vec<DVec2> = o
+        .labels
+        .iter()
+        .map(|l| d.screen(l.at) + DVec2::new(l.offset[0].into(), l.offset[1].into()))
+        .collect();
+    assert!(at.len() >= 2);
+    for (i, p) in at.iter().enumerate() {
+        for q in &at[..i] {
+            assert!(
+                (p.y - q.y).abs() >= 23.9 || (p.x - q.x).abs() > 60.0,
+                "{at:?}"
+            );
+        }
+    }
+}
+
+/// Moving a group runs along a neighbour's sloped edge.
+#[test]
+fn a_moved_group_follows_a_sloped_edge() {
+    use prism_tools::smart::Guide;
+    let (mut d, c) = row_of_groups(10.0);
+    d.tool(LINE);
+    let dir = DVec3::new(-2.0, -1.0, 0.0).normalize();
+    d.click(DVec3::new(4.0, 9.0, 0.0));
+    d.click(DVec3::new(4.0, 9.0, 0.0) + dir * 3.0);
+    key(&mut d, Key::Escape);
+    act(&mut d, "edit.desel");
+    let was = placed(&d, c);
+    d.tool(MOVE);
+    let grab = DVec3::new(11.0, 0.0, 0.0);
+    d.click(grab);
+    let to = grab + dir * 3.3 + DVec3::new(0.02, -0.02, 0.0);
+    d.hover(to);
+    assert!(
+        matches!(d.s.smart_shown(), [Guide::Along { .. }]),
+        "{:?}",
+        d.s.smart_shown()
+    );
+    d.click(to);
+    let went = placed(&d, c) - was;
+    assert!(
+        went.length() > 3.0 && went.cross(dir).length() < 1e-9,
+        "{went}"
+    );
+}
+
+/// The Line tool turns square to the edge it starts on, and parallel to one
+/// it starts near, without waking either; Ctrl+U turns that off.
+#[test]
+fn a_line_turns_square_to_the_edge_it_starts_on() {
+    let mut d = Driver::empty();
+    d.tool(LINE);
+    let (a, u) = (
+        DVec3::new(1.0, 1.0, 0.0),
+        DVec3::new(2.0, 1.0, 0.0).normalize(),
+    );
+    let v = DVec3::new(-u.y, u.x, 0.0);
+    d.click(a);
+    d.click(a + u * 3.0);
+    // Still chained: square to the segment just drawn.
+    let probe = a + u * 3.0 + v * 2.0;
+    let s = d.screen(probe) + DVec2::new(3.0, 1.0);
+    let near = |d: &mut Driver| {
+        d.send(Input::Move { x: s.x, y: s.y });
+        d.s.inference().expect("inferred").clone()
+    };
+    let i = near(&mut d);
+    assert_eq!(i.label, "Square to Edge", "{i:?}");
+    assert!((i.point - a - u * 3.0).dot(u).abs() < 1e-9);
+    d.s.set_smart_guides(false);
+    let i = near(&mut d);
+    assert_ne!(i.label, "Square to Edge");
+}
