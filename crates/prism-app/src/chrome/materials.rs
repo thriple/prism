@@ -25,6 +25,13 @@ pub fn image_loaded(
     o: crate::doc_files::Opened,
 ) {
     let done = match to {
+        ImageTo::Sky => {
+            match s.load_sky(o.bytes) {
+                Ok(()) => s.mark_all_dirty(),
+                Err(why) => chrome.status_note(format!("{}: {why}", o.name)),
+            }
+            return;
+        }
         ImageTo::Bump(id) => s.load_bump(id, o.bytes).map(|()| None),
         ImageTo::Texture(id) => s.load_image(Some(id), &o.name, o.bytes),
         ImageTo::New => s.load_image(None, &o.name, o.bytes),

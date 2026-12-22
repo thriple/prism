@@ -1,3 +1,7 @@
+**New: lights** (Render > Add Light, seen in the Render View). Add point, spot and area lamps: click what to light, then where the lamp goes. Drag a lamp or its target to move it. Render > Lights mixes the sky, the sun and every lamp, with brightness, colour, size and Solo.
+
+**New: sky images.** Light the scene with a panorama (HDR, EXR, PNG or JPEG), turn it, and show it behind the model or not. Dropping an HDR or EXR file on the window loads it.
+
 **New: glass, glow, clear coat and bump** (Window > Materials, seen in the Render View). Glass bends light, tints it, and frosts with roughness. Glowing faces light the scene, in their own colour, their image, or a colour you pick. Clear coat adds a lacquer layer. Bump gives relief from the texture or an image of its own. glTF export carries them all.
 
 **Fixed:** Ctrl+Z and other Ctrl shortcuts work right after you use a slider or a button in a panel.

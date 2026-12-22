@@ -274,6 +274,10 @@ pub fn is_silent(c: &Command) -> bool {
         | C::SetWorkPlaneActive { .. }
         | C::RenameWorkPlane { .. }
         | C::DeleteWorkPlane { .. }
+        | C::AddLight { .. }
+        | C::EditLight { .. }
+        | C::DeleteLight { .. }
+        | C::SetEnvironment { .. }
         | C::AddGuide { .. }
         | C::AddDimension { .. }
         | C::MoveDimension { .. }

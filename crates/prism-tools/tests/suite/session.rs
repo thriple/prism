@@ -14965,3 +14965,166 @@ fn the_wheel_and_the_scroll_follow_the_settings() {
     let dir = |c: Camera| (c.target - c.eye).normalize();
     assert!(dir(c).distance(dir(turned)) > 1e-3, "it turned");
 }
+
+// ---------- Brief 69 part 3: lamps ----------
+
+use prism_doc::{Command, Light};
+
+/// Two clicks place a lamp over what it lights, square to it; a typed
+/// distance does too. It is picked, and the model is not built again.
+#[test]
+fn a_lamp_lifts_off_what_it_lights() {
+    let mut d = Driver::new(prism_tools::scenes::pocket());
+    let version = d.s.version();
+    let foot = DVec3::new(-1.5, -1.0, 0.0);
+    d.tool(prism_tools::session::SPOT_LIGHT);
+    d.click(foot);
+    d.click(foot + DVec3::Z * 1.5);
+    let all = d.s.lights();
+    assert_eq!(all.len(), 1);
+    let l = &all[0].1;
+    assert!(l.target.distance(foot) < 0.02, "{l:?}");
+    assert!(l.at.distance(l.target + DVec3::Z * 1.5) < 0.05, "{l:?}");
+    assert_eq!((l.name.as_str(), l.brightness), ("Spot 1", 1.0));
+    assert_eq!(d.s.picked_annotation(), Some("light"));
+    assert_eq!(d.s.version(), version);
+    d.tool(prism_tools::session::AREA_LIGHT);
+    d.click(foot);
+    d.typed("2");
+    let l = &d.s.lights()[1].1;
+    assert!((l.at.distance(l.target) - 2.0).abs() < 1e-9, "{l:?}");
+    assert!((l.at - l.target).normalize().z > 0.99, "{l:?}");
+    // Each is one step, and Delete takes the picked one.
+    act(&mut d, "edit.undo");
+    assert_eq!(d.s.lights().len(), 1);
+}
+
+/// In Select a lamp is dragged, or what it aims at; Esc puts it back, an
+/// arrow keeps it on an axis, and each drag is one step.
+#[test]
+fn a_lamp_and_its_aim_are_dragged() {
+    let mut d = Driver::new(Document::new());
+    let (at, target) = (DVec3::new(0.0, 0.0, 2.0), DVec3::new(0.5, 0.5, 0.0));
+    let id =
+        d.s.add_light(Light::new("Point", at, target))
+            .expect("sound");
+    let now = |d: &Driver| d.s.lights()[0].1.clone();
+    let press = |d: &mut Driver, p: DVec3| {
+        let s = d.screen(p);
+        d.send(Input::Press {
+            button: Button::Left,
+            x: s.x,
+            y: s.y,
+            shift: false,
+            ctrl: false,
+            alt: false,
+        });
+    };
+    let release = |d: &mut Driver| {
+        d.send(Input::Release {
+            button: Button::Left,
+        });
+    };
+    // What it aims at runs over the ground; the lamp stays.
+    press(&mut d, target);
+    d.hover(DVec3::new(-1.0, 1.0, 0.0));
+    assert!(now(&d).target.distance(DVec3::new(-1.0, 1.0, 0.0)) < 0.05);
+    release(&mut d);
+    assert_eq!(now(&d).at, at);
+    let aimed = now(&d).target;
+    assert!(aimed.distance(DVec3::new(-1.0, 1.0, 0.0)) < 0.05);
+    // The lamp, straight up.
+    press(&mut d, at);
+    d.send(Input::Key { key: Key::Up });
+    d.hover(DVec3::new(0.0, 0.0, 2.6));
+    release(&mut d);
+    let l = now(&d);
+    assert!(l.at.distance(DVec3::new(0.0, 0.0, 2.6)) < 0.05, "{l:?}");
+    assert_eq!((l.at.x, l.at.y, l.target), (0.0, 0.0, aimed));
+    // Esc puts it back.
+    press(&mut d, l.at);
+    d.hover(DVec3::new(1.0, 0.0, 2.0));
+    assert_ne!(now(&d).at, l.at);
+    d.send(Input::Key { key: Key::Escape });
+    release(&mut d);
+    assert_eq!(now(&d), l);
+    act(&mut d, "edit.undo");
+    assert_eq!((now(&d).at, now(&d).target), (at, aimed));
+    // A click only picks it; Delete removes it.
+    press(&mut d, at);
+    release(&mut d);
+    assert_eq!(now(&d).at, at);
+    act(&mut d, "edit.delete");
+    assert!(!d.s.has_lights());
+    let _ = id;
+}
+
+/// A slider's drag is one step; another slider is another. A lamp solo is
+/// not a step. The sky image turns the drawn sun off, and goes when it is
+/// taken away.
+#[test]
+fn the_lights_window_makes_steps() {
+    use prism_tools::session::{LightField, LightOp};
+    let mut d = Driver::new(Document::new());
+    let id =
+        d.s.add_light(Light::new("Area", DVec3::Z, DVec3::ZERO))
+            .expect("sound");
+    let now = |d: &Driver| d.s.lights()[0].1.clone();
+    let first = now(&d);
+    for b in [2.0, 3.0, 4.0] {
+        let mut l = now(&d);
+        l.brightness = b;
+        d.s.light_input(LightOp::Edit(id, l, "brightness"));
+    }
+    let bright = now(&d);
+    for r in [0.5, 0.2] {
+        let mut l = now(&d);
+        l.color[0] = r;
+        d.s.light_input(LightOp::Edit(id, l, "colour"));
+    }
+    act(&mut d, "edit.undo");
+    assert_eq!(now(&d), bright);
+    act(&mut d, "edit.undo");
+    assert_eq!(now(&d), first);
+    let size = |d: &mut Driver, t: &str| {
+        d.s.light_input(LightOp::Size(id, LightField::Width, t.into()))
+    };
+    assert_eq!(size(&mut d, "25cm"), None);
+    assert!(size(&mut d, "0").is_some());
+    assert!(matches!(now(&d).kind, prism_doc::LightKind::Area { width, .. } if width == 0.25));
+    let steps = d.s.document().log().count();
+    d.s.light_input(LightOp::Solo(id));
+    assert_eq!(d.s.light_solo(), Some(id));
+    assert_eq!(d.s.document().log().count(), steps);
+
+    d.s.load_sky(png(8, 4, [90, 120, 200, 255])).expect("a sky");
+    assert_eq!(
+        (d.s.environment().sun, d.s.lights_panel().image),
+        (0.0, Some([8, 4]))
+    );
+    assert_eq!(d.s.purge_counts().1, 0, "the sky is used");
+    assert!(d.s.load_sky(b"no".to_vec()).is_err());
+    act(&mut d, "edit.undo");
+    assert_eq!(*d.s.environment(), Default::default());
+}
+
+/// Lamps keep lighting the same when the whole model is resized.
+#[test]
+fn lamps_grow_with_the_model() {
+    let mut doc = prism_tools::scenes::pocket();
+    let l = Light::new("Point", DVec3::Z * 2.0, DVec3::X);
+    doc.run(Command::AddLight { light: l });
+    doc.run(Command::ResizeModel { factor: 3.0 });
+    let l = doc.assembly().lights().0.values().next().unwrap().clone();
+    assert_eq!((l.at, l.target), (DVec3::Z * 6.0, DVec3::X * 3.0));
+    // One with no direction is refused.
+    let at = DVec3::ONE;
+    doc.run(Command::AddLight {
+        light: Light {
+            at,
+            target: at,
+            ..l
+        },
+    });
+    assert_eq!(doc.assembly().lights().0.len(), 1);
+}

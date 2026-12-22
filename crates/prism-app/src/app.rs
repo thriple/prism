@@ -89,6 +89,7 @@ pub(crate) fn rules(viewport: &Viewport, recent: usize) -> crate::actions::Conte
         has_sections: viewport.session.has_sections(),
         has_dimensions: viewport.session.has_dimensions(),
         has_work_planes: viewport.session.has_work_planes(),
+        has_lights: viewport.session.has_lights(),
         has_joints: viewport.session.has_joints(),
         recent,
     }
@@ -597,6 +598,7 @@ impl App {
                     },
                     style_changed: s.style_changed(),
                     style_overridden: s.styles().overridden(&s.view_style().name),
+                    lights: s.lights_panel(),
                     materials: s.material_rows(),
                     purge: s.purge_counts(),
                     brush: s.brush(),
@@ -710,8 +712,15 @@ impl App {
                             chrome.status_note(why.to_owned());
                         }
                     }
+                    crate::chrome::PanelOp::Tool(tool) => chrome.active_tool = tool,
+                    crate::chrome::PanelOp::Light(op) => {
+                        if let Some(why) = s.light_input(op) {
+                            chrome.status_note(why.to_owned());
+                        }
+                    }
                     crate::chrome::PanelOp::LoadImage(to) => {
-                        match crate::mesh_files::pick_image() {
+                        let sky = to == crate::chrome::ImageTo::Sky;
+                        match crate::mesh_files::pick_image(sky) {
                             Ok(Some(o)) => crate::chrome::image_loaded(chrome, s, to, o),
                             // On the web the image comes later.
                             Ok(None) => chrome.panels.image_for = Some(to),
@@ -884,6 +893,7 @@ impl App {
                     camera: s.camera(),
                     lens: s.lens(),
                     surface: &surface,
+                    lighting: crate::render_live::lighting_of(s),
                     paused: chrome.render.paused,
                     save: std::mem::take(&mut chrome.render.save),
                 },

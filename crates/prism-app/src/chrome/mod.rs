@@ -13,6 +13,7 @@ mod hints;
 mod holing;
 mod inspector;
 mod joints;
+mod lights;
 mod loft;
 mod materials;
 mod panels;
@@ -24,7 +25,7 @@ mod texting;
 mod timelapse;
 mod timeline;
 pub use materials::image_loaded;
-pub use panels::{PanelData, PanelOp, StyleOp};
+pub use panels::{ImageTo, PanelData, PanelOp, StyleOp};
 pub(crate) mod dock;
 mod features;
 mod fit_helper;
@@ -506,6 +507,11 @@ impl Chrome {
                     self.panels.materials = true;
                     self.panels.folded.remove("Materials");
                 }
+                // The lamps' tools bring the Lights window (brief 69).
+                if prism_tools::session::light_tool(id) {
+                    self.panels.lights = true;
+                    self.panels.folded.remove(lights::TITLE);
+                }
                 // The Fillet tool brings its settings window (brief 29).
                 if id == prism_tools::session::FILLET {
                     self.panels.fillet = true;
@@ -605,6 +611,10 @@ impl Chrome {
                         self.panels.folded.remove("Solids");
                     }
                     "win.materials" | "render.materials" => self.panels.materials = true,
+                    "render.lights" | "render.env" => {
+                        self.panels.lights = true;
+                        self.panels.folded.remove(lights::TITLE);
+                    }
                     "win.timelapse" => self.panels.timelapse = true,
                     // The timeline shows while the recording plays back:
                     // open the playback (and its window) at once.
@@ -1022,6 +1032,11 @@ mod tests {
         c.panels.materials = false;
         c.run("render.materials", Source::Menu);
         assert!(c.panels.materials);
+        for id in ["render.lights", "render.env", "tool.spotlight"] {
+            c.panels.lights = false;
+            c.run(id, Source::Menu);
+            assert!(c.panels.lights, "{id}");
+        }
     }
 
     /// The Feel Panel docks at the side, and shows the preferences' values.

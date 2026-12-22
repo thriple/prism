@@ -7,7 +7,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::Receiver;
 
-use prism_render::trace::{Bump, Raw, SAMPLES, Surface, TraceScene, Tracer};
+use prism_doc::LightKind;
+use prism_render::trace::{
+    Bump, LightShape, Lighting, Raw, SAMPLES, SkyImage, Surface, TraceLight, TraceScene, Tracer,
+};
 use web_time::Instant;
 
 use crate::mcp::image::Rgba;
@@ -30,6 +33,7 @@ pub struct Job<'a> {
     pub camera: prism_render::Camera,
     pub lens: prism_render::camera::Lens,
     pub surface: &'a dyn Fn(prism_topo::MaterialId) -> Option<Surface>,
+    pub lighting: Lighting,
     pub paused: bool,
     /// Read the picture back.
     pub save: bool,
@@ -75,6 +79,69 @@ pub fn surface_of(s: &prism_tools::Session, id: prism_topo::MaterialId) -> Optio
         coat_roughness: p.coat_roughness,
         bump,
     })
+}
+
+/// The document's lamps, sky image and levels as the tracer reads them. A
+/// lamp shown alone puts everything else out.
+pub fn lighting_of(s: &prism_tools::Session) -> Lighting {
+    let solo = s.light_solo();
+    let e = s.environment();
+    let lights = s
+        .lights()
+        .into_iter()
+        .filter(|(id, l)| match solo {
+            Some(one) => *id == one,
+            None => l.on && l.brightness > 0.0,
+        })
+        .map(|(_, l)| {
+            let far = l.at.distance(l.target);
+            // A lamp of no size would be endlessly bright.
+            let ball = |r: f64| r.max(far * 1e-3);
+            TraceLight {
+                shape: match l.kind {
+                    LightKind::Point { radius } => LightShape::Ball {
+                        radius: ball(radius),
+                    },
+                    LightKind::Spot {
+                        radius,
+                        angle,
+                        soft,
+                    } => LightShape::Spot {
+                        radius: ball(radius),
+                        inner: angle * 0.5 * (1.0 - soft),
+                        outer: angle * 0.5,
+                    },
+                    LightKind::Area { width, height } => LightShape::Panel { width, height },
+                },
+                at: l.at,
+                aim: l.aim(),
+                across: l.across(),
+                // Brightness is what its target shows.
+                power: l.color.map(|c| c * l.brightness * (far * far) as f32),
+            }
+        })
+        .collect();
+    let alone = solo.is_some();
+    Lighting {
+        lights,
+        image: e
+            .image
+            .as_ref()
+            .filter(|_| !alone)
+            .and_then(|id| Some((id, s.image(id)?.sky()?)))
+            .map(|(id, sky)| SkyImage {
+                key: id.0.clone(),
+                width: sky.width,
+                height: sky.height,
+                rgb: sky.rgb.clone(),
+                level: sky.level,
+            }),
+        turn: e.turn,
+        shown: e.shown,
+        sky: if alone { 0.0 } else { e.sky },
+        sun: if alone { 0.0 } else { e.sun },
+        glows: !alone,
+    }
 }
 
 struct Reading {
@@ -143,8 +210,15 @@ impl Live {
             self.problem = tracer.set_scene(device, &s).err();
             sooner(0.0);
         }
-        if tracer.aim(device, job.size, &job.camera, job.lens, job.style)
-            && let Some(t) = tracer.texture()
+        if tracer.aim(
+            device,
+            queue,
+            job.size,
+            &job.camera,
+            job.lens,
+            job.style,
+            &job.lighting,
+        ) && let Some(t) = tracer.texture()
         {
             let view = t.create_view(&Default::default());
             let filter = wgpu::FilterMode::Linear;

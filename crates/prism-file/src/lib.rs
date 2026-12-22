@@ -71,6 +71,7 @@ pub const EXTENSION: &str = "prism";
 
 const MANIFEST: &str = "manifest.json";
 const DOCUMENT: &str = "document.json";
+const LIGHTS: &str = "lights.json";
 const MODEL: &str = "geometry/model.bin";
 const GROUPS: &str = "groups.json";
 const MATERIALS: &str = "materials.json";
@@ -96,6 +97,17 @@ struct PlaneV1 {
     name: String,
     origin: [f64; 3],
     normal: [f64; 3],
+}
+
+/// The lamps, the sky image and how bright the sky is (brief 69 part 3).
+/// An older Prism leaves the file out, as it does new material settings, so
+/// there is no new schema.
+#[derive(Serialize, Deserialize)]
+struct LightsV1 {
+    next: u32,
+    lights: Vec<(u32, prism_doc::Light)>,
+    #[serde(default)]
+    environment: prism_doc::Environment,
 }
 
 /// The document's dimensions (schema 13).
@@ -483,6 +495,20 @@ pub fn write(c: &Contents, app: &str) -> Vec<u8> {
         };
         files.push((PLANES.to_owned(), pretty(&m)));
     }
+    let (lights, next_light) = asm.lights();
+    if !lights.is_empty() || *asm.environment() != Default::default() {
+        manifest.entries.push(Entry {
+            path: LIGHTS.to_owned(),
+            kind: "lights".to_owned(),
+            version: 1,
+        });
+        let m = LightsV1 {
+            next: next_light,
+            lights: lights.iter().map(|(id, l)| (id.0, l.clone())).collect(),
+            environment: asm.environment().clone(),
+        };
+        files.push((LIGHTS.to_owned(), pretty(&m)));
+    }
     let (dims, next_dim) = asm.dimensions();
     if !dims.is_empty() {
         manifest.entries.push(Entry {
@@ -560,7 +586,13 @@ pub fn write(c: &Contents, app: &str) -> Vec<u8> {
         let path = image_path(image);
         manifest.entries.push(Entry {
             path: path.clone(),
-            kind: "image".to_owned(),
+            // An older Prism cannot read these, and must not try.
+            kind: if image.kind.is_light() {
+                "sky"
+            } else {
+                "image"
+            }
+            .to_owned(),
             version: 1,
         });
         files.push((path, image.bytes.as_ref().clone()));
@@ -694,15 +726,19 @@ pub fn read(bytes: &[u8]) -> Result<Contents, FileError> {
         .into_iter()
         .flatten()
         .filter_map(|e| serde_json::from_value::<Entry>(e.clone()).ok())
-        .filter(|e| e.kind == "image")
+        .filter(|e| e.kind == "image" || e.kind == "sky")
         .collect();
     for e in listed {
         let bytes = raw
             .files
             .get(&e.path)
             .ok_or_else(|| FileError::Damaged(format!("no {}", e.path)))?;
-        let image = prism_doc::Image::read(bytes.clone())
-            .map_err(|why| FileError::Damaged(format!("{}: {why}", e.path)))?;
+        let read = match e.kind.as_str() {
+            "sky" => prism_doc::Image::read_sky,
+            _ => prism_doc::Image::read,
+        };
+        let image =
+            read(bytes.clone()).map_err(|why| FileError::Damaged(format!("{}: {why}", e.path)))?;
         images.insert(image.id(), image);
     }
     if let Some(json) = raw.files.get(MATERIALS) {
@@ -761,6 +797,18 @@ pub fn read(bytes: &[u8]) -> Result<Contents, FileError> {
                 .collect(),
             m.next,
             m.active.map(prism_doc::WorkPlaneId),
+        );
+    }
+    if let Some(json) = raw.files.get(LIGHTS) {
+        let m: LightsV1 = serde_json::from_slice(json)
+            .map_err(|e| FileError::Damaged(format!("{LIGHTS}: {e}")))?;
+        assembly = assembly.with_lights(
+            m.lights
+                .into_iter()
+                .map(|(id, l)| (prism_doc::LightId(id), l))
+                .collect(),
+            m.next,
+            m.environment,
         );
     }
     if let Some(json) = raw.files.get(DIMENSIONS) {

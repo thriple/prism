@@ -196,6 +196,8 @@ pub fn write_scene(sc: &Scene) -> Vec<u8> {
             let mime = match t.kind {
                 ImageKind::Png => "image/png",
                 ImageKind::Jpeg => "image/jpeg",
+                // Skies only: a texture is never one of these.
+                ImageKind::Hdr | ImageKind::Exr => continue,
             };
             images.push(json!({"bufferView": views.len() - 1, "mimeType": mime}));
             textures.push(json!({"source": images.len() - 1, "sampler": 0}));

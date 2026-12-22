@@ -75,7 +75,7 @@ Things noticed while building that are outside the current chunk, defaults that 
 
 ## For the next Claude Code session (written 2026-11-05)
 
-**Now (2026-12-22):** Rendering, brief 69. Parts 1 and 2 are built; part 3 (Lights and HDRI) is next: write its section in the brief first. Cage & Subdivision parts 3 to 7 are paused.
+**Now (2026-12-22):** Rendering, brief 69. Parts 1 to 3 are built; part 4 (the denoiser) is next: write its section in the brief first. Cage & Subdivision parts 3 to 7 are paused.
 
 **Start here (updated 2026-12-02):** read `docs/HANDOFF.md`, its first section: where the project is, what comes next, and how the owner works.
 
@@ -6145,7 +6145,7 @@ All 7 parts are built.
 
 **Left over:**
 - With the default light (sun off) the render's shadow falls away from the shading light, while the viewport's ground shadow uses a direction of its own, so the two differ. With the sun on they agree.
-- The sun's disc does not show in mirrors (part 3).
+- The sun's disc does not show in mirrors.
 - Wheels drawn as their game version show as modelled.
 - The picture is the window's size; a chosen size is part 5.
 
@@ -6169,3 +6169,22 @@ All 7 parts are built.
 - Normal maps, and roughness and metalness images, are not read from glTF; nor a glow image that is not the material's own.
 - OBJ carries glow only. STEP and 3MF carry none of these.
 - A closed glass shape with a painted label on it counts as thin.
+
+## Rendering part 3: Lights and HDRI (brief 69, 2026-12-22)
+
+- **The document** (`prism-doc/src/light.rs`): `Light` (Point, Spot, Area; a place and a target) and `Environment` (sky image, turn, how bright the sky and sun are), in the assembly beside section planes. `AddLight`, `EditLight`, `DeleteLight`, `SetEnvironment`. Defaults used: DECISIONS #70.
+- **Sky images** (`image.rs`, `Image::read_sky`): HDR, EXR, PNG or JPEG, kept as loaded, drawn at up to 2048 pixels wide. `level` scales any of them so 1 lights a flat white face to white. New image features `hdr` and `exr` (DEPENDENCIES).
+- **The tracer:** `trace/light.rs` packs the lamps and the sky with its table for aiming; both are aimed at and weighed against meeting them by chance. As light, the sky image is read pixel by pixel, just as it is aimed at; only the eye sees it smoothed. The tracer now needs 8 storage buffers (WebGPU's default).
+- **The session** (`session/lights.rs`): the three tools, dragging in Select, outlines, the window's requests. A slider's drag is one undo step (`light_slide`). A change to a lamp does not build the model again.
+- **The window:** `chrome/lights.rs`. **MCP:** `list_lights`, `add_light`, `edit_light`, `set_environment`.
+- **The file:** `lights.json`, and HDR or EXR images as entries of kind "sky". No new schema: an older Prism opens the file and drops them on saving.
+
+**Checked:** in the running app on Linux (software GPU): the menu, placing a spot, the sliders, dragging a lamp, its right-click menu, Ctrl+Z. Chrome's WebGPU compiles the shader. Tests: each kind of lamp against the sum, with a shadow; a lamp in a mirror; an even image against an even sky; a bright spot in the image, its shadow's side and its turn; the tools, dragging, Esc and undo; the file.
+
+**Not checked:** a real GPU, the window in a browser, choosing a sky image in the file dialog (this container has none), and an HDR from a real camera (the tests make their own).
+
+**Left over:**
+- Lamp light bent by glass or thrown by metal onto other things comes out as a few specks, until the denoiser (part 4).
+- The ground fades out before the horizon, so a sky image's own ground shows as a band behind it; the shadow catcher is part 5.
+- Lamps are not written to glTF, cannot be in a group, and are not copied with one.
+- IES profiles, colour by temperature and exposure are part 5.

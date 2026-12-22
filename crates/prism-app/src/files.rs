@@ -346,6 +346,9 @@ impl Files {
         if crate::mesh_files::is_image(&o.name) {
             // A PNG or JPEG becomes a new textured material.
             crate::chrome::image_loaded(chrome, s, Default::default(), o);
+        } else if crate::mesh_files::is_sky(&o.name) {
+            // An HDR or EXR can only be the sky.
+            crate::chrome::image_loaded(chrome, s, crate::chrome::ImageTo::Sky, o);
         } else if o.name.to_ascii_lowercase().ends_with(".prism") {
             self.requests.push(Request::Open(o));
         } else {

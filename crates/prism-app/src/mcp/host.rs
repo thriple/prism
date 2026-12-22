@@ -156,6 +156,10 @@ impl Host for AppHost<'_> {
                 }
                 self.work_planes()
             }
+            "list_lights" => self.lights(),
+            "add_light" => self.add_light(args)?,
+            "edit_light" => self.edit_light(args)?,
+            "set_environment" => self.set_environment(args)?,
             "list_joints" => self.joints(),
             "add_joint" => {
                 let kind = match args.get("kind").and_then(Value::as_str) {
@@ -653,6 +657,133 @@ impl AppHost<'_> {
             })
             .collect();
         json!(rows)
+    }
+
+    fn lights(&self) -> Value {
+        use prism_doc::LightKind as K;
+        let s = &self.viewport.session;
+        let rows: Vec<Value> = s
+            .lights()
+            .iter()
+            .map(|(id, l)| {
+                let mut v = json!({
+                    "id": id.0,
+                    "name": l.name,
+                    "kind": l.kind.name().to_lowercase(),
+                    "at": point(l.at),
+                    "target": point(l.target),
+                    "colour": hex_of(l.color),
+                    "brightness": l.brightness,
+                    "on": l.on,
+                });
+                match l.kind {
+                    K::Point { radius } => v["radius"] = json!(radius),
+                    K::Spot {
+                        radius,
+                        angle,
+                        soft,
+                    } => {
+                        v["radius"] = json!(radius);
+                        v["angle"] = json!(angle.to_degrees());
+                        v["soft"] = json!(soft);
+                    }
+                    K::Area { width, height } => {
+                        v["width"] = json!(width);
+                        v["height"] = json!(height);
+                    }
+                }
+                v
+            })
+            .collect();
+        let e = s.environment();
+        json!({
+            "lights": rows,
+            "environment": {
+                "sky_image": e.image.as_ref().map(|i| i.0.clone()),
+                "turn": e.turn.to_degrees(),
+                "shown": e.shown,
+                "sky": e.sky,
+                "sun": e.sun,
+            },
+        })
+    }
+
+    fn add_light(&mut self, args: &Value) -> Result<Value, String> {
+        let kind = match args.get("kind").and_then(Value::as_str) {
+            Some("point") => "Point",
+            Some("spot") => "Spot",
+            Some("area") => "Area",
+            _ => return Err("kind is point, spot or area".into()),
+        };
+        let at = args.get("at").and_then(parse_point);
+        let target = args.get("target").and_then(parse_point);
+        let (Some(at), Some(target)) = (at, target) else {
+            return Err("give at and target as [x, y, z]".into());
+        };
+        let light = change_light(prism_doc::Light::new(kind, at, target), args)?;
+        let id = self
+            .viewport
+            .session
+            .add_light(light)
+            .ok_or("the lamp must stand away from its target")?;
+        Ok(json!({"id": id.0, "lights": self.lights()["lights"]}))
+    }
+
+    fn edit_light(&mut self, args: &Value) -> Result<Value, String> {
+        let s = &mut self.viewport.session;
+        let id = args
+            .get("id")
+            .and_then(Value::as_u64)
+            .map(|n| prism_doc::LightId(n as u32))
+            .ok_or("id is the number from list_lights")?;
+        let old = s
+            .document()
+            .assembly()
+            .light(id)
+            .ok_or_else(|| format!("no light {}", id.0))?
+            .clone();
+        if args.get("delete").and_then(Value::as_bool) == Some(true) {
+            s.light_input(prism_tools::session::LightOp::Delete(id));
+        } else {
+            let light = change_light(old, args)?;
+            if !light.sound() {
+                return Err("the lamp must stand away from its target".into());
+            }
+            s.edit_light(id, light);
+        }
+        Ok(self.lights()["lights"].clone())
+    }
+
+    fn set_environment(&mut self, args: &Value) -> Result<Value, String> {
+        let s = &mut self.viewport.session;
+        // Everything is checked first, so a refusal changes nothing.
+        let mut e = s.environment().clone();
+        let [sky, sun] = ["sky", "sun"].map(|k| number_in(args, k, 0.0, 100.0));
+        let turn = number_in(args, "turn", -360.0, 360.0)?;
+        let (sky, sun) = (sky?, sun?);
+        if let Some(path) = args.get("sky_image").and_then(Value::as_str) {
+            let o = crate::doc_files::open_path(path)?;
+            s.load_sky(o.bytes)?;
+            e = s.environment().clone();
+        } else if args.get("sky_image").is_some_and(Value::is_null) && e.image.take().is_some() {
+            e.sun = 1.0;
+        }
+        if let Some(x) = sky {
+            e.sky = x as f32;
+        }
+        if let Some(x) = sun {
+            e.sun = x as f32;
+        }
+        if let Some(x) = turn {
+            e.turn = x.to_radians();
+        }
+        if let Some(x) = args.get("shown").and_then(Value::as_bool) {
+            e.shown = x;
+        }
+        if e != *s.environment() {
+            s.light_input(prism_tools::session::LightOp::Environment(e, "assistant"));
+        }
+        Ok(self.lights()["environment"].clone())
     }
 
     fn joints(&self) -> Value {
@@ -1252,6 +1383,58 @@ fn colour_of(hex: &str) -> Result<[u8; 3], String> {
     }
 }
 
+/// A number between two others, if `args` has it.
+fn number_in(args: &Value, key: &str, lo: f64, hi: f64) -> Result<Option<f64>, String> {
+    match args.get(key) {
+        None => Ok(None),
+        Some(v) => v
+            .as_f64()
+            .filter(|x| (lo..=hi).contains(x))
+            .map(Some)
+            .ok_or_else(|| format!("{key} is {lo} to {hi}.")),
+    }
+}
+
+/// A lamp with what `args` give changed.
+fn change_light(mut l: prism_doc::Light, args: &Value) -> Result<prism_doc::Light, String> {
+    use prism_doc::LightKind as K;
+    for (key, to) in [("at", &mut l.at), ("target", &mut l.target)] {
+        if let Some(v) = args.get(key) {
+            *to = parse_point(v).ok_or_else(|| format!("{key} is [x, y, z]"))?;
+        }
+    }
+    if let Some(name) = args.get("name").and_then(Value::as_str) {
+        l.name = name.to_owned();
+    }
+    if let Some(c) = args.get("colour").and_then(Value::as_str) {
+        l.color = colour_of(c)?.map(|c| prism_doc::material::srgb_to_linear(f32::from(c) / 255.0));
+    }
+    if let Some(x) = number_in(args, "brightness", 0.0, 100.0)? {
+        l.brightness = x as f32;
+    }
+    if let Some(on) = args.get("on").and_then(Value::as_bool) {
+        l.on = on;
+    }
+    let size = |key: &str| number_in(args, key, 1e-6, 1e6);
+    match &mut l.kind {
+        K::Point { radius } => *radius = number_in(args, "radius", 0.0, 1e6)?.unwrap_or(*radius),
+        K::Spot {
+            radius,
+            angle,
+            soft,
+        } => {
+            *radius = number_in(args, "radius", 0.0, 1e6)?.unwrap_or(*radius);
+            *angle = number_in(args, "angle", 2.0, 170.0)?.map_or(*angle, f64::to_radians);
+            *soft = number_in(args, "soft", 0.0, 1.0)?.unwrap_or(*soft);
+        }
+        K::Area { width, height } => {
+            *width = size("width")?.unwrap_or(*width);
+            *height = size("height")?.unwrap_or(*height);
+        }
+    }
+    Ok(l)
+}
+
 /// A linear colour as `#rrggbb`.
 fn hex_of(c: [f32; 3]) -> String {
     let [r, g, b] =
@@ -1472,6 +1655,58 @@ mod tests {
             .is_err()
         );
         assert!(h.call("add_section", &json!({"origin": [0, 0]})).is_err());
+    }
+
+    #[test]
+    fn lights_are_added_changed_and_reach_the_render() {
+        let (mut chrome, mut viewport, mut files) = parts(prism_tools::scenes::pocket());
+        let (mut tabs, mut tool) = (Vec::new(), "tool.select");
+        let mut h = AppHost {
+            chrome: &mut chrome,
+            viewport: &mut viewport,
+            files: &mut files,
+            tab_actions: &mut tabs,
+            last_tool: &mut tool,
+        };
+        let r = value(h.call(
+            "add_light",
+            &json!({"kind": "spot", "at": [0, 0, 3], "target": [0, 0, 1], "angle": 60, "soft": 0.5}),
+        ));
+        assert_eq!(r["id"], 0);
+        assert_eq!(r["lights"][0]["name"], "Spot 1");
+        let r = value(h.call(
+            "edit_light",
+            &json!({"id": 0, "brightness": 2, "colour": "#ff0000"}),
+        ));
+        assert_eq!(
+            (&r[0]["brightness"], &r[0]["colour"]),
+            (&json!(2.0), &json!("#ff0000"))
+        );
+        for bad in [
+            json!({"id": 4}),
+            json!({"id": 0, "angle": 500}),
+            json!({"id": 0, "target": [0, 0, 3]}),
+        ] {
+            assert!(h.call("edit_light", &bad).is_err(), "{bad}");
+        }
+        let r = value(h.call(
+            "set_environment",
+            &json!({"sky": 0.2, "sun": 0, "turn": 90}),
+        ));
+        assert_eq!((&r["sun"], &r["turn"]), (&json!(0.0), &json!(90.0)));
+        assert!(h.call("set_environment", &json!({"sky": -1})).is_err());
+        assert!(
+            h.call("set_environment", &json!({"sky_image": "/no/such.hdr"}))
+                .is_err()
+        );
+        let l = crate::render_live::lighting_of(&viewport.session);
+        assert_eq!((l.sky, l.sun, l.lights.len()), (0.2, 0.0, 1));
+        // Twice the sun, two metres away.
+        assert_eq!(l.lights[0].power, [8.0, 0.0, 0.0]);
+        let id = prism_doc::LightId(0);
+        let s = &mut viewport.session;
+        s.light_input(prism_tools::session::LightOp::Solo(id));
+        assert_eq!(crate::render_live::lighting_of(s).sky, 0.0);
     }
 
     #[test]

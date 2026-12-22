@@ -17,6 +17,7 @@ use prism_ops::select::Selection;
 use prism_ops::transform;
 use prism_topo::{EdgeId, FaceId, MaterialId, Model, VertexId};
 
+use crate::light::{Environment, Light, LightId};
 use crate::material::Material;
 use crate::stack::{BoolKind, EdgeRef, FaceRef, Feature, Stack};
 use serde::{Deserialize, Serialize};
@@ -374,6 +375,13 @@ pub struct Assembly {
     /// The working plane the drawing tools use, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     active_work_plane: Option<WorkPlaneId>,
+    /// Lamps and the light from outside (brief 69 part 3).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    lights: BTreeMap<LightId, Light>,
+    #[serde(default)]
+    next_light: u32,
+    #[serde(default)]
+    environment: Environment,
     /// Hinge and Slide joints (Fit & Mechanisms part 1).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     joints: BTreeMap<JointId, Joint>,
@@ -455,6 +463,9 @@ impl Assembly {
             work_planes: BTreeMap::new(),
             next_work_plane: 0,
             active_work_plane: None,
+            lights: BTreeMap::new(),
+            next_light: 0,
+            environment: Default::default(),
             dimensions: BTreeMap::new(),
             next_dim: 0,
             dim_anchors: BTreeMap::new(),
@@ -593,6 +604,9 @@ impl Assembly {
             work_planes: BTreeMap::new(),
             next_work_plane: 0,
             active_work_plane: None,
+            lights: BTreeMap::new(),
+            next_light: 0,
+            environment: Default::default(),
             dimensions: BTreeMap::new(),
             next_dim: 0,
             dim_anchors: BTreeMap::new(),
@@ -1081,6 +1095,83 @@ impl Assembly {
         self.work_planes.remove(&id);
         if self.active_work_plane == Some(id) {
             self.active_work_plane = None;
+        }
+    }
+
+    // ---------- lights (brief 69 part 3) ----------
+
+    /// The lamps, and the counter for new ones (for files).
+    pub fn lights(&self) -> (&BTreeMap<LightId, Light>, u32) {
+        (&self.lights, self.next_light)
+    }
+
+    pub fn light(&self, id: LightId) -> Option<&Light> {
+        self.lights.get(&id)
+    }
+
+    pub fn environment(&self) -> &Environment {
+        &self.environment
+    }
+
+    /// Set them from a file. A lamp with an unusable number is dropped, as
+    /// is a sky image the file has not got (give the images first).
+    pub fn with_lights(
+        mut self,
+        lights: BTreeMap<LightId, Light>,
+        next: u32,
+        environment: Environment,
+    ) -> Self {
+        self.lights = lights;
+        self.lights.retain(|_, l| l.sound());
+        self.next_light = next.max(self.lights.keys().next_back().map_or(0, |k| k.0 + 1));
+        self.set_environment(environment);
+        self
+    }
+
+    /// Add a lamp; one without a name is named after its kind. None if a
+    /// number in it is unusable.
+    pub fn add_light(&mut self, mut light: Light) -> Option<LightId> {
+        if !light.sound() {
+            return None;
+        }
+        let id = LightId(self.next_light);
+        self.next_light += 1;
+        if light.name.trim().is_empty() {
+            light.name = format!("{} {}", light.kind.name(), id.0 + 1);
+        }
+        self.lights.insert(id, light);
+        Some(id)
+    }
+
+    pub fn edit_light(&mut self, id: LightId, light: Light) {
+        if light.sound()
+            && let Some(l) = self.lights.get_mut(&id)
+        {
+            *l = light;
+        }
+    }
+
+    pub fn delete_light(&mut self, id: LightId) {
+        self.lights.remove(&id);
+    }
+
+    pub fn set_environment(&mut self, mut e: Environment) {
+        if e.image
+            .as_ref()
+            .is_some_and(|i| !self.images.contains_key(i))
+        {
+            e.image = None;
+        }
+        if !e.sound() {
+            return;
+        }
+        let old = std::mem::replace(&mut self.environment, e).image;
+        // A sky is big, and no use to a material.
+        if let Some(i) = old
+            && self.images.get(&i).is_some_and(|x| x.kind.is_light())
+            && self.environment.image.as_ref() != Some(&i)
+        {
+            self.images.remove(&i);
         }
     }
 
@@ -2302,6 +2393,7 @@ impl Assembly {
         self.next_material = self.next_material.max(newer.next_material);
         self.next_section = self.next_section.max(newer.next_section);
         self.next_work_plane = self.next_work_plane.max(newer.next_work_plane);
+        self.next_light = self.next_light.max(newer.next_light);
         self.next_dim = self.next_dim.max(newer.next_dim);
         self.next_def = self.next_def.max(newer.next_def);
         self.next_instance = self.next_instance.max(newer.next_instance);
@@ -2945,6 +3037,9 @@ impl Assembly {
                 glue: None,
             }),
         );
+        // Lamps and the sky are the document's, not the clip's.
+        out.lights.clear();
+        out.environment = Default::default();
         out.prune();
         out.purge_materials();
         let used: BTreeSet<TagId> = out.on_tag.values().flatten().copied().collect();
@@ -3230,6 +3325,10 @@ impl Assembly {
             p.origin = back.transform_point3(p.origin);
             p.normal = back.transform_vector3(p.normal).normalize();
         }
+        for l in self.lights.values_mut() {
+            l.at = back.transform_point3(l.at);
+            l.target = back.transform_point3(l.target);
+        }
         for d in self.dimensions.values_mut() {
             d.a = back.transform_point3(d.a);
             d.b = back.transform_point3(d.b);
@@ -3267,6 +3366,9 @@ impl Assembly {
         }
         for p in self.work_planes.values_mut() {
             p.origin *= k;
+        }
+        for l in self.lights.values_mut() {
+            l.resize(k);
         }
         for d in self.dimensions.values_mut() {
             d.a *= k;
@@ -3779,7 +3881,7 @@ impl Assembly {
         self
     }
 
-    /// Images no material uses.
+    /// Images no material uses, nor the sky.
     pub fn unused_images(&self) -> BTreeSet<crate::image::ImageId> {
         let used: BTreeSet<&crate::image::ImageId> = self
             .materials
@@ -3791,6 +3893,7 @@ impl Assembly {
                     .values()
                     .filter_map(|d| d.wheel.as_ref().and_then(|w| w.map.as_ref())),
             )
+            .chain(&self.environment.image)
             .collect();
         self.images
             .keys()
@@ -3813,6 +3916,7 @@ impl Assembly {
                     .values()
                     .filter_map(|d| d.wheel.as_ref().and_then(|w| w.map.as_ref())),
             )
+            .chain(&self.environment.image)
             .collect();
         let images = self.images.keys().filter(|i| !used.contains(i)).count();
         (gone.len(), images)

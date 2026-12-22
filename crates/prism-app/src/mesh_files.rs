@@ -11,6 +11,8 @@ pub const IMPORTS: [&str; 10] = [
 
 /// The images the Materials window loads (Basic Materials part 2).
 pub const IMAGES: [&str; 3] = ["png", "jpg", "jpeg"];
+/// Panoramas for the sky (brief 69 part 3).
+pub const SKIES: [&str; 5] = ["hdr", "exr", "png", "jpg", "jpeg"];
 
 /// Makes an export's files for a name: (file name, bytes), the first the
 /// one the user named.
@@ -22,16 +24,22 @@ pub fn is_image(name: &str) -> bool {
     IMAGES.iter().any(|e| lower.ends_with(&format!(".{e}")))
 }
 
+/// Whether a file name is a panorama that stores light.
+pub fn is_sky(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".hdr") || lower.ends_with(".exr")
+}
+
 pub use imp::*;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod imp {
-    use super::{IMAGES, IMPORTS, MakeFiles, Opened};
+    use super::{IMAGES, IMPORTS, MakeFiles, Opened, SKIES};
 
-    /// Ask for an image (a texture). `Ok(None)` if the user cancelled.
-    pub fn pick_image() -> Result<Option<Opened>, String> {
+    /// Ask for an image (a texture, or a `sky`). `Ok(None)` if the user cancelled.
+    pub fn pick_image(sky: bool) -> Result<Option<Opened>, String> {
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("Images", &IMAGES)
+            .add_filter("Images", if sky { &SKIES[..] } else { &IMAGES })
             .pick_file()
         else {
             return Ok(None);
@@ -137,7 +145,7 @@ mod imp {
     use wasm_bindgen::closure::Closure;
     use wasm_bindgen_futures::JsFuture;
 
-    use super::{IMAGES, IMPORTS, MakeFiles, Opened};
+    use super::{IMAGES, IMPORTS, MakeFiles, Opened, SKIES};
 
     thread_local! {
         static PICKED: RefCell<Option<Result<Opened, String>>> = const { RefCell::new(None) };
@@ -170,8 +178,8 @@ mod imp {
     }
 
     /// The image comes later, through [`take_picked_image`].
-    pub fn pick_image() -> Result<Option<Opened>, String> {
-        pick_into(&IMAGES, &PICKED_IMAGE)
+    pub fn pick_image(sky: bool) -> Result<Option<Opened>, String> {
+        pick_into(if sky { &SKIES[..] } else { &IMAGES }, &PICKED_IMAGE)
     }
 
     pub fn take_picked_image() -> Option<Result<Opened, String>> {

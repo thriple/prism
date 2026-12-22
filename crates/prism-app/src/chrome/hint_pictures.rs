@@ -408,6 +408,31 @@ pub(super) fn picture(tool: &str) -> Vec<Mark> {
             Arrow((62.0, 28.0), (84.0, 28.0)),
             Arrow((38.0, 28.0), (16.0, 28.0)),
         ],
+        s::POINT_LIGHT | s::SPOT_LIGHT | s::AREA_LIGHT => {
+            let mut m = vec![Old(closed(&[
+                (12.0, 46.0),
+                (34.0, 34.0),
+                (88.0, 34.0),
+                (66.0, 46.0),
+            ]))];
+            match tool {
+                s::AREA_LIGHT => m.push(New(closed(&[
+                    (34.0, 14.0),
+                    (44.0, 8.0),
+                    (66.0, 8.0),
+                    (56.0, 14.0),
+                ]))),
+                _ => m.push(New(ring((50.0, 11.0), 4.0, 4.0))),
+            }
+            if tool == s::SPOT_LIGHT {
+                m.push(New(vec![(47.0, 14.0), (34.0, 40.0)]));
+                m.push(New(vec![(53.0, 14.0), (66.0, 40.0)]));
+            }
+            m.push(Click((50.0, 40.0), 1));
+            m.push(Arrow((50.0, 37.0), (50.0, 18.0)));
+            m.push(Click((50.0, 11.0), 2));
+            m
+        }
         s::AXES_TOOL | s::CPLANE_TOOL => {
             let o = (42.0, 38.0);
             let mut m = Vec::new();

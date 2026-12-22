@@ -36,6 +36,7 @@ pub enum When {
     HasDimensions,
     /// The document has a construction plane (Annotation & Sections part 4).
     HasWorkPlanes,
+    HasLights,
     /// The document has a joint (Fit & Mechanisms part 1).
     HasJoints,
     /// A recent-file slot: enabled while that many files are remembered.
@@ -108,6 +109,7 @@ pub struct Context {
     pub has_dimensions: bool,
     /// The document has a construction plane.
     pub has_work_planes: bool,
+    pub has_lights: bool,
     /// The document has a joint.
     pub has_joints: bool,
     /// How many recent files are remembered.
@@ -115,7 +117,7 @@ pub struct Context {
 }
 
 /// Actions Rust runs in this chunk (opens a window, toggles a panel).
-const COMMANDS: [&str; 43] = [
+const COMMANDS: [&str; 45] = [
     // The Soften Edges window (Drawing & Edit Polish part 3).
     "win.soften",
     // The Tolerance window (Fit & Mechanisms part 4).
@@ -140,6 +142,8 @@ const COMMANDS: [&str; 43] = [
     // The Render View (brief 69).
     "render.view",
     "render.materials",
+    "render.lights",
+    "render.env",
     "help.feel",
     // MCP Server (brief 21).
     "help.mcp",
@@ -186,7 +190,7 @@ const EVENTS: [&str; 8] = [
     "cmd:shadow",
 ];
 /// Settings that show a check mark while on.
-const TOGGLES: [&str; 32] = [
+const TOGGLES: [&str; 33] = [
     // Glue Components (brief 62 part A): on by default.
     "edit.glue",
     // Check Fit (Fit & Mechanisms part 5).
@@ -201,6 +205,7 @@ const TOGGLES: [&str; 32] = [
     "view.sectionplanes",
     "view.dimensions",
     "view.cplanes",
+    "view.lights",
     "view.snap",
     "view.wireframe",
     "view.basecolour",
@@ -318,6 +323,7 @@ fn run_of(id: &str, proto_run: &str) -> Run {
         || id.starts_with("section.")
         || id.starts_with("dim.")
         || id.starts_with("cplane.")
+        || id.starts_with("lamp.")
         || id.starts_with("joint.")
         || id == "mech.sweep"
         || id == "win.nexttab"
@@ -414,6 +420,7 @@ impl Registry {
                         None if r.id.starts_with("section.") => When::HasSections,
                         None if r.id.starts_with("dim.") => When::HasDimensions,
                         None if r.id.starts_with("cplane.") => When::HasWorkPlanes,
+                        None if r.id.starts_with("lamp.") => When::HasLights,
                         None if r.id.starts_with("joint.") => When::HasJoints,
                         None if r.id.starts_with("mirror.") => When::HasSelection,
                         // Groups, or loose faces and edges (brief 62).
@@ -472,6 +479,7 @@ impl Registry {
                     When::HasSections => ctx.has_sections,
                     When::HasDimensions => ctx.has_dimensions,
                     When::HasWorkPlanes => ctx.has_work_planes,
+                    When::HasLights => ctx.has_lights,
                     When::HasJoints => ctx.has_joints,
                     When::Recent(n) => n <= ctx.recent,
                     When::Never => false,
@@ -494,6 +502,7 @@ impl Registry {
             When::HasSections if !ctx.has_sections => Some("Place a section plane first"),
             When::HasDimensions if !ctx.has_dimensions => Some("Make a dimension first"),
             When::HasWorkPlanes if !ctx.has_work_planes => Some("Place a construction plane first"),
+            When::HasLights if !ctx.has_lights => Some("Add a light first"),
             When::HasJoints if !ctx.has_joints => Some("Make a joint first"),
             When::Recent(n) if n > ctx.recent => Some("No file here yet"),
             When::Never => Some("Files you open or save are listed here"),
@@ -561,7 +570,7 @@ pub struct Selection {
     pub groups: usize,
     /// A section plane, dimension, construction plane or joint picked
     /// with Alt + click or by right-click: "section", "dimension",
-    /// "cplane" or "joint".
+    /// "cplane", "joint" or "light".
     pub annotation: Option<&'static str>,
     /// A live feature is selected: "Fillet" or "Chamfer".
     pub feature: Option<&'static str>,
@@ -593,6 +602,7 @@ impl Selection {
             Some("dimension") => return "Dimension".to_owned(),
             Some("cplane") => return "Construction plane".to_owned(),
             Some("joint") => return "Joint".to_owned(),
+            Some("light") => return "Light".to_owned(),
             _ => {}
         }
         if let Some(name) = self.feature {
@@ -630,6 +640,15 @@ pub fn context_menu(sel: Selection) -> Vec<Entry> {
         }
         Some("dimension") => return vec![A("dim.delete")],
         Some("cplane") => return vec![A("cplane.active"), S, A("cplane.delete")],
+        Some("light") => {
+            return vec![
+                A("lamp.switch"),
+                A("lamp.solo"),
+                A("render.lights"),
+                S,
+                A("lamp.delete"),
+            ];
+        }
         Some("joint") => {
             return vec![A("joint.stop"), A("joint.unstop"), S, A("joint.delete")];
         }
@@ -1053,6 +1072,10 @@ mod tests {
             },
             Selection {
                 annotation: Some("cplane"),
+                ..Default::default()
+            },
+            Selection {
+                annotation: Some("light"),
                 ..Default::default()
             },
         ] {

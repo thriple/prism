@@ -101,6 +101,15 @@ pub fn guide(tool: &str) -> Option<Guide> {
                 "Tools > Construction Plane stops using it or deletes it; View > Construction Planes hides them.",
             ],
         ),
+        s::POINT_LIGHT | s::SPOT_LIGHT | s::AREA_LIGHT => g(
+            "Add a lamp for the Render View.",
+            &[
+                "Click what it should light, then click where the lamp goes: straight off the face, or to a point it snaps to. Or type how far off and press Enter.",
+                "Its light shows in Render > Render View, not in the viewport.",
+                "In Select, drag the lamp, or the diamond it aims at. Delete removes it.",
+                "Render > Lights sets its brightness, colour and size: a bigger lamp makes softer shadows.",
+            ],
+        ),
         s::DIM_TOOL => g(
             "Label a distance on the drawing.",
             &[

@@ -12,25 +12,44 @@ use sha2::{Digest, Sha256};
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ImageId(pub String);
 
-/// The formats Prism reads (brief 28: PNG and JPEG).
+/// The formats Prism reads (brief 28: PNG and JPEG; HDR and EXR for skies
+/// only, brief 69 part 3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ImageKind {
     Png,
     Jpeg,
+    Hdr,
+    Exr,
 }
 
 impl ImageKind {
+    /// Whether it stores light rather than screen colours (a sky, never a
+    /// texture).
+    pub fn is_light(self) -> bool {
+        matches!(self, ImageKind::Hdr | ImageKind::Exr)
+    }
+
     /// The file extension for it.
     pub fn extension(self) -> &'static str {
         match self {
             ImageKind::Png => "png",
             ImageKind::Jpeg => "jpg",
+            ImageKind::Hdr => "hdr",
+            ImageKind::Exr => "exr",
         }
     }
 }
 
 /// Said when bytes are not a PNG or JPEG Prism can read.
 pub const NOT_AN_IMAGE: &str = "That is not a PNG or JPEG image Prism can read.";
+
+/// Said when bytes are not a panorama Prism can read.
+pub const NOT_A_SKY: &str = "That is not an HDR, EXR, PNG or JPEG image Prism can read.";
+/// Said when a panorama gives no light.
+pub const BLACK_SKY: &str = "That image is black: it would give no light.";
+
+/// The widest a sky is kept for rendering; the file keeps the original.
+const SKY_MAX: usize = 2048;
 
 /// The largest side kept for the viewport (WebGL2's limit); the file keeps
 /// the original.
@@ -50,8 +69,77 @@ pub struct Image {
 
 /// An image's pixels for the viewport, decoded on first use and shared by
 /// every copy of the image (so building the scene again costs nothing).
+/// Second, its light as a sky.
 #[derive(Clone, Debug, Default)]
-pub struct Decoded(Arc<OnceLock<Option<Pixels>>>);
+pub struct Decoded(Arc<OnceLock<Option<Pixels>>>, Arc<OnceLock<Option<Sky>>>);
+
+/// A panorama's light: the whole way round across, from straight up at the
+/// top to straight down.
+#[derive(Clone, Debug)]
+pub struct Sky {
+    pub width: u32,
+    pub height: u32,
+    /// Linear, row by row from the top.
+    pub rgb: Arc<Vec<[f32; 3]>>,
+    /// Times this, it lights a flat white face to white.
+    pub level: f32,
+}
+
+impl Sky {
+    fn of(img: image::DynamicImage, stored: bool) -> Option<Sky> {
+        let img = img.into_rgb32f();
+        let (mut w, mut h) = (img.width() as usize, img.height() as usize);
+        let own = |c: f32| {
+            let c = if stored {
+                crate::material::srgb_to_linear(c)
+            } else {
+                c
+            };
+            // Some files have a few broken pixels.
+            if c.is_nan() { 0.0 } else { c.clamp(0.0, 1e7) }
+        };
+        let mut rgb: Vec<[f32; 3]> = img
+            .as_raw()
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|p| p.map(own))
+            .collect();
+        while w > SKY_MAX && h > 1 {
+            // The mean of each four, so no light is lost.
+            let (nw, nh) = (w / 2, h / 2);
+            rgb = (0..nw * nh)
+                .map(|i| {
+                    let at = (i / nw * 2) * w + i % nw * 2;
+                    let four = [at, at + 1, at + w, at + w + 1].map(|k| rgb[k]);
+                    [0, 1, 2].map(|c| four.iter().map(|p| p[c]).sum::<f32>() * 0.25)
+                })
+                .collect();
+            (w, h) = (nw, nh);
+        }
+        // The light on a face lying flat, and over all, for an image with
+        // nothing above.
+        let (mut flat, mut all) = (0.0f64, 0.0f64);
+        let tau = std::f64::consts::TAU;
+        for (y, row) in rgb.chunks(w).enumerate() {
+            let down = (y as f64 + 0.5) / h as f64 * tau / 2.0;
+            let sum: f64 = row
+                .iter()
+                .map(|p| f64::from(p[0] * 0.2126 + p[1] * 0.7152 + p[2] * 0.0722))
+                .sum();
+            let sum = sum * down.sin() * (tau / 2.0 / h as f64) * (tau / w as f64);
+            flat += sum * down.cos().max(0.0);
+            all += sum;
+        }
+        let light = if flat > 0.0 { flat } else { all * 0.25 };
+        (light > 0.0).then(|| Sky {
+            width: w as u32,
+            height: h as u32,
+            rgb: Arc::new(rgb),
+            level: (tau / 2.0 / light) as f32,
+        })
+    }
+}
 
 /// Pixels ready for the viewport: at most [`VIEWPORT_MAX`] on a side.
 #[derive(Clone, Debug)]
@@ -93,6 +181,38 @@ impl Image {
             bytes: Arc::new(bytes),
             cache: Decoded::default(),
         })
+    }
+
+    /// Read a panorama for the sky: HDR or EXR too.
+    pub fn read_sky(bytes: Vec<u8>) -> Result<Image, &'static str> {
+        let kind = match image::guess_format(&bytes) {
+            Ok(image::ImageFormat::Hdr) => ImageKind::Hdr,
+            Ok(image::ImageFormat::OpenExr) => ImageKind::Exr,
+            Ok(image::ImageFormat::Png) => ImageKind::Png,
+            Ok(image::ImageFormat::Jpeg) => ImageKind::Jpeg,
+            _ => return Err(NOT_A_SKY),
+        };
+        let img = decode(&bytes, kind).ok_or(NOT_A_SKY)?;
+        let (width, height) = (img.width(), img.height());
+        let sky = Sky::of(img, !kind.is_light()).ok_or(BLACK_SKY)?;
+        // Decoded once: a big one takes a moment.
+        let cache = Decoded::default();
+        let _ = cache.1.set(Some(sky));
+        Ok(Image {
+            kind,
+            width,
+            height,
+            bytes: Arc::new(bytes),
+            cache,
+        })
+    }
+
+    /// Its light as a sky (decoded the first time only).
+    pub fn sky(&self) -> Option<&Sky> {
+        self.cache
+            .1
+            .get_or_init(|| Sky::of(decode(&self.bytes, self.kind)?, !self.kind.is_light()))
+            .as_ref()
     }
 
     /// An 8-bit RGB picture, rows from the top, as a PNG image (a baked
@@ -213,6 +333,8 @@ fn decode(bytes: &[u8], kind: ImageKind) -> Option<image::DynamicImage> {
     let format = match kind {
         ImageKind::Png => image::ImageFormat::Png,
         ImageKind::Jpeg => image::ImageFormat::Jpeg,
+        ImageKind::Hdr => image::ImageFormat::Hdr,
+        ImageKind::Exr => image::ImageFormat::OpenExr,
     };
     image::load_from_memory_with_format(bytes, format).ok()
 }
@@ -282,6 +404,38 @@ mod tests {
             mid[0] < 125 && (127..=128).contains(&mid[1]) && mid[2] > 240,
             "{mid:?}"
         );
+    }
+
+    /// Every format gives the same light, scaled so an even sky is white.
+    #[test]
+    fn a_sky_is_levelled_and_kept_as_light() {
+        let grey = |w, h| image::Rgb32FImage::from_pixel(w, h, image::Rgb([4.0f32, 4.0, 4.0]));
+        let bytes = |img: image::DynamicImage, f| {
+            let mut out = std::io::Cursor::new(Vec::new());
+            img.write_to(&mut out, f).expect("written");
+            out.into_inner()
+        };
+        for f in [image::ImageFormat::Hdr, image::ImageFormat::OpenExr] {
+            let b = bytes(grey(64, 32).into(), f);
+            assert!(Image::read(b.clone()).is_err(), "never a texture");
+            let i = Image::read_sky(b).expect("a sky");
+            let s = i.sky().unwrap();
+            assert_eq!((s.width, s.height), (64, 32));
+            assert!((s.level * s.rgb[5][0] - 1.0).abs() < 0.02, "{}", s.level);
+        }
+        let s = Image::read_sky(png(8, 4, [188, 188, 188, 255])).unwrap();
+        assert!((s.sky().unwrap().rgb[0][0] - 0.5).abs() < 0.01, "linear");
+        assert_eq!(
+            Image::read_sky(png(8, 4, [0, 0, 0, 255])).err(),
+            Some(BLACK_SKY)
+        );
+        // A big one is halved, its light kept: one bright pixel.
+        let mut big = image::Rgb32FImage::new(4096, 64);
+        big.put_pixel(100, 10, image::Rgb([80.0, 0.0, 0.0]));
+        let i = Image::read_sky(bytes(big.into(), image::ImageFormat::Hdr)).unwrap();
+        let s = i.sky().unwrap();
+        assert_eq!((s.width, s.height), (2048, 32));
+        assert!((s.rgb[5 * 2048 + 50][0] - 20.0).abs() < 0.2);
     }
 
     #[test]

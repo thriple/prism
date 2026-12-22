@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 pub mod assembly;
 pub mod fit;
 pub mod image;
+pub mod light;
 pub mod material;
 pub mod recorder;
 pub mod stack;
@@ -22,7 +23,8 @@ pub use assembly::{
     Section, SectionId, SolidOp, TWO_SOLIDS, Tag, TagId, Wheel, WorkPlane, WorkPlaneId,
 };
 pub use fit::{Fit, FitKind, Profile};
-pub use image::{Image, ImageId, Pixels, Texture};
+pub use image::{Image, ImageId, Pixels, Sky, Texture};
+pub use light::{Environment, Light, LightId, LightKind};
 pub use material::{FaceSide, Material, Principled};
 use prism_math::{DAffine3, DQuat, DVec3, Plane};
 use prism_ops::select::Selection;
@@ -436,6 +438,22 @@ pub enum Command {
     },
     DeleteWorkPlane {
         id: WorkPlaneId,
+    },
+    /// A new lamp (brief 69 part 3), in world coordinates.
+    AddLight {
+        light: Light,
+    },
+    /// Replace a lamp.
+    EditLight {
+        id: LightId,
+        light: Light,
+    },
+    DeleteLight {
+        id: LightId,
+    },
+    /// The sky image, and how bright the sky and sun are.
+    SetEnvironment {
+        environment: Environment,
     },
     /// Cut away the other side.
     FlipSection {
@@ -1024,6 +1042,10 @@ impl Command {
             Command::SetWorkPlaneActive { .. } => "Stop Using Construction Plane",
             Command::RenameWorkPlane { .. } => "Rename Construction Plane",
             Command::DeleteWorkPlane { .. } => "Delete Construction Plane",
+            Command::AddLight { .. } => "Add Light",
+            Command::EditLight { .. } => "Change Light",
+            Command::DeleteLight { .. } => "Delete Light",
+            Command::SetEnvironment { .. } => "Change Environment",
             Command::FlipSection { .. } => "Flip Section Plane",
             Command::SetSectionActive { active: true, .. } => "Activate Section Plane",
             Command::SetSectionActive { .. } => "Deactivate Section Plane",
@@ -1539,6 +1561,12 @@ impl Command {
             Command::SetWorkPlaneActive { id, active } => asm.set_active_work_plane(*id, *active),
             Command::RenameWorkPlane { id, name } => asm.rename_work_plane(*id, name),
             Command::DeleteWorkPlane { id } => asm.delete_work_plane(*id),
+            Command::AddLight { light } => {
+                asm.add_light(light.clone());
+            }
+            Command::EditLight { id, light } => asm.edit_light(*id, light.clone()),
+            Command::DeleteLight { id } => asm.delete_light(*id),
+            Command::SetEnvironment { environment } => asm.set_environment(environment.clone()),
             Command::FlipSection { id } => asm.flip_section(*id),
             Command::SetSectionActive { id, active } => asm.set_active_section(*id, *active),
             Command::RenameSection { id, name } => asm.rename_section(*id, name),
@@ -2285,6 +2313,10 @@ impl Command {
             | Command::SetWorkPlaneActive { .. }
             | Command::RenameWorkPlane { .. }
             | Command::DeleteWorkPlane { .. }
+            | Command::AddLight { .. }
+            | Command::EditLight { .. }
+            | Command::DeleteLight { .. }
+            | Command::SetEnvironment { .. }
             | Command::FlipSection { .. }
             | Command::SetSectionActive { .. }
             | Command::RenameSection { .. }

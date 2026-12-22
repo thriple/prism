@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 
 use prism_math::DVec3;
 use prism_render::camera::{Camera, Lens};
-use prism_render::trace::{Raw, Surface, Tracer};
+use prism_render::trace::{
+    LightShape, Lighting, Raw, SkyImage, Surface, TraceLight, TraceScene, Tracer,
+};
 use prism_render::{Scene, Style};
 use prism_topo::MaterialId;
 use prism_view::style::Rgba;
@@ -56,14 +58,33 @@ fn shot(
 
 fn shot_of(
     g: &Gpu,
-    made: &prism_render::trace::TraceScene,
+    made: &TraceScene,
     camera: Camera,
     style: &Style,
     samples: u32,
 ) -> Vec<[u8; 4]> {
+    lit_shot(g, made, camera, style, &Lighting::default(), samples)
+}
+
+fn lit_shot(
+    g: &Gpu,
+    made: &TraceScene,
+    camera: Camera,
+    style: &Style,
+    lighting: &Lighting,
+    samples: u32,
+) -> Vec<[u8; 4]> {
     let mut t = Tracer::new(&g.device);
     t.set_scene(&g.device, made).expect("fits");
-    t.aim(&g.device, [W, H], &camera, Lens::default(), style);
+    t.aim(
+        &g.device,
+        &g.queue,
+        [W, H],
+        &camera,
+        Lens::default(),
+        style,
+        lighting,
+    );
     loop {
         let mut enc = g.device.create_command_encoder(&Default::default());
         let more = t.step(&g.queue, &mut enc, samples);
@@ -425,7 +446,7 @@ fn squares(list: &[(DVec3, f64, f64, Rgba)]) -> Scene {
 fn on_screen(x: f64) -> f64 {
     // The tone curve takes a little off (as it does the 4 % a surface
     // reflects).
-    let x = x - (x - 6.25 * x * x).min(0.04);
+    let x = x - if x < 0.08 { x - 6.25 * x * x } else { 0.04 };
     (1.055 * x.powf(1.0 / 2.4) - 0.055) * 255.0
 }
 
@@ -507,4 +528,233 @@ fn a_bump_leans_the_face() {
     let (toward, away) = (at(-1.0, 1.2), at(1.0, 1.2));
     assert!(toward > flat + 4.0, "{toward} {flat}");
     assert!(away < flat - 4.0, "{away} {flat}");
+}
+
+/// A white floor and a small square over it (at `lid`), matt.
+fn floor_and_lid(style: &Style, lid: DVec3, half: f64) -> TraceScene {
+    let white = Rgba::rgb(255, 255, 255);
+    let s = squares(&[(DVec3::ZERO, 5.0, 1.0, white), (lid, half, -1.0, white)]);
+    Raw::of(&s, style, |_| {
+        Some(Surface {
+            roughness: 1.0,
+            ..Default::default()
+        })
+    })
+    .finish()
+}
+
+/// The floor's brightness at a point of it, looked at from right above, and
+/// how much its pixels differ there.
+fn floor_at(px: &[[u8; 4]], of: impl Fn(DVec3) -> (f64, f64), p: DVec3) -> (f64, f64) {
+    let (x, y) = of(p);
+    let (x, y) = (x.round() as u32, y.round() as u32);
+    let m = mean(px, x - 3..x + 3, y - 3..y + 3);
+    let mut sum = 0.0;
+    for j in y - 3..y + 3 {
+        for i in x - 3..x + 3 {
+            sum += (mean(px, i..i + 1, j..j + 1) - m).powi(2);
+        }
+    }
+    (m, (sum / 36.0).sqrt())
+}
+
+fn screen(c: Camera) -> impl Fn(DVec3) -> (f64, f64) {
+    let v = prism_render::camera::View::with_lens(&c, W.into(), H.into(), Lens::default());
+    move |p| {
+        let (s, _) = v.to_screen(p).expect("in front");
+        (s.x, s.y)
+    }
+}
+
+/// Each kind of lamp gives the floor what the sum says, off to the side
+/// too, evenly; a lid shades it, and a spot stops at its cone.
+#[test]
+fn lamps_light_the_floor() {
+    let Some(g) = gpu() else { return };
+    let style = Style {
+        show_ground: false,
+        ..Style::default()
+    };
+    let c = looking_at(DVec3::ZERO, DVec3::new(0.0, -0.01, 14.0));
+    let at_screen = screen(c);
+    let made = floor_and_lid(&style, DVec3::new(-1.5, 0.0, 1.0), 0.3);
+    let radius = 0.05;
+    for (name, shape) in [
+        ("ball", LightShape::Ball { radius }),
+        (
+            "spot",
+            LightShape::Spot {
+                radius,
+                inner: 0.9,
+                outer: 1.0,
+            },
+        ),
+        (
+            "panel",
+            LightShape::Panel {
+                width: 0.2,
+                height: 0.1,
+            },
+        ),
+    ] {
+        let lighting = Lighting {
+            sky: 0.0,
+            sun: 0.0,
+            lights: vec![TraceLight {
+                shape,
+                at: DVec3::Z * 2.0,
+                aim: -DVec3::Z,
+                across: DVec3::X,
+                power: [2.0; 3],
+            }],
+            ..Default::default()
+        };
+        let px = lit_shot(&g, &made, c, &style, &lighting, 64);
+        for x in [0.4, 1.5, 4.0] {
+            let d2 = x * x + 4.0f64;
+            let cos = 2.0 / d2.sqrt();
+            // A panel gives less to the side.
+            let own = match name {
+                "panel" => cos,
+                "spot" if cos < 1f64.cos() => 0.0,
+                _ => 1.0,
+            };
+            let want = on_screen(2.0 / d2 * cos * own).max(0.0);
+            let (got, noise) = floor_at(&px, &at_screen, DVec3::new(x, 0.0, 0.0));
+            assert!((got - want).abs() < 9.0, "{name} at {x}: {got} {want}");
+            assert!(noise < 8.0, "{name} at {x}: {noise}");
+        }
+        // The lid, half way up, shades twice as far out.
+        let (dark, _) = floor_at(&px, &at_screen, DVec3::new(-3.0, 0.0, 0.0));
+        let (light, _) = floor_at(&px, &at_screen, DVec3::new(2.0, 2.0, 0.0));
+        assert!(dark < light * 0.4, "{name}: {dark} {light}");
+    }
+}
+
+/// A lamp shows in a mirror as bright as it is, and not to the eye.
+#[test]
+fn a_mirror_shows_a_lamp() {
+    let Some(g) = gpu() else { return };
+    let style = Style {
+        show_ground: false,
+        ..Style::default()
+    };
+    let s = squares(&[(DVec3::ZERO, 5.0, 1.0, Rgba::rgb(255, 255, 255))]);
+    let lighting = Lighting {
+        sky: 0.0,
+        sun: 0.0,
+        // A panel that shows a half: pi times the power over its area.
+        lights: vec![TraceLight {
+            shape: LightShape::Panel {
+                width: 2.0,
+                height: 2.0,
+            },
+            at: DVec3::Z * 3.0,
+            aim: -DVec3::Z,
+            across: DVec3::X,
+            power: [0.5 * 4.0 / std::f32::consts::PI; 3],
+        }],
+        ..Default::default()
+    };
+    // It lies in the mirror below the floor as far as it is above.
+    let from = DVec3::new(0.0, -4.0, 4.0);
+    let c = looking_at(DVec3::new(0.0, 0.0, -3.0), from);
+    for roughness in [0.0, 0.1] {
+        let made = Raw::of(&s, &style, |_| {
+            Some(Surface {
+                roughness,
+                metalness: 1.0,
+                ..Default::default()
+            })
+        })
+        .finish();
+        let px = lit_shot(&g, &made, c, &style, &lighting, 64);
+        let got = mean(&px, W / 2 - 3..W / 2 + 3, H / 2 - 3..H / 2 + 3);
+        assert!((got - on_screen(0.5)).abs() < 10.0, "{roughness}: {got}");
+    }
+    // Looked at itself, only the dark is there.
+    let made = Raw::of(&s, &style, |_| None).finish();
+    let c = looking_at(DVec3::Z * 3.0, DVec3::new(0.0, -1.0, -2.0));
+    let px = lit_shot(&g, &made, c, &style, &lighting, 4);
+    assert!(mean(&px, W / 2 - 3..W / 2 + 3, H / 2 - 3..H / 2 + 3) < 2.0);
+}
+
+fn sky_image(w: u32, h: u32, light: impl Fn(u32, u32) -> [f32; 3], level: f32) -> SkyImage {
+    SkyImage {
+        key: format!("{w} {h} {level}"),
+        width: w,
+        height: h,
+        rgb: std::sync::Arc::new((0..w * h).map(|i| light(i % w, i / w)).collect()),
+        level,
+    }
+}
+
+/// An even sky image is an even sky: a white ball in it vanishes.
+#[test]
+fn a_white_ball_vanishes_in_an_even_image() {
+    let Some(g) = gpu() else { return };
+    let style = even_sky();
+    let s = ball(1.0, DVec3::ZERO, MaterialId(1));
+    let made = Raw::of(&s, &style, |_| {
+        Some(Surface {
+            roughness: 1.0,
+            ..Default::default()
+        })
+    })
+    .finish();
+    let lighting = Lighting {
+        image: Some(sky_image(64, 32, |_, _| [2.0; 3], 0.2)),
+        ..Default::default()
+    };
+    let c = looking_at(DVec3::ZERO, DVec3::new(0.0, -5.0, 1.0));
+    let px = lit_shot(&g, &made, c, &style, &lighting, 64);
+    let (sky, ball) = (mean(&px, 0..20, 0..20), mean(&px, 70..90, 50..70));
+    assert!((sky - on_screen(0.4)).abs() < 2.0, "{sky}");
+    assert!((sky - ball).abs() < 6.0, "{sky} {ball}");
+}
+
+/// One bright pixel to the right of the image's middle, half way up: the
+/// floor gets what the sum says without specks, the lid's shadow falls to
+/// the left, and a quarter turn takes it round.
+#[test]
+fn a_bright_spot_in_the_image_casts_a_shadow() {
+    let Some(g) = gpu() else { return };
+    let style = Style {
+        show_ground: false,
+        ..Style::default()
+    };
+    let c = looking_at(DVec3::ZERO, DVec3::new(0.0, -0.01, 14.0));
+    let at_screen = screen(c);
+    let made = floor_and_lid(&style, DVec3::Z * 2.0, 0.5);
+    let (w, h) = (256, 128);
+    // At a quarter of the way down it stands 45 degrees up.
+    let (x, y) = (192, 32);
+    let down = (f64::from(y) + 0.5) / f64::from(h) * std::f64::consts::PI;
+    let one = std::f64::consts::PI / f64::from(h);
+    // A white floor gets a half: its light over pi.
+    let level = 0.5 * std::f64::consts::PI / (1000.0 * one * one * down.sin() * down.cos());
+    let spot = move |i, j| {
+        if (i, j) == (x, y) {
+            [1000.0; 3]
+        } else {
+            [0.0; 3]
+        }
+    };
+    for (turn, shadow, clear) in [
+        (0.0, -DVec3::X, DVec3::Y),
+        (std::f64::consts::FRAC_PI_2, DVec3::Y, -DVec3::X),
+    ] {
+        let lighting = Lighting {
+            image: Some(sky_image(w, h, spot, level as f32)),
+            turn,
+            sun: 0.0,
+            ..Default::default()
+        };
+        let px = lit_shot(&g, &made, c, &style, &lighting, 64);
+        let (dark, _) = floor_at(&px, &at_screen, shadow * 2.0);
+        let (light, noise) = floor_at(&px, &at_screen, clear * 2.0);
+        assert!((light - on_screen(0.5)).abs() < 8.0, "{light}");
+        assert!(noise < 5.0, "{noise}");
+        assert!(dark < light * 0.3, "turn {turn}: {dark} {light}");
+    }
 }

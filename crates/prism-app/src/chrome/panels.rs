@@ -21,6 +21,8 @@ pub enum ImageTo {
     /// A material's texture, or its bump.
     Texture(prism_topo::MaterialId),
     Bump(prism_topo::MaterialId),
+    /// The sky (the Lights window).
+    Sky,
 }
 
 /// What the panels ask the session to do.
@@ -62,6 +64,10 @@ pub enum PanelOp {
     /// The Materials window.
     Material(prism_tools::session::MaterialOp),
     LoadImage(ImageTo),
+    /// Pick a tool.
+    Tool(&'static str),
+    /// The Lights window.
+    Light(prism_tools::session::LightOp),
     /// The Fillet window: its kind, or its size as typed.
     Round(prism_tools::session::RoundOp),
     RoundSize(String),
@@ -139,6 +145,7 @@ pub struct PanelData {
     pub styles: Vec<String>,
     pub style_changed: bool,
     pub style_overridden: bool,
+    pub lights: prism_tools::session::LightsPanel,
     /// The Materials window: the document's materials, the Paint Bucket's
     /// brush, and Default's colour (the style's front colour).
     pub materials: Vec<prism_tools::session::MaterialRow>,
@@ -213,6 +220,10 @@ pub struct Panels {
     /// The Materials window, and the chosen material's name being edited.
     pub materials: bool,
     pub material_name: Option<(prism_topo::MaterialId, String)>,
+    /// The Lights window, and the picked lamp's name and sizes being typed.
+    pub lights: bool,
+    pub light_name: Option<(prism_doc::LightId, String)>,
+    pub light_size: Option<(prism_tools::session::LightField, String)>,
     /// View Settings: the shown document style's name being typed.
     pub style_name: Option<(String, String)>,
     /// The chosen material's texture width and height being typed.
@@ -311,6 +322,7 @@ impl Panels {
             || self.solids
             || self.view
             || self.materials
+            || self.lights
             || self.align
             || self.distribute
             || self.wheel
@@ -387,6 +399,7 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
                     super::inspector::card(ui, &mut p, &data, &mut ops);
                     info(ui, &mut p, &data, &mut ops);
                     super::materials::card(ui, &mut p, &data, &image_pictures, &mut ops);
+                    super::lights::card(ui, &mut p, &data, &mut ops);
                     outliner(ui, &mut p, &data, &mut ops);
                     super::components::card(chrome, ui, &mut p.folded);
                     tags(ui, &mut p, &data, &mut ops);

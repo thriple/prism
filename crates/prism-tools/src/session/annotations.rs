@@ -13,7 +13,7 @@
 //!   menu.
 //! - Esc leaves a move where it was.
 
-use prism_doc::{Command, DimId, JointId, SectionId, WorkPlaneId};
+use prism_doc::{Command, DimId, JointId, LightId, SectionId, WorkPlaneId};
 use prism_math::{DVec2, DVec3};
 use prism_view::View;
 
@@ -28,6 +28,7 @@ pub(super) enum Ann {
     Dim(DimId),
     CPlane(WorkPlaneId),
     Joint(JointId),
+    Light(LightId),
 }
 
 /// A construction plane being moved along its normal.
@@ -71,16 +72,22 @@ impl Session {
                     .filter(|id| asm.joint(*id).is_some())
                     .map(Ann::Joint)
             })
+            .or_else(|| {
+                self.light_sel
+                    .filter(|id| asm.light(*id).is_some())
+                    .map(Ann::Light)
+            })
     }
 
     /// What is picked, for the right-click menu: "section", "dimension",
-    /// "cplane" or "joint".
+    /// "cplane", "joint" or "light".
     pub fn picked_annotation(&self) -> Option<&'static str> {
         self.ann_picked().map(|a| match a {
             Ann::Section(_) => "section",
             Ann::Dim(_) => "dimension",
             Ann::CPlane(_) => "cplane",
             Ann::Joint(_) => "joint",
+            Ann::Light(_) => "light",
         })
     }
 
@@ -89,23 +96,26 @@ impl Session {
             || self.dim_sel.is_some()
             || self.cplane_sel.is_some()
             || self.joint_sel.is_some()
+            || self.light_sel.is_some()
         {
             self.section_sel = None;
             self.dim_sel = None;
             self.cplane_sel = None;
             self.joint_sel = None;
+            self.light_sel = None;
             self.overlay_dirty = true;
             self.dirty = true;
         }
     }
 
-    fn ann_select(&mut self, a: Ann) {
+    pub(super) fn ann_select(&mut self, a: Ann) {
         self.ann_clear();
         match a {
             Ann::Section(id) => self.section_sel = Some(id),
             Ann::Dim(id) => self.dim_sel = Some(id),
             Ann::CPlane(id) => self.cplane_sel = Some(id),
             Ann::Joint(id) => self.joint_sel = Some(id),
+            Ann::Light(id) => self.light_sel = Some(id),
         }
         // One thing is picked at a time: Delete and the menus know which.
         self.set_selection(Selection::default());
@@ -145,6 +155,9 @@ impl Session {
     /// plane's outline, a construction plane's, then a joint's gizmo (the
     /// ones that are drawn).
     pub(super) fn ann_pick(&self, s: DVec2, view: &View) -> Option<Ann> {
+        if let Some((id, _)) = self.light_at(s, view) {
+            return Some(Ann::Light(id));
+        }
         if self.view.dimensions
             && let Some(id) = self.dim_at(s, view)
         {
@@ -243,7 +256,8 @@ impl Session {
             // A joint's own handle is picked up directly in `ann_press`,
             // before this; clicking its gizmo body again (already
             // selected) does nothing more.
-            Ann::Joint(_) => {}
+            // A lamp is dragged by its handles.
+            Ann::Joint(_) | Ann::Light(_) => {}
         }
     }
 
@@ -354,6 +368,7 @@ impl Session {
             || self.dim_op.is_some_and(|o| o.b.is_some())
             || !self.cplane_pts.is_empty()
             || self.joint_drag.is_some()
+            || self.light_place.is_some()
     }
 
     /// Enter with a typed distance while a plane or dimension line is
@@ -365,6 +380,9 @@ impl Session {
         }
         if self.joint_drag.is_some() {
             return self.joint_drag_enter(text);
+        }
+        if self.light_place.is_some() {
+            return self.light_enter(text);
         }
         if self.section_op.is_none()
             && self.cplane_op.is_none()
@@ -434,6 +452,9 @@ impl Session {
                 }
             }
             Ann::Joint(id) => self.joint_remove(id),
+            Ann::Light(id) => {
+                self.light_run(Command::DeleteLight { id });
+            }
         }
         self.ann_clear();
         true

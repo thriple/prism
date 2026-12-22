@@ -1,6 +1,6 @@
 # Brief 69: Rendering
 
-Status: **started** (parts 1 and 2 built 2026-12-22; NOTES). Owner (2026-12-22): "We'll move onto Rendering after those", then "Start Rendering".
+Status: **started** (parts 1 to 3 built 2026-12-22; NOTES). Owner (2026-12-22): "We'll move onto Rendering after those", then "Start Rendering".
 
 Read `CLAUDE.md`, PLAN 1.16, 4 (materials, GPU compute), 4.1 and 6.0a, and `docs/research/risks.md` items 1 and 3 first.
 
@@ -47,3 +47,18 @@ Each setting is a slider in the Materials window, shows live in the Render View,
 - **MCP:** `get_model` lists them; `edit_material` changes any setting of a material in one undo step.
 - **Tests:** a clear glass ball in an even sky vanishes, solid and thin; a small lamp lights a floor as the sum says; bump leans the light the right way; which glass is solid; the file and glTF keep every setting.
 - **Out of this part:** colour that deepens with thickness, normal-map images, roughness and metalness images, lamps as objects (part 3).
+
+## Part 3: Lights and HDRI
+
+- **Lamps:** Point, Spot and Area, as objects in the world. They change no geometry, and the viewport shows their outlines (View > Show > Lights hides those; the lamps still shine). Light shows in the Render View.
+- **Placing one** (Render > Add Light): click what it should light, then click where the lamp goes. It lifts off the face or ground along its normal, goes to any point it snaps to, and takes a typed distance.
+- **Every lamp aims at a point.** In Select, drag the lamp or its aim point; the lamp keeps pointing at it. The arrows lock an axis, Delete removes it, a right-click opens its menu.
+- **Brightness 1** makes what the lamp aims at as bright as in the sun, however far off the lamp is, so a lamp looks right on a watch or a house. From there light falls off as in life.
+- **Size** softens the shadows. A lamp shows in mirrors but not to the eye.
+- **The sun** stays View Settings' sun: no second kind. The Lights window sets how bright it and the sky are in the render.
+- **Sky image:** an HDR, EXR, PNG or JPEG panorama. It lights the scene and shows behind it (that can be turned off), with a turn and a brightness. It is scaled so 1 lights a flat white face as usual daylight does, whatever the file. Loading one turns the drawn sun off, as the image has its own. The image is aimed at, so its sun casts shadows without specks.
+- **The Lights window** (Render > Lights…, and Environment…) is the light mixer: sky, sun and every lamp with its brightness, on and off, and Solo. Solo is for looking: it is not saved.
+- **Kept in the file** (`lights.json`; older versions leave them out). Each change is one undo step.
+- **MCP:** `list_lights`, `add_light`, `edit_light`, `set_environment`.
+- **Tests:** a lamp's light on a floor against the sum, for each kind; an even sky image looks like an even sky; the image is the right way round; a bright spot in it lights without specks and as the sum says; the drag, the tool and undo; the file.
+- **Out of this part** (part 5): IES profiles, colour by temperature, exposure, a see-through background and shadow catcher. Lamps in glTF, and lamps inside groups, are not planned yet.

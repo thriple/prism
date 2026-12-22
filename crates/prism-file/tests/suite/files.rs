@@ -1047,3 +1047,51 @@ fn glue_and_openings_round_trip() {
     assert!((left - 2.0).abs() < 1e-9);
     assert_eq!(d2.model().face(front(&d2)).unwrap().holes.len(), 1);
 }
+
+/// Lamps, the sky's settings and an HDR sky come back as they were (brief
+/// 69 part 3).
+#[test]
+fn lamps_and_a_sky_round_trip() {
+    use prism_doc::{Command, Environment, Image, Light, LightId};
+    let mut d = prism_tools::scenes::cube();
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::from(image::Rgb32FImage::from_fn(16, 8, |x, _| {
+        image::Rgb([x as f32 * 40.0, 1.0, 0.5])
+    }))
+    .write_to(&mut out, image::ImageFormat::Hdr)
+    .expect("hdr");
+    let sky = Image::read_sky(out.into_inner()).expect("a sky");
+    let id = sky.id();
+    let (at, target) = (DVec3::new(1.0, 2.0, 3.0), DVec3::ZERO);
+    let mut commands = vec![Command::AddImage { image: sky }];
+    for kind in ["Point", "Spot", "Area"] {
+        let mut light = Light::new(kind, at, target);
+        light.brightness = 2.5;
+        commands.push(Command::AddLight { light });
+    }
+    commands.push(Command::SetEnvironment {
+        environment: Environment {
+            image: Some(id.clone()),
+            turn: 1.5,
+            shown: false,
+            sky: 0.25,
+            sun: 0.0,
+        },
+    });
+    d.run(Command::Batch { commands });
+    d.run(Command::DeleteLight { id: LightId(1) });
+    let c = Contents {
+        assembly: d.assembly().clone(),
+        settings: Settings::default(),
+    };
+    let back = read(&write(&c, "test")).expect("reads").assembly;
+    let was = d.assembly();
+    assert_eq!(back.lights().0.len(), 2);
+    assert_eq!(back.lights(), was.lights());
+    assert_eq!(back.environment(), was.environment());
+    let level = |a: &prism_doc::Assembly| {
+        let s = a.image(&id).expect("kept").sky().expect("light");
+        (s.width, s.height, s.level)
+    };
+    assert_eq!(level(&back), level(was));
+}

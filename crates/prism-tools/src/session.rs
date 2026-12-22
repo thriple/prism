@@ -54,6 +54,7 @@ mod health;
 mod holing;
 mod inspector;
 mod joints;
+mod lights;
 mod lofting;
 mod materials;
 mod mirror;
@@ -142,6 +143,9 @@ pub struct ContextFacts {
     pub curves: bool,
 }
 
+pub use lights::{
+    AREA_LIGHT, LightField, LightOp, LightRow, LightsPanel, POINT_LIGHT, SPOT_LIGHT, light_tool,
+};
 pub use shelling::{JOB_RUNNING, JOB_STOPPED, SHELL, ShellPanel, ShellSet};
 pub use smart::BUDGET_MS as SMART_BUDGET_MS;
 pub use softening::{SoftenOp, SoftenPanel};
@@ -176,7 +180,7 @@ pub const ZOOM: &str = "cam.zoom";
 pub const CLOSED_GROUP: &str =
     "That is inside a group: double-click it with Select (Space) to open it, then use this tool";
 
-pub const TOOLS: [&str; 57] = [
+pub const TOOLS: [&str; 60] = [
     SELECT,
     LINE,
     RECT,
@@ -237,6 +241,10 @@ pub const TOOLS: [&str; 57] = [
     // Annotation & Sections part 1.
     sections::SECTION_TOOL,
     workplanes::CPLANE_TOOL,
+    // Rendering part 3 (brief 69): lamps.
+    lights::POINT_LIGHT,
+    lights::SPOT_LIGHT,
+    lights::AREA_LIGHT,
     // Annotation & Sections part 2.
     dimensions::DIM_TOOL,
     // Annotation & Sections part 3.
@@ -1002,6 +1010,13 @@ pub struct Session {
     cplane_sel: Option<prism_doc::WorkPlaneId>,
     cplane_op: Option<annotations::PlaneOp>,
     cplane_pts: Vec<DVec3>,
+    /// Lamps: the one picked, the one being placed or dragged, the one
+    /// shown alone, and the last slider's change (so a drag is one step).
+    light_sel: Option<prism_doc::LightId>,
+    light_place: Option<lights::Place>,
+    light_drag: Option<lights::Dragged>,
+    light_solo: Option<prism_doc::LightId>,
+    light_slid: Option<(String, u64)>,
     /// The Text tool (part 3): the window's settings and the ghost's place.
     text_set: texting::TextSettings,
     text_ghost: Option<prism_math::DAffine3>,
@@ -1048,6 +1063,11 @@ impl Session {
             cplane_sel: None,
             cplane_op: None,
             cplane_pts: Vec::new(),
+            light_sel: None,
+            light_place: None,
+            light_drag: None,
+            light_solo: None,
+            light_slid: None,
             cage: None,
             cage_notice: None,
             curve_through: false,
@@ -1379,6 +1399,8 @@ impl Session {
             || self.dim_op.is_some()
             || self.cplane_op.is_some()
             || !self.cplane_pts.is_empty()
+            || self.light_place.is_some()
+            || self.light_drag.is_some()
             || self.solid_first.is_some()
             || self.cage_start().is_some()
             || self.boxing.is_some()
@@ -1471,6 +1493,8 @@ impl Session {
         } else if let Some((l, v)) = self.shape_measurement() {
             (l, v)
         } else if let Some((l, v)) = self.arc_measurement() {
+            (l, v)
+        } else if let Some((l, v)) = self.light_measurement() {
             (l, v)
         } else if let (Some(start), Some(i)) = (self.line_start, &self.inference) {
             ("Length", nf.show(start.distance(i.point)))
@@ -1565,6 +1589,7 @@ impl Session {
             .or_else(|| self.prim_hint())
             .or_else(|| self.section_hint())
             .or_else(|| self.work_plane_hint())
+            .or_else(|| self.light_hint())
             .or_else(|| self.dim_hint())
             .or_else(|| self.text_hint())
             .or_else(|| self.solid_hint())
@@ -2108,6 +2133,8 @@ impl Session {
         self.dim_op = None;
         self.cplane_op = None;
         self.cplane_pts.clear();
+        self.light_place = None;
+        self.light_drag = None;
         self.solid_first = None;
         self.cage_cancel();
         self.last_fillet = None;
@@ -2520,6 +2547,9 @@ impl Session {
         self.doc = doc;
         // Caches keyed on the old document's revision.
         self.inspector_volume.take();
+        self.light_slid = None;
+        self.light_solo = None;
+        self.light_sel = None;
         self.ctx.clear();
         self.groups.clear();
         self.selection = Selection::default();
@@ -2692,6 +2722,7 @@ impl Session {
             "section.flip" | "section.active" | "section.delete" => self.section_action(id),
             "dim.delete" => self.dim_delete(),
             "cplane.active" | "cplane.delete" => self.work_plane_action(id),
+            "lamp.switch" | "lamp.solo" | "lamp.delete" => self.light_action(id),
             "joint.stop" | "joint.unstop" | "joint.delete" => self.joint_action(id),
             "mech.sweep" => self.sweep_start(),
             "fit.check" => self.set_check_fit(!self.check_fit),
@@ -2779,6 +2810,8 @@ impl Session {
             || self.tool == PRIM_TOOL
             || self.tool == HOLE_TOOL
             || self.tool == CPLANE_TOOL
+            || light_tool(&self.tool)
+            || self.light_drag.is_some()
             || self.tool == DIM_TOOL
             || self.tool == TEXT_TOOL
             || joints::is_joint_tool(&self.tool)
@@ -2803,6 +2836,13 @@ impl Session {
         if self.cage_takes() {
             return Context {
                 start: self.cage_start(),
+                ..Default::default()
+            };
+        }
+        // From where a dragged lamp was, or up from what it lights.
+        if let Some(start) = self.light_start() {
+            return Context {
+                start: Some(start),
                 ..Default::default()
             };
         }
@@ -2979,6 +3019,7 @@ impl Session {
             self.prim_hover(s, &view);
             self.dim_hover();
             self.work_plane_hover();
+            self.light_hover(s, &view);
             self.joint_hover(s, &view);
             self.text_hover(s, &view);
             self.arc_hover(s, &view);
@@ -3066,6 +3107,9 @@ impl Session {
         if button == Button::Left && self.wheel_handle_press(s) {
             return;
         }
+        if button == Button::Left && !shift && !ctrl && self.light_press(s) {
+            return;
+        }
         // A live shell's handles work with Select too (owner, 2026-12-03).
         if button == Button::Left && !shift && !ctrl && self.shell_select_press(s) {
             return;
@@ -3114,6 +3158,7 @@ impl Session {
                 MIRROR_TOOL => self.mirror_press(s),
                 PRIM_TOOL => self.prim_press(s),
                 CPLANE_TOOL => self.work_plane_press(s, shift),
+                t if light_tool(t) => self.light_tool_press(s),
                 DIM_TOOL => self.dim_press(s),
                 t if joints::is_joint_tool(t) => self.joint_press(s),
                 TEXT_TOOL => self.text_press(s),
@@ -3166,6 +3211,7 @@ impl Session {
     fn release(&mut self, button: Button) {
         if button == Button::Left
             && (self.wheel_handle_release()
+                || self.light_release()
                 || self.freehand_release()
                 || self.shell_select_release())
         {
@@ -3732,6 +3778,7 @@ impl Session {
         self.section_overlay(&mut o);
         self.mirror_overlay(&mut o);
         self.work_plane_overlay(&mut o);
+        self.light_overlay(&mut o);
         self.dim_overlay(&mut o);
         self.joints_overlay(&mut o);
         self.text_overlay(&mut o);

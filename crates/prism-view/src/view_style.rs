@@ -71,6 +71,8 @@ pub struct ViewStyle {
     pub dimensions: bool,
     /// Construction planes are drawn, and used (Annotation & Sections part 4).
     pub work_planes: bool,
+    /// Lamps are drawn (brief 69 part 3); they shine either way.
+    pub lights: bool,
     /// Snap to the grid on the ground and the working plane (Annotation &
     /// Sections part 5): off by default, and weaker than any object snap.
     pub snap_grid: bool,
@@ -168,6 +170,7 @@ impl ViewStyle {
             section_planes: true,
             dimensions: true,
             work_planes: true,
+            lights: true,
             snap_grid: false,
             line_width: 1.5,
             // Profiles on by default (owner request, 2026-11-09).
@@ -338,6 +341,7 @@ impl ViewStyle {
             "view.sectionplanes" => self.section_planes,
             "view.dimensions" => self.dimensions,
             "view.cplanes" => self.work_planes,
+            "view.lights" => self.lights,
             "view.snap" => self.snap_grid,
             "view.xray" => self.xray,
             "view.wireframe" => self.face_style == FaceStyle::Wireframe,
@@ -369,6 +373,7 @@ impl ViewStyle {
             "view.sectionplanes" => &mut self.section_planes,
             "view.dimensions" => &mut self.dimensions,
             "view.cplanes" => &mut self.work_planes,
+            "view.lights" => &mut self.lights,
             "view.snap" => &mut self.snap_grid,
             "view.xray" => &mut self.xray,
             "view.shadow" => &mut self.shadows,
@@ -517,7 +522,7 @@ impl Styles {
 }
 
 /// The View menu's toggles.
-pub const TOGGLES: [&str; 24] = [
+pub const TOGGLES: [&str; 25] = [
     "show.faces",
     "show.lines",
     "show.points",
@@ -531,6 +536,7 @@ pub const TOGGLES: [&str; 24] = [
     "view.sectionplanes",
     "view.dimensions",
     "view.cplanes",
+    "view.lights",
     "view.snap",
     "view.xray",
     "view.wireframe",

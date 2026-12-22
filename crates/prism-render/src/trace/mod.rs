@@ -4,8 +4,10 @@
 //! samples give the same picture.
 
 pub mod bvh;
+mod light;
 mod scene;
 
+pub use light::{LightShape, Lighting, SkyImage, TraceLight};
 pub use scene::{Bump, Raw, Surface, TraceScene};
 
 use glam::DVec3;
@@ -62,6 +64,14 @@ struct Uniforms {
     ground: u32,
     fade: f32,
     lamp_power: f32,
+    map_width: u32,
+    map_height: u32,
+    map_chance: f32,
+    map_turn: f32,
+    seen_sky: f32,
+    map_seen: u32,
+    lights: u32,
+    glows: u32,
 }
 
 struct Loaded {
@@ -85,6 +95,8 @@ pub struct Tracer {
     scene_layout: wgpu::BindGroupLayout,
     target_layout: wgpu::BindGroupLayout,
     uniforms: wgpu::Buffer,
+    lights_layout: wgpu::BindGroupLayout,
+    lights: Option<light::Loaded>,
     scene: Option<Loaded>,
     target: Option<Target>,
     /// What the picture so far shows.
@@ -99,7 +111,7 @@ pub struct Tracer {
 impl Tracer {
     /// Whether this GPU (or browser) can trace.
     pub fn supported(limits: &wgpu::Limits) -> bool {
-        limits.max_storage_buffers_per_shader_stage >= 7
+        limits.max_storage_buffers_per_shader_stage >= 8
             && limits.max_compute_invocations_per_workgroup >= 64
     }
 
@@ -141,9 +153,27 @@ impl Tracer {
                 ),
             ],
         });
+        let lights_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("trace lights"),
+            entries: &[
+                entry(0, storage(true)),
+                entry(
+                    1,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                ),
+            ],
+        });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("trace"),
-            bind_group_layouts: &[Some(&scene_layout), Some(&target_layout)],
+            bind_group_layouts: &[
+                Some(&scene_layout),
+                Some(&target_layout),
+                Some(&lights_layout),
+            ],
             ..Default::default()
         });
         let pipeline = |name: &str| {
@@ -167,6 +197,8 @@ impl Tracer {
             }),
             scene_layout,
             target_layout,
+            lights_layout,
+            lights: None,
             scene: None,
             target: None,
             shot: None,
@@ -238,13 +270,16 @@ impl Tracer {
 
     /// Point it: the picture starts again if anything it shows changed.
     /// Returns whether [`Tracer::texture`] is a new one.
+    #[allow(clippy::too_many_arguments)]
     pub fn aim(
         &mut self,
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         size: [u32; 2],
         camera: &Camera,
         lens: Lens,
         style: &Style,
+        lighting: &Lighting,
     ) -> bool {
         let size = size.map(|s| s.clamp(1, device.limits().max_texture_dimension_2d));
         let fresh = self.target.as_ref().is_none_or(|t| t.size != size);
@@ -255,7 +290,24 @@ impl Tracer {
         let Some(scene) = &self.scene else {
             return fresh;
         };
-        let shot = uniforms(scene, size, camera, lens, style);
+        if self
+            .lights
+            .as_ref()
+            .is_none_or(|l| !l.is(lighting, scene.origin))
+        {
+            let old = self.lights.take();
+            self.lights = Some(light::Loaded::new(
+                device,
+                queue,
+                &self.lights_layout,
+                lighting,
+                scene.origin,
+                old,
+            ));
+            self.shot = None;
+        }
+        let map = self.lights.as_ref().and_then(|l| l.map());
+        let shot = uniforms(scene, size, camera, lens, style, lighting, map);
         if self.shot != Some(shot) {
             self.shot = Some(shot);
             self.sample = 0;
@@ -335,7 +387,9 @@ impl Tracer {
         enc: &mut wgpu::CommandEncoder,
         samples: u32,
     ) -> bool {
-        let (Some(scene), Some(target), Some(shot)) = (&self.scene, &self.target, self.shot) else {
+        let (Some(scene), Some(target), Some(lights), Some(shot)) =
+            (&self.scene, &self.target, &self.lights, self.shot)
+        else {
             return false;
         };
         if self.sample >= samples {
@@ -370,6 +424,7 @@ impl Tracer {
             timestamp_writes: None,
         });
         pass.set_bind_group(1, &target.group, &[]);
+        pass.set_bind_group(2, lights.group(), &[]);
         pass.set_pipeline(&self.trace);
         for (i, n) in rows.iter().enumerate() {
             pass.set_bind_group(0, &scene.group, &[(i as u64 * SLOT) as u32]);
@@ -402,6 +457,8 @@ fn uniforms(
     camera: &Camera,
     lens: Lens,
     style: &Style,
+    lighting: &Lighting,
+    map: Option<light::Map>,
 ) -> Uniforms {
     let view = View::with_lens(camera, f64::from(w), f64::from(h), lens);
     let linear = scene::linear;
@@ -424,8 +481,11 @@ fn uniforms(
             .as_vec3()
             .to_array(),
         spread: SUN_SPREAD,
-        sun_light: SUN_LIGHT * style.diffuse / usual.diffuse,
-        sky_light: SKY_LIGHT * style.ambient / usual.ambient,
+        sun_light: SUN_LIGHT * style.diffuse / usual.diffuse * lighting.sun,
+        sky_light: match map {
+            Some(m) => m.level * lighting.sky,
+            None => SKY_LIGHT * style.ambient / usual.ambient * lighting.sky,
+        },
         ground_z: -scene.origin.z as f32,
         eps: 1e-5 * scene.radius + 1e-7 * far,
         sky_top: linear(style.sky_top),
@@ -435,10 +495,19 @@ fn uniforms(
         row0: 0,
         row1: 0,
         sample: 0,
-        lamps: scene.lamps,
+        lamps: if lighting.glows { scene.lamps } else { 0 },
         tris: scene.tris,
         ground: u32::from(style.show_ground),
         fade: GROUND_FADE * scene.radius.max(1e-6),
         lamp_power: scene.lamp_power,
+        map_width: map.map_or(0, |m| m.width),
+        map_height: map.map_or(0, |m| m.height),
+        map_chance: map.map_or(0.0, |m| m.chance),
+        map_turn: (lighting.turn / std::f64::consts::TAU).rem_euclid(1.0) as f32,
+        // A dark sky looks dark; a bright one keeps the viewport's colours.
+        seen_sky: lighting.sky.min(1.0),
+        map_seen: u32::from(lighting.shown),
+        lights: lighting.lights.len() as u32,
+        glows: u32::from(lighting.glows),
     }
 }

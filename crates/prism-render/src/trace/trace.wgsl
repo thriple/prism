@@ -16,6 +16,12 @@ struct Uniforms {
     ground_bottom: vec4f,
     row0: u32, row1: u32, sample: u32, lamps: u32,
     tris: u32, ground: u32, fade: f32, lamp_power: f32,
+    // The sky image: its size (0: none), how likely each unit of its light
+    // is aimed at, and its turn (in whole turns).
+    map_width: u32, map_height: u32, map_chance: f32, map_turn: f32,
+    // The backdrop's brightness to the eye (0: the image shows instead),
+    // the lights, whether glowing faces glow.
+    seen_sky: f32, map_seen: u32, lights: u32, glows: u32,
 }
 
 struct Node { lo: vec3f, first: u32, hi: vec3f, count: u32 }
@@ -34,6 +40,15 @@ struct Mat {
 // One side of a glowing triangle (twice its number, and 1 for the back),
 // and the share of all the light given up to and with it.
 struct Lamp { side: u32, upto: f32 }
+// A lamp: a ball (POINT, SPOT) or a panel (AREA) with half sides u and v.
+// `power` is what a white face square to it, one unit away, shows.
+struct Light {
+    at: vec3f, radius: f32,
+    aim: vec3f, inner: f32,
+    u: vec3f, outer: f32,
+    v: vec3f, area: f32,
+    power: vec3f, kind: u32,
+}
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var<storage, read> nodes: array<Node>;
@@ -44,6 +59,10 @@ struct Lamp { side: u32, upto: f32 }
 @group(0) @binding(6) var<storage, read> lamps: array<Lamp>;
 @group(1) @binding(0) var<storage, read_write> sums: array<vec4f>;
 @group(1) @binding(1) var picture: texture_storage_2d<rgba8unorm, write>;
+@group(2) @binding(0) var<storage, read> lights: array<Light>;
+// The sky image, with the share of its row's light up to each pixel in the
+// spare number; one more column has each row's share of it all.
+@group(2) @binding(1) var sky_map: texture_2d<f32>;
 
 const PI = 3.14159265;
 const FAR = 1e30;
@@ -483,7 +502,188 @@ fn trust(a: f32, b: f32) -> f32 {
     return a * a / max(a * a + b * b, 1e-30);
 }
 
+// ---- Lamps ----
+
+const SPOT = 1u;
+const AREA = 2u;
+
+// How much of a lamp's power reaches a place, before distance: none behind
+// a panel or outside a spot's cone.
+fn faces(l: Light, p: vec3f) -> f32 {
+    let c = dot(p - l.at, l.aim);
+    if l.kind == AREA { return select(0.0, 1.0, c > 0.0); }
+    if l.kind == SPOT {
+        return smoothstep(l.outer, l.inner, c / max(length(p - l.at), 1e-20));
+    }
+    return 1.0;
+}
+
+// About how much light it gives there: how often to aim at it.
+fn weight(l: Light, p: vec3f) -> f32 {
+    let to = p - l.at;
+    let near = select(l.radius * l.radius, l.area, l.kind == AREA);
+    return brightness(l.power) * faces(l, p) / max(dot(to, to) + near, 1e-30);
+}
+
+fn weights(p: vec3f) -> f32 {
+    var sum = 0.0;
+    for (var i = 0u; i < u.lights; i++) { sum += weight(lights[i], p); }
+    return sum;
+}
+
+// How much of all directions a ball fills, over a whole turn.
+fn fills(l: Light, p: vec3f) -> f32 {
+    let to = p - l.at;
+    let s2 = l.radius * l.radius / dot(to, to);
+    // From inside it, it cannot be aimed at.
+    if s2 >= 1.0 { return 0.0; }
+    return s2 / (1.0 + sqrt(1.0 - s2));
+}
+
+// Its light on a line that meets it, toward a place.
+fn shine(l: Light, p: vec3f) -> vec3f {
+    let size = select(PI * l.radius * l.radius, l.area, l.kind == AREA);
+    return l.power * PI * faces(l, p) / size;
+}
+
+struct Beam { l: vec3f, far: f32, light: vec3f, p: f32 }
+
+// A direction toward one of the lamps; `p` is how likely (0: none).
+fn aim_at_light(o: vec3f) -> Beam {
+    var out = Beam(vec3f(0.0), 0.0, vec3f(0.0), 0.0);
+    let all_ = weights(o);
+    if all_ <= 0.0 { return out; }
+    var pick = rand() * all_;
+    var i = 0u;
+    for (; i < u.lights - 1u; i++) {
+        pick -= weight(lights[i], o);
+        if pick < 0.0 { break; }
+    }
+    let l = lights[i];
+    let share = weight(l, o) / all_;
+    let r = rand2();
+    if l.kind == AREA {
+        let to = l.at + l.u * (2.0 * r.x - 1.0) + l.v * (2.0 * r.y - 1.0) - o;
+        out.far = length(to);
+        out.l = to / max(out.far, 1e-20);
+        let facing = -dot(out.l, l.aim);
+        if facing <= 0.0 { return out; }
+        out.p = share * out.far * out.far / (facing * l.area);
+    } else {
+        let f = fills(l, o);
+        if f <= 0.0 { return out; }
+        let to = l.at - o;
+        let d = length(to);
+        let c = 1.0 - r.x * f;
+        let s2 = max(1.0 - c * c, 0.0);
+        let a = 2.0 * PI * r.y;
+        out.l = normalize(frame(to / d) * vec3f(sqrt(s2) * vec2f(cos(a), sin(a)), c));
+        out.far = d * c - sqrt(max(l.radius * l.radius - d * d * s2, 0.0));
+        out.p = share / (2.0 * PI * f);
+    }
+    out.light = shine(l, o);
+    return out;
+}
+
+// The light of the lamps a line meets before `most`, for a face at `last`
+// that sent it this way as likely as `chance`.
+fn lights_met(o: vec3f, d: vec3f, most: f32, last: vec3f, chance: f32) -> vec3f {
+    var sum = vec3f(0.0);
+    let all_ = weights(last);
+    for (var i = 0u; i < u.lights; i++) {
+        let l = lights[i];
+        let to = l.at - o;
+        var p: f32;
+        if l.kind == AREA {
+            let facing = -dot(d, l.aim);
+            if facing <= 0.0 { continue; }
+            let t = -dot(to, l.aim) / facing;
+            let q = d * t - to;
+            if t <= 0.0 || t >= most || abs(dot(q, l.u)) > dot(l.u, l.u)
+                || abs(dot(q, l.v)) > dot(l.v, l.v) { continue; }
+            let away = o + d * t - last;
+            p = dot(away, away) / (facing * l.area);
+        } else {
+            let c = dot(to, d);
+            let off = to - d * c;
+            let s = l.radius * l.radius - dot(off, off);
+            if s < 0.0 { continue; }
+            let t = c - sqrt(s);
+            let f = fills(l, last);
+            if t <= 0.0 || t >= most || f <= 0.0 { continue; }
+            p = 1.0 / (2.0 * PI * f);
+        }
+        let there = p * weight(l, last) / max(all_, 1e-30);
+        sum += shine(l, last) * select(1.0, trust(chance, there), chance > 0.0);
+    }
+    return sum;
+}
+
 // ---- Light from outside ----
+
+fn map_pixel(x: i32, y: i32) -> vec3f {
+    let w = i32(u.map_width);
+    return textureLoad(sky_map, vec2i((x % w + w) % w, clamp(y, 0, i32(u.map_height) - 1)), 0).rgb;
+}
+
+// Where a direction is on the sky image: its middle looks along green.
+fn on_map(d: vec3f) -> vec2f {
+    let across = 0.5 + atan2(d.x, d.y) / (2.0 * PI) - u.map_turn;
+    return vec2f(fract(across), acos(clamp(d.z, -1.0, 1.0)) / PI)
+        * vec2f(f32(u.map_width), f32(u.map_height));
+}
+
+// Its light from a direction: pixel by pixel, as it is aimed at, or a
+// bright pixel's light would leak to where nothing aims.
+fn sky_image(d: vec3f) -> vec3f {
+    let q = vec2i(on_map(d));
+    return map_pixel(q.x, q.y);
+}
+
+// As the eye sees it: smooth between pixels.
+fn sky_picture(d: vec3f) -> vec3f {
+    let q = on_map(d) - 0.5;
+    let f = floor(q);
+    let x = i32(f.x);
+    let y = i32(f.y);
+    let k = q - f;
+    return mix(
+        mix(map_pixel(x, y), map_pixel(x + 1, y), k.x),
+        mix(map_pixel(x, y + 1), map_pixel(x + 1, y + 1), k.x),
+        k.y,
+    );
+}
+
+// How likely `aim_at_sky` is to pick a direction. The ground hides the
+// lower half from what stands on it.
+fn sky_chance(d: vec3f, from_z: f32) -> f32 {
+    if u.map_width == 0u || (u.ground == 1u && d.z < 0.0 && from_z > u.ground_z) { return 0.0; }
+    let q = vec2i(on_map(d));
+    return brightness(map_pixel(q.x, q.y)) * u.map_chance;
+}
+
+// The first of `count` pixels from `at` on, stepping along, whose share
+// passes r.
+fn find(r: f32, at: vec2i, step: vec2i, count: u32) -> i32 {
+    var lo = 0;
+    var hi = i32(count) - 1;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if textureLoad(sky_map, at + step * mid, 0).a <= r { lo = mid + 1; } else { hi = mid; }
+    }
+    return lo;
+}
+
+// A direction toward the sky image, its bright parts oftener.
+fn aim_at_sky() -> vec3f {
+    let r = rand2();
+    let y = find(r.x, vec2i(i32(u.map_width), 0), vec2i(0, 1), u.map_height);
+    let x = find(r.y, vec2i(0, y), vec2i(1, 0), u.map_width);
+    let q = (vec2f(f32(x), f32(y)) + rand2()) / vec2f(f32(u.map_width), f32(u.map_height));
+    let across = (q.x + u.map_turn - 0.5) * 2.0 * PI;
+    let down = q.y * PI;
+    return vec3f(sin(down) * vec2f(sin(across), cos(across)), cos(down));
+}
 
 // The view style's sky, and its ground below the horizon.
 fn backdrop(d: vec3f) -> vec3f {
@@ -501,6 +701,11 @@ fn frame(n: vec3f) -> mat3x3f {
         vec3f(b, s + n.y * n.y * a, -n.y),
         n,
     );
+}
+
+// A bounced sample, no brighter than CLAMP.
+fn dim(c: vec3f) -> vec3f {
+    return c * min(1.0, CLAMP / max(brightness(c), 1e-6));
 }
 
 // ---- A path ----
@@ -532,11 +737,22 @@ fn path(o0: vec3f, d0: vec3f) -> vec3f {
                 if rand() < far { h.tri = 0xffffffffu; on_ground = false; }
             }
         }
+        // Lamps show in mirrors, not to the eye.
+        if u.lights > 0u && !seen {
+            light += dim(carry * lights_met(o, d, h.t, last, last_p));
+        }
         if !on_ground && h.tri == 0xffffffffu {
-            let sky = backdrop(d);
-            // What the eye sees behind the model is the viewport's
-            // backdrop as it is; as light it is scaled.
-            light += carry * sky * select(u.sky_light, 1.0, seen);
+            if u.map_width > 0u && (!seen || u.map_seen == 1u) {
+                var got = carry * u.sky_light;
+                if seen { got *= sky_picture(d); } else { got *= sky_image(d); }
+                if last_p > 0.0 { got *= trust(last_p, sky_chance(d, last.z)); }
+                if !seen { got = dim(got); }
+                light += got;
+            } else {
+                // What the eye sees behind the model is the viewport's
+                // backdrop as it is; as light it is scaled.
+                light += carry * backdrop(d) * select(u.sky_light, u.seen_sky, seen);
+            }
             break;
         }
 
@@ -567,7 +783,7 @@ fn path(o0: vec3f, d0: vec3f) -> vec3f {
                 continue;
             }
             // The light it gives.
-            if m.brightness > 0.0 {
+            if m.brightness > 0.0 && u.glows == 1u {
                 var got = carry * glow(m, c);
                 if last_p > 0.0 {
                     let to = p - last;
@@ -575,7 +791,7 @@ fn path(o0: vec3f, d0: vec3f) -> vec3f {
                         / max(-dot(normalize(to), flat_n), 1e-6);
                     got *= trust(last_p, there);
                 }
-                if !seen { got *= min(1.0, CLAMP / max(brightness(got), 1e-6)); }
+                if !seen { got = dim(got); }
                 light += got;
             }
             let s = shades[h.tri];
@@ -620,7 +836,7 @@ fn path(o0: vec3f, d0: vec3f) -> vec3f {
             // A bump may lean toward a sun that is behind the face.
             if f.w > 0.0 && !(bumped && dot(sun, flat_n) <= 0.0) {
                 var got = carry * f.rgb * PI * u.sun_light * SUN_COLOUR;
-                if !seen { got *= min(1.0, CLAMP / max(brightness(got), 1e-6)); }
+                if !seen { got = dim(got); }
                 // The ground hides the sun from what is under it.
                 if !(u.ground == 1u && start.z < u.ground_z && sun.z > 0.0) {
                     light += got * lit(start, sun, FAR);
@@ -640,8 +856,33 @@ fn path(o0: vec3f, d0: vec3f) -> vec3f {
                 && !(u.ground == 1u && start.z >= u.ground_z && a.at.z < u.ground_z) {
                 let there = a.p * far * far / facing;
                 var got = carry * f.rgb * a.light * trust(there, f.w) / there;
-                if !seen { got *= min(1.0, CLAMP / max(brightness(got), 1e-6)); }
+                if !seen { got = dim(got); }
                 light += got * lit(start, l, far * 0.9999 - nudge(a.at));
+            }
+        }
+
+        // A lamp.
+        if u.lights > 0u && !inside {
+            let a = aim_at_light(start);
+            let f = reflect_light(k, v, a.l * axes);
+            if a.p > 0.0 && f.w > 0.0 && !(bumped && dot(a.l, flat_n) <= 0.0)
+                && !(u.ground == 1u && start.z >= u.ground_z
+                    && start.z + a.l.z * a.far < u.ground_z) {
+                var got = carry * f.rgb * a.light * trust(a.p, f.w) / a.p;
+                if !seen { got = dim(got); }
+                light += got * lit(start, a.l, a.far * 0.9999);
+            }
+        }
+
+        // The sky image.
+        if u.map_width > 0u && u.sky_light > 0.0 && !inside {
+            let l = aim_at_sky();
+            let p = sky_chance(l, start.z);
+            let f = reflect_light(k, v, l * axes);
+            if p > 0.0 && f.w > 0.0 && !(bumped && dot(l, flat_n) <= 0.0) {
+                var got = carry * f.rgb * sky_image(l) * u.sky_light * trust(p, f.w) / p;
+                if !seen { got = dim(got); }
+                light += got * lit(start, l, FAR);
             }
         }
 
