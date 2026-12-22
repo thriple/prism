@@ -35,6 +35,7 @@ mod mcp_window;
 mod menus;
 mod palette;
 mod prefs;
+pub mod render_view;
 mod softening;
 mod toolbar_list;
 pub(crate) mod updates;
@@ -201,6 +202,8 @@ pub struct Chrome {
     pub tolerance: String,
     /// Help > About.
     pub(crate) about_open: bool,
+    /// The Render View (brief 69).
+    pub render: render_view::RenderView,
     /// The menus are in the system's menu bar (a Mac), not in the window.
     pub system_menu: bool,
 }
@@ -303,6 +306,7 @@ impl Chrome {
             prefs_open: false,
             tolerance: String::new(),
             about_open: false,
+            render: Default::default(),
             system_menu: false,
         }
     }
@@ -635,6 +639,7 @@ impl Chrome {
                         }
                     }
                     "help.hints" => self.panels.hints = true,
+                    "render.view" => self.render.open = !self.render.open,
                     "help.feel" => {
                         self.panels.feel = true;
                         self.panels.folded.remove(feel::TITLE);
@@ -819,6 +824,7 @@ impl Chrome {
         {
             storage::save_toolbars(&l.to_json());
         }
+        render_view::show(self, ctx, layout.viewport);
         menus::show(self, ctx);
         dock::open_menu(self);
         palette::show(self, ctx);
@@ -1001,6 +1007,17 @@ mod tests {
         assert!(c.menu.is_none());
         c.system_menu = true;
         assert!(c.key(&press("F10"), false) && c.menu.is_none());
+    }
+
+    /// Render > Render View opens its window, and closes it again.
+    #[test]
+    fn the_render_view_opens_and_closes() {
+        let mut c = chrome();
+        assert!(c.enabled("render.view"));
+        c.run("render.view", Source::Menu);
+        assert!(c.render.open && !c.ui_open());
+        c.run("render.view", Source::Menu);
+        assert!(!c.render.open);
     }
 
     /// The Feel Panel docks at the side, and shows the preferences' values.

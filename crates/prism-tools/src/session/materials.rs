@@ -139,6 +139,11 @@ impl Session {
         self.doc.assembly().image(id)
     }
 
+    /// How a material takes light (the Render View).
+    pub fn material_surface(&self, id: MaterialId) -> Option<prism_doc::material::Principled> {
+        self.doc.assembly().material(id).map(Material::surface)
+    }
+
     /// The document's materials, used ones first, then by name.
     pub fn material_rows(&self) -> Vec<MaterialRow> {
         let asm = self.doc.assembly();

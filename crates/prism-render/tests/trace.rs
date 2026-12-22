@@ -103,8 +103,11 @@ fn shot(
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut out = format!("P6 {W} {H} 255\n").into_bytes();
         out.extend(px.iter().flat_map(|p| [p[0], p[1], p[2]]));
-        std::fs::write(std::path::Path::new(&dir).join(format!("trace-{n}.ppm")), out)
-            .expect("written");
+        std::fs::write(
+            std::path::Path::new(&dir).join(format!("trace-{n}.ppm")),
+            out,
+        )
+        .expect("written");
     }
     px
 }
@@ -248,4 +251,57 @@ fn a_box_shades_the_ground() {
     let east = mean(&px, cx + off - 2..cx + off + 2, cy - 4..cy + 4);
     assert!(east - west > 25.0, "east {east}, west {west}");
     assert!(px == shot(&g, &s, c, &style, look, 32), "not repeatable");
+}
+
+/// An image sits on a face the way the viewport draws it: its top at the
+/// top, its left at the left.
+#[test]
+fn an_image_is_the_right_way_round() {
+    let Some(g) = gpu() else { return };
+    let id = MaterialId(1);
+    let mut s = ball(1.0, DVec3::ZERO, id);
+    // One upright square, 2 m wide, seen from the front.
+    let at = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+    s.mesh.positions = at.map(|(x, z)| DVec3::new(x, 0.0, z)).to_vec();
+    s.mesh.normals = vec![-DVec3::Y; 4];
+    s.mesh.uvs = at
+        .map(|(x, z)| prism_math::DVec2::new(x + 1.0, z + 1.0))
+        .to_vec();
+    s.mesh.faces = vec![0; 4];
+    s.mesh.indices = vec![0, 1, 2, 0, 2, 3];
+    s.faces[0].tris = 0..6;
+    let px: [[u8; 4]; 4] = [
+        [255, 0, 0, 255],
+        [0, 255, 0, 255],
+        [0, 0, 255, 255],
+        [255, 255, 255, 255],
+    ];
+    s.textures.insert(
+        id,
+        prism_view::scene::SceneTexture {
+            key: "four".into(),
+            size: [2.0, 2.0],
+            width: 2,
+            height: 2,
+            rgba: std::sync::Arc::new(px.concat()),
+            average: Rgba::rgb(128, 128, 128),
+            clear: false,
+        },
+    );
+    let look = Surface {
+        roughness: 1.0,
+        metalness: 0.0,
+    };
+    let c = looking_at(DVec3::ZERO, DVec3::new(0.0, -5.0, 0.0));
+    let out = shot(&g, &s, c, &Style::default(), look, 16);
+    let foc = f64::from(H) * 0.5 / (Lens::default().fov.to_radians() * 0.5).tan();
+    let q = (foc * 0.5 / 5.0) as u32;
+    let (cx, cy) = (W / 2, H / 2);
+    let at = |x: u32, y: u32| out[(y * W + x) as usize].map(i32::from);
+    let [r, g, b, _] = at(cx - q, cy - q);
+    assert!(r > g + 60 && r > b + 60, "top left {r} {g} {b}");
+    let [r, g, b, _] = at(cx + q, cy - q);
+    assert!(g > r + 60 && g > b + 60, "top right {r} {g} {b}");
+    let [r, g, b, _] = at(cx - q, cy + q);
+    assert!(b > r + 60 && b > g + 60, "bottom left {r} {g} {b}");
 }

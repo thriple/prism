@@ -870,26 +870,94 @@ impl App {
             output.pixels_per_point,
             Some(draw),
         );
+        // The Render View (brief 69), after the frame it is shown in.
+        let mut render_again = None;
+        if chrome.render.open {
+            let surface = |id| {
+                let p = s.material_surface(id)?;
+                Some(prism_render::trace::Surface {
+                    roughness: p.roughness,
+                    metalness: p.metalness,
+                })
+            };
+            let done = gpu.trace(
+                &self.egui_ctx,
+                &crate::render_live::Job {
+                    size: chrome.render.px,
+                    key: (active_tab, s.version(), [style.face_front, style.face_back]),
+                    scene,
+                    style,
+                    camera: s.camera(),
+                    lens: s.lens(),
+                    surface: &surface,
+                    paused: chrome.render.paused,
+                    save: std::mem::take(&mut chrome.render.save),
+                },
+            );
+            let v = &mut chrome.render;
+            // One more frame shows what this one traced.
+            if v.samples != done.samples || v.texture != done.texture || v.problem != done.problem {
+                render_again = Some(0.0);
+            }
+            v.samples = done.samples;
+            v.texture = done.texture;
+            v.problem = done.problem;
+            render_again = match (render_again, done.again) {
+                (Some(_), _) => render_again,
+                (None, a) => a,
+            };
+            if let Some(p) = done.saved {
+                let stem = "Render";
+                let png = p.png();
+                match crate::mesh_files::save_all(stem, "png", &|name| {
+                    vec![(format!("{name}.png"), png.clone())]
+                }) {
+                    Ok(Some(to)) => chrome.status_note(format!("Saved the render to {to}.")),
+                    Ok(None) => {}
+                    Err(e) => chrome.status_note(format!("Could not save the render: {e}")),
+                }
+            }
+        } else {
+            chrome.render.texture = None;
+            gpu.end_trace();
+        }
         // The assistant's screenshots show this frame (brief 21).
         if !self.shots.is_empty() {
             #[cfg(not(target_arch = "wasm32"))]
-            let picture = gpu.read_viewport();
+            let pictures = [gpu.read_viewport(), gpu.read_render()];
             #[cfg(target_arch = "wasm32")]
-            let picture: Option<crate::mcp::image::Rgba> = None;
-            let result = picture
-                .map(|p| {
-                    let small = p.shrink(crate::mcp::SHOT_WIDTH);
-                    crate::mcp::protocol::Output::Image {
-                        png: small.png(),
-                        text: format!(
-                            "The viewport, {} by {} pixels (drawn at {} by {}).",
-                            small.w, small.h, p.w, p.h
-                        ),
-                    }
-                })
-                .ok_or_else(|| "The viewport has not been drawn yet.".to_owned());
+            let pictures: [Option<crate::mcp::image::Rgba>; 2] = [None, None];
+            let samples = chrome.render.samples;
             for call in std::mem::take(&mut self.shots) {
-                let _ = call.reply.send(result.clone());
+                let render =
+                    call.args.get("render").and_then(serde_json::Value::as_bool) == Some(true);
+                let what = if render {
+                    format!("The Render View after {samples} samples")
+                } else {
+                    "The viewport".to_owned()
+                };
+                let result = pictures[usize::from(render)]
+                    .as_ref()
+                    .map(|p| {
+                        let small = p.shrink(crate::mcp::SHOT_WIDTH);
+                        crate::mcp::protocol::Output::Image {
+                            png: small.png(),
+                            text: format!(
+                                "{what}, {} by {} pixels (drawn at {} by {}).",
+                                small.w, small.h, p.w, p.h
+                            ),
+                        }
+                    })
+                    .ok_or_else(|| {
+                        if render {
+                            "There is no render yet: open the Render View first (run_action \
+                             render.view)."
+                                .to_owned()
+                        } else {
+                            "The viewport has not been drawn yet.".to_owned()
+                        }
+                    });
+                let _ = call.reply.send(result);
             }
         }
 
@@ -902,6 +970,8 @@ impl App {
         if log::log_enabled!(log::Level::Trace) {
             log::trace!("repaint in {delay:?}: {:?}", self.egui_ctx.repaint_causes());
         }
+        let delay =
+            render_again.map_or(delay, |t| delay.min(std::time::Duration::from_secs_f64(t)));
         if self.settings.continuous_redraw || delay.is_zero() {
             window.request_redraw();
         } else if let Some(at) = web_time::Instant::now().checked_add(delay) {

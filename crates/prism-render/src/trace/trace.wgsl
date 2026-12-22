@@ -39,6 +39,9 @@ struct Mat {
 const PI = 3.14159265;
 const FAR = 1e30;
 const BOUNCES = 8;
+// The sun is a little warm, to balance the blue sky: a white face in both
+// looks white.
+const SUN_COLOUR = vec3f(1.1, 1.0, 0.88);
 // See-through faces a path may pass besides its bounces.
 const PASSES = 24;
 // The brightest a bounced sample may be: a rare bright path would leave a
@@ -383,7 +386,7 @@ fn path(o0: vec3f, d0: vec3f) -> vec3f {
                 * vec3f(sqrt(r.x) * u.spread * vec2f(cos(a), sin(a)), 1.0));
             let f = reflect_light(k, v, sun * axes);
             if f.w > 0.0 {
-                var got = carry * f.rgb * PI * u.sun_light;
+                var got = carry * f.rgb * PI * u.sun_light * SUN_COLOUR;
                 if !seen { got *= min(1.0, CLAMP / max(brightness(got), 1e-6)); }
                 // The ground hides the sun from what is under it.
                 if !(u.ground == 1u && start.z < u.ground_z && sun.z > 0.0) {

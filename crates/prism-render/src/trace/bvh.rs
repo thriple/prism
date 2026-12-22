@@ -141,7 +141,11 @@ fn sah(order: &mut [u32], boxes: &[Bounds], mid: &[Vec3], centres: &Bounds) -> O
         for k in (1..BINS).rev() {
             right.add(&bins[k].0);
             n += bins[k].1;
-            after[k] = if n == 0 { f32::MAX } else { right.area() * n as f32 };
+            after[k] = if n == 0 {
+                f32::MAX
+            } else {
+                right.area() * n as f32
+            };
         }
         let (mut left, mut n) = (Bounds::NONE, 0);
         for k in 1..BINS {

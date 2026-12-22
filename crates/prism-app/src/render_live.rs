@@ -1,0 +1,255 @@
+//! The Render View's work on the GPU (brief 69): loads the scene into the
+//! path tracer when an edit is done, traces a frame's worth at a time, and
+//! reads the picture back to save it. Made when the window opens, dropped
+//! when it closes.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::mpsc::Receiver;
+
+use prism_render::trace::{Raw, SAMPLES, Surface, TraceScene, Tracer};
+use web_time::Instant;
+
+use crate::mcp::image::Rgba;
+
+/// How long the model must be still before it is loaded again (seconds):
+/// a drag changes it every frame.
+const SETTLE: f64 = 0.15;
+
+/// What the scene was made from: tab, model version, and the colours of
+/// Default faces.
+pub type SceneKey = (usize, u64, [prism_view::style::Rgba; 2]);
+
+/// What to render this frame.
+pub struct Job<'a> {
+    /// The picture's size in pixels.
+    pub size: [u32; 2],
+    pub key: SceneKey,
+    pub scene: &'a prism_render::Scene,
+    pub style: &'a prism_render::Style,
+    pub camera: prism_render::Camera,
+    pub lens: prism_render::camera::Lens,
+    pub surface: &'a dyn Fn(prism_topo::MaterialId) -> Option<Surface>,
+    pub paused: bool,
+    /// Read the picture back.
+    pub save: bool,
+}
+
+/// How it stands after a frame.
+#[derive(Default)]
+pub struct Progress {
+    pub texture: Option<egui::TextureId>,
+    pub samples: u32,
+    /// Draw another frame soon: `Some(0.0)` for at once.
+    pub again: Option<f64>,
+    /// Why there is no picture.
+    pub problem: Option<String>,
+    /// The picture asked for with `save`, a few frames later.
+    pub saved: Option<Rgba>,
+}
+
+struct Reading {
+    buffer: wgpu::Buffer,
+    /// 0 waiting, 1 done, 2 failed.
+    state: Arc<AtomicU8>,
+    size: [u32; 2],
+    row: u32,
+}
+
+#[derive(Default)]
+pub struct Live {
+    tracer: Option<Tracer>,
+    texture: Option<egui::TextureId>,
+    /// The scene loaded or being built.
+    loaded: Option<SceneKey>,
+    /// The last one seen, and since when.
+    seen: Option<(SceneKey, Instant)>,
+    building: Option<Receiver<TraceScene>>,
+    problem: Option<String>,
+    /// When the last frame traced, if it did.
+    last: Option<Instant>,
+    reading: Option<Reading>,
+}
+
+impl Live {
+    pub fn frame(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        egui: &mut egui_wgpu::Renderer,
+        ctx: &egui::Context,
+        job: &Job,
+    ) -> Progress {
+        if !Tracer::supported(&device.limits()) {
+            return Progress {
+                problem: Some(
+                    "This GPU or browser cannot render: it has no compute shaders (WebGPU).".into(),
+                ),
+                ..Default::default()
+            };
+        }
+        let now = Instant::now();
+        let mut again: Option<f64> = None;
+        let mut sooner = |t: f64| again = Some(again.map_or(t, |a| a.min(t)));
+        // A changed model is loaded once it has been still a moment; the
+        // first at once.
+        if self.seen.as_ref().is_none_or(|(k, _)| *k != job.key) {
+            self.seen = Some((job.key, now));
+        }
+        if self.loaded != Some(job.key) && self.building.is_none() {
+            let still = self
+                .seen
+                .as_ref()
+                .map_or(0.0, |(_, t)| now.duration_since(*t).as_secs_f64());
+            if self.loaded.is_none() || still >= SETTLE {
+                self.loaded = Some(job.key);
+                self.building = Some(build(Raw::of(job.scene, job.style, job.surface), ctx));
+            } else {
+                sooner(SETTLE - still);
+            }
+        }
+        let tracer = self.tracer.get_or_insert_with(|| Tracer::new(device));
+        if let Some(s) = self.building.as_ref().and_then(|r| r.try_recv().ok()) {
+            self.building = None;
+            self.problem = tracer.set_scene(device, &s).err();
+            sooner(0.0);
+        }
+        if tracer.aim(device, job.size, &job.camera, job.lens, job.style)
+            && let Some(t) = tracer.texture()
+        {
+            let view = t.create_view(&Default::default());
+            let filter = wgpu::FilterMode::Linear;
+            match self.texture {
+                Some(id) => egui.update_egui_texture_from_wgpu_texture(device, &view, filter, id),
+                None => {
+                    self.texture = Some(egui.register_native_texture(device, &view, filter));
+                }
+            }
+        }
+        if let Some(last) = self.last.take() {
+            tracer.pace(now.duration_since(last).as_secs_f64());
+        }
+        let mut enc = device.create_command_encoder(&Default::default());
+        // One sample at least, so a pause still shows where you look.
+        let most = if job.paused { 1 } else { SAMPLES };
+        if tracer.step(queue, &mut enc, most) {
+            self.last = Some(now);
+            sooner(0.0);
+        }
+        if job.save
+            && self.reading.is_none()
+            && tracer.loaded()
+            && let Some(t) = tracer.texture()
+        {
+            self.reading = Some(start_read(device, &mut enc, t));
+        }
+        queue.submit([enc.finish()]);
+        let mut saved = None;
+        if let Some(r) = &self.reading {
+            let first = r.state.load(Ordering::Acquire) == NOT_ASKED;
+            if first {
+                r.state.store(WAITING, Ordering::Release);
+                let state = r.state.clone();
+                r.buffer
+                    .slice(..)
+                    .map_async(wgpu::MapMode::Read, move |res| {
+                        state.store(if res.is_ok() { DONE } else { FAILED }, Ordering::Release);
+                    });
+            }
+            let _ = device.poll(wgpu::PollType::Poll);
+            match r.state.load(Ordering::Acquire) {
+                DONE => {
+                    saved = finish_read(r);
+                    self.reading = None;
+                }
+                FAILED => self.reading = None,
+                _ => sooner(0.0),
+            }
+        }
+        Progress {
+            texture: self.texture.filter(|_| tracer.loaded()),
+            samples: tracer.samples(),
+            again,
+            problem: self.problem.clone(),
+            saved,
+        }
+    }
+
+    /// The picture, for the assistant.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn picture(&self) -> Option<&wgpu::Texture> {
+        self.tracer
+            .as_ref()
+            .filter(|t| t.loaded())
+            .and_then(|t| t.texture())
+    }
+
+    /// Give back what it holds in egui, before it is dropped.
+    pub fn close(self, egui: &mut egui_wgpu::Renderer) {
+        if let Some(id) = self.texture {
+            egui.free_texture(&id);
+        }
+    }
+}
+
+const WAITING: u8 = 0;
+const DONE: u8 = 1;
+const FAILED: u8 = 2;
+/// The copy is recorded but not yet sent to the GPU.
+const NOT_ASKED: u8 = 3;
+
+/// Build the triangle tree away from the interface, where there are
+/// threads.
+fn build(raw: Raw, ctx: &egui::Context) -> Receiver<TraceScene> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let ctx = ctx.clone();
+    let work = move || {
+        let _ = tx.send(raw.finish());
+        ctx.request_repaint();
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    std::thread::spawn(work);
+    #[cfg(target_arch = "wasm32")]
+    work();
+    rx
+}
+
+fn start_read(device: &wgpu::Device, enc: &mut wgpu::CommandEncoder, t: &wgpu::Texture) -> Reading {
+    let size = [t.width(), t.height()];
+    let row = (size[0] * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("render to save"),
+        size: u64::from(row) * u64::from(size[1]),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    enc.copy_texture_to_buffer(
+        t.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: None,
+            },
+        },
+        t.size(),
+    );
+    Reading {
+        buffer,
+        state: Arc::new(AtomicU8::new(NOT_ASKED)),
+        size,
+        row,
+    }
+}
+
+fn finish_read(r: &Reading) -> Option<Rgba> {
+    let data = r.buffer.slice(..).get_mapped_range().ok()?;
+    let [w, h] = r.size;
+    let mut px = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        let at = (y * r.row) as usize;
+        px.extend_from_slice(&data[at..at + (w * 4) as usize]);
+    }
+    Some(Rgba { w, h, px })
+}

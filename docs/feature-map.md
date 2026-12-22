@@ -49,7 +49,6 @@ Written 2026-11-16 (owner: "make sure every planned feature is assigned to the p
 | `render.materials` | Materials… | Rendering |
 | `render.lights` | Lights | Rendering |
 | `render.env` | Environment | Rendering |
-| `render.view` | Render View | Rendering |
 | `render.queue` | Render Queue | Rendering |
 | `render.blender` | Render in Blender | Rendering |
 | — | Mode switcher (Model, Materials, Render, Animate, Simulate, Project) | Modes & Scenes |

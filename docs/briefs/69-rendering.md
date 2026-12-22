@@ -1,6 +1,6 @@
 # Brief 69: Rendering
 
-Status: **started** (2026-12-22). Owner (2026-12-22): "We'll move onto Rendering after those", then "Start Rendering".
+Status: **started** (part 1 built 2026-12-22; NOTES). Owner (2026-12-22): "We'll move onto Rendering after those", then "Start Rendering".
 
 Read `CLAUDE.md`, PLAN 1.16, 4 (materials, GPU compute), 4.1 and 6.0a, and `docs/research/risks.md` items 1 and 3 first.
 

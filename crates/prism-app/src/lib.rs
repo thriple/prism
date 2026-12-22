@@ -23,6 +23,7 @@ mod overlay;
 pub mod platform;
 pub mod prefs;
 mod recovery;
+mod render_live;
 pub mod settings;
 mod storage;
 mod tabs;

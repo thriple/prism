@@ -167,12 +167,8 @@ impl Raw {
                         (px, w, h) = halved(&px, w, h);
                     }
                     let at = out.texels.len() as u32;
-                    out.texels.extend(
-                        px.as_chunks::<4>()
-                            .0
-                            .iter()
-                            .map(|p| u32::from_le_bytes(*p)),
-                    );
+                    out.texels
+                        .extend(px.as_chunks::<4>().0.iter().map(|p| u32::from_le_bytes(*p)));
                     (at, w as u32, h as u32)
                 });
                 (m.texels, m.width, m.height) = (at, w, h);

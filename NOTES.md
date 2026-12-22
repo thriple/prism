@@ -75,7 +75,7 @@ Things noticed while building that are outside the current chunk, defaults that 
 
 ## For the next Claude Code session (written 2026-11-05)
 
-**Next chunk (2026-12-22):** Rendering (owner). It has no brief yet: write one first, and say in it how Render View opens without the mode switcher (Modes & Scenes comes later). Cage & Subdivision parts 3 to 7 are paused.
+**Now (2026-12-22):** Rendering, brief 69. Part 1 is built; part 2 (Materials) is next: write its section in the brief first. Cage & Subdivision parts 3 to 7 are paused.
 
 **Start here (updated 2026-12-02):** read `docs/HANDOFF.md`, its first section: where the project is, what comes next, and how the owner works.
 
@@ -6131,3 +6131,20 @@ All 7 parts are built.
 **Not checked:** the Mac menu bar on a real Mac; press timing on Windows, a Mac and the web; Scale's slope guide through a whole session (only its sums are tested).
 
 **Left over:** Quit in the Mac's menu closes Prism without asking about unsaved changes, as winit's own menu did before; closing the window does ask.
+
+## Rendering part 1: Render View and the path tracer (brief 69, 2026-12-22)
+
+- **The tracer** is `prism-render/src/trace/`: `scene.rs` turns the viewport's `Scene` into flat arrays (f32 about the model's middle), `bvh.rs` builds the triangle tree on the CPU, `trace.wgsl` follows the light, `mod.rs` drives it. A picture starts again when anything in its uniforms changes.
+- **The app side:** `render_live.rs` (loads the model 0.15 s after the last edit, on a thread except on the web; reads the picture back to save it) and `chrome/render_view.rs` (the window). `Gpu` makes the tracer when the window opens and drops it when it closes.
+- **GPU limits:** the device now asks for compute where the GPU has it. WebGL2 has none, so there the window says so.
+- **MCP:** `screenshot` with `render: true`.
+
+**Checked:** in the running app on Linux (software GPU): the cube, the owner's tread model, moving, resizing, orbiting, deleting, Pause and closing (no CPU used when paused or closed). Chrome's WebGPU compiles the shader. Tests: light is neither made nor lost, near the axes and 4 km away; the shadow's side; repeatable to the last bit; images the right way round.
+
+**Not checked:** a real GPU's speed, the web build's window in a browser, and the file dialog of Save Image (this container has none).
+
+**Left over:**
+- With the default light (sun off) the render's shadow falls away from the shading light, while the viewport's ground shadow uses a direction of its own, so the two differ. With the sun on they agree.
+- Glass is see-through without bending light (part 2). The sun's disc does not show in mirrors (part 3).
+- Wheels drawn as their game version show as modelled.
+- The picture is the window's size; a chosen size is part 5.

@@ -21,6 +21,8 @@ pub struct Gpu {
     /// The viewport's picture, as egui knows it.
     viewport_texture: Option<egui::TextureId>,
     thumbs: Thumbs,
+    /// The Render View's path tracer, while it is open (brief 69).
+    live: Option<crate::render_live::Live>,
 }
 
 /// The Components window's pictures (brief 57 part 1): each component
@@ -92,8 +94,7 @@ impl Gpu {
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("prism device"),
-                required_limits: wgpu::Limits::downlevel_webgl2_defaults()
-                    .using_resolution(adapter.limits()),
+                required_limits: limits(&adapter.limits()),
                 ..Default::default()
             })
             .await
@@ -128,6 +129,7 @@ impl Gpu {
             viewport,
             viewport_texture: None,
             thumbs: Thumbs::default(),
+            live: None,
         }
     }
 
@@ -329,12 +331,21 @@ impl Gpu {
         self.surface.configure(&self.device, &self.config);
     }
 
-    /// The viewport's picture for egui to show (after the first frame).
     /// The viewport's last picture, read back from the GPU (the MCP
     /// server's screenshot). Waits for the GPU, so native only.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn read_viewport(&self) -> Option<crate::mcp::image::Rgba> {
-        let tex = self.viewport.color_texture()?;
+        self.read(self.viewport.color_texture()?)
+    }
+
+    /// The Render View's picture so far, the same way.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn read_render(&self) -> Option<crate::mcp::image::Rgba> {
+        self.read(self.live.as_ref()?.picture()?)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn read(&self, tex: &wgpu::Texture) -> Option<crate::mcp::image::Rgba> {
         let (w, h) = (tex.width(), tex.height());
         let row = (w * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
             * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
@@ -378,6 +389,25 @@ impl Gpu {
         Some(crate::mcp::image::Rgba { w, h, px })
     }
 
+    /// Trace one frame's worth of the Render View.
+    pub fn trace(
+        &mut self,
+        ctx: &egui::Context,
+        job: &crate::render_live::Job,
+    ) -> crate::render_live::Progress {
+        self.live
+            .get_or_insert_default()
+            .frame(&self.device, &self.queue, &mut self.egui, ctx, job)
+    }
+
+    /// The Render View closed: free what it held.
+    pub fn end_trace(&mut self) {
+        if let Some(l) = self.live.take() {
+            l.close(&mut self.egui);
+        }
+    }
+
+    /// The viewport's picture for egui to show (after the first frame).
     pub fn viewport_texture(&self) -> Option<egui::TextureId> {
         self.viewport_texture
     }
@@ -509,6 +539,30 @@ impl Gpu {
         buffers.push(encoder.finish());
         self.queue.submit(buffers);
         self.queue.present(frame);
+    }
+}
+
+/// The least the viewport needs, and what the path tracer needs where the
+/// adapter has it (WebGL2 does not).
+fn limits(has: &wgpu::Limits) -> wgpu::Limits {
+    let base = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(has.clone());
+    if !prism_render::trace::Tracer::supported(has) {
+        return base;
+    }
+    wgpu::Limits {
+        max_storage_buffers_per_shader_stage: has.max_storage_buffers_per_shader_stage,
+        max_storage_textures_per_shader_stage: has.max_storage_textures_per_shader_stage,
+        max_storage_buffer_binding_size: has.max_storage_buffer_binding_size,
+        max_buffer_size: has.max_buffer_size,
+        max_dynamic_uniform_buffers_per_pipeline_layout: has
+            .max_dynamic_uniform_buffers_per_pipeline_layout,
+        max_compute_workgroup_storage_size: has.max_compute_workgroup_storage_size,
+        max_compute_invocations_per_workgroup: has.max_compute_invocations_per_workgroup,
+        max_compute_workgroup_size_x: has.max_compute_workgroup_size_x,
+        max_compute_workgroup_size_y: has.max_compute_workgroup_size_y,
+        max_compute_workgroup_size_z: has.max_compute_workgroup_size_z,
+        max_compute_workgroups_per_dimension: has.max_compute_workgroups_per_dimension,
+        ..base
     }
 }
 

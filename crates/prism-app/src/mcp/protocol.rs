@@ -405,8 +405,13 @@ pub fn tools() -> Value {
         {
             "name": "screenshot",
             "title": "Screenshot",
-            "description": "A picture of the viewport as it is after the latest change (PNG, at most 1024 pixels wide).",
-            "inputSchema": none,
+            "description": "A picture of the viewport as it is after the latest change (PNG, at most 1024 pixels wide). With render true: the path-traced picture in the Render View so far (open it first with run_action render.view, and give it a few seconds to sharpen).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "render": {"type": "boolean", "description": "The Render View's picture instead of the viewport's."}
+                },
+            },
         },
         {
             "name": "replay_session",
