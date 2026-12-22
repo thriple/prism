@@ -115,7 +115,7 @@ pub struct Context {
 }
 
 /// Actions Rust runs in this chunk (opens a window, toggles a panel).
-const COMMANDS: [&str; 39] = [
+const COMMANDS: [&str; 40] = [
     // The Soften Edges window (Drawing & Edit Polish part 3).
     "win.soften",
     // The Tolerance window (Fit & Mechanisms part 4).
@@ -135,6 +135,7 @@ const COMMANDS: [&str; 39] = [
     "win.prefs",
     "help.about",
     "help.hints",
+    "help.feel",
     // MCP Server (brief 21).
     "help.mcp",
     // Updates (brief 20).
@@ -327,7 +328,6 @@ fn run_of(id: &str, proto_run: &str) -> Run {
     } else if EVENTS.contains(&proto_run) {
         Run::Event
     } else {
-        // Includes the prototype's own Feel Panel.
         Run::NotBuilt
     }
 }

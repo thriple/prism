@@ -59,8 +59,7 @@ Written 2026-11-16 (owner: "make sure every planned feature is assigned to the p
 | `script.console` | Script Console | Scripting |
 | `script.run` | Run Script… | Scripting |
 | `script.docs` | Scripting Reference | Scripting |
-| `help.feel` | Feel Panel | Input & Feel |
-| `help.pen` | Pen and tablet input | Input & Feel |
+| `help.pen` | Pen and tablet input | Input & Feel 2 |
 
 ## B. Planned in PLAN section 1, with no entry in the window
 
@@ -77,7 +76,8 @@ Written 2026-11-16 (owner: "make sure every planned feature is assigned to the p
 | Glue to and Cut opening for components, with the glue sign and toggle; a components library browser (1.2) | Groups & Components 2 |
 | USD / USDZ and FBX; mesh export controls (chord and angle tolerance, edge length) with a preview and triangle count (1.3) | More Formats |
 | Text, left over after part 3 (three bundled fonts, shaping, outline / face / solid as a group): exact glyph curves (they are short straight pieces now), text along a path, bold and italic, alignment, a font list beyond the three (the owner chose three bundled fonts, no system fonts, 2026-11-18), editable text (it is baked into a group when set down), text on curved faces, screen labels (1.4) | Annotation & Sections |
-| Keymap presets for Blender and Fusion (1.5a); the Mouse and navigation tab and a printable cheat sheet (1.12) | Input & Feel |
+| Keymap presets for Blender and Fusion (1.5a); a printable cheat sheet (1.12) | Input & Feel 2 |
+| The Mouse and navigation settings (1.12) | Input & Feel |
 | The Mac system menu bar, and a key to open the menu bar (Alt or F10) (1.6) | Input & Feel |
 
 ## C. Leftovers in NOTES (from each chunk's "Left over" list)
@@ -124,7 +124,8 @@ Done since and left out: the camera items (Everyday Commands), Intersect within 
 | Exact curves recovered from meshes; joining imports to geometry; a progress bar; exports that keep holes (Files & Formats 2) | More Formats |
 | Section planes, left over: corners and edges on the cut-away side still snap (only crossing guides are dropped); a smooth cap for cut curved faces; caps in the ground shadow (Annotation & Sections 1) | Annotation & Sections |
 | Construction planes, left over after the gap pass: a grid drawn on the plane, naming planes in a list window, inference snapping to the plane's own origin, a plane square to an edge (1.4); the model's axes: typed values, the camera's up following tilted axes | Annotation & Sections |
-| Walk collision (Everyday Commands 2); double-clicks timed by frame on a slow renderer (Viewport) | Input & Feel |
+| Walk collision (Everyday Commands 2) | Input & Feel 2 |
+| Double-clicks timed by frame on a slow renderer (Viewport) | Input & Feel |
 | The hint panel's pictures (Everyday Commands 3) | Input & Feel |
 | The Windows installer and file-type registration; the Mac Apple event handler; a thumbnail in the file; recent files on the web (Files & Formats 1, 3) | Packaging & App Polish |
 | Dragging tabs to reorder, more than one window, the system clipboard and dragging between windows (Files & Formats 3, Everyday Commands 1) | Packaging & App Polish |

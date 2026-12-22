@@ -18,7 +18,7 @@ fn heading(ui: &mut egui::Ui, t: &str) {
     );
 }
 
-fn note(ui: &mut egui::Ui, t: &str) {
+pub(super) fn note(ui: &mut egui::Ui, t: &str) {
     ui.add(egui::Label::new(RichText::new(t).font(theme::small()).color(color::MUTED)).wrap());
 }
 
@@ -69,6 +69,19 @@ fn slider(ui: &mut egui::Ui, v: &mut f64, (lo, hi): (f64, f64), k: f64, label: &
         };
         ui.label(RichText::new(text).font(theme::mono()).color(color::MUTED));
     });
+}
+
+/// The inference engine's sliders (here and in the Feel Panel).
+pub(super) fn feel_sliders(ui: &mut egui::Ui, p: &mut Prefs) {
+    let i = &mut p.inference;
+    slider(ui, &mut i.aperture, APERTURE, 1.0, "Pick aperture", "x");
+    slider(ui, &mut i.release, RELEASE, 1.0, "Snap release", "x");
+    slider(ui, &mut i.wake, WAKE, 1000.0, "Hover wake", " ms");
+    note(
+        ui,
+        "Aperture: how near the cursor must come to snap. Release: how far it \
+         can leave before the snap lets go. Wake: how long a hover wakes a point.",
+    );
 }
 
 /// The folders the Components window's Library reads: the user's own, then
@@ -174,15 +187,7 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
                     );
 
                     heading(ui, "Inference");
-                    let i = &mut p.inference;
-                    slider(ui, &mut i.aperture, APERTURE, 1.0, "Pick aperture", "x");
-                    slider(ui, &mut i.release, RELEASE, 1.0, "Snap release", "x");
-                    slider(ui, &mut i.wake, WAKE, 1000.0, "Hover wake", " ms");
-                    note(
-                        ui,
-                        "Aperture: how near the cursor must come to snap. Release: how far it \
-                 can leave before the snap lets go. Wake: how long a hover wakes a point.",
-                    );
+                    feel_sliders(ui, &mut p);
                     if ui.add(SoftButton::new("Reset Inference").small()).clicked() {
                         p.inference = prism_infer::Settings::default();
                     }

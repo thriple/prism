@@ -7,6 +7,7 @@ mod components;
 mod deforming;
 mod drafting;
 mod fillet;
+mod feel;
 mod hints;
 mod holing;
 mod inspector;
@@ -615,6 +616,10 @@ impl Chrome {
                     "win.prefs" => self.prefs_open = true,
                     "help.about" => self.about_open = true,
                     "help.hints" => self.panels.hints = true,
+                    "help.feel" => {
+                        self.panels.feel = true;
+                        self.panels.folded.remove(feel::TITLE);
+                    }
                     "view.smart" => {
                         let mut p = self.prefs;
                         p.smart_guides = !p.smart_guides;
@@ -960,6 +965,22 @@ mod tests {
         // The hint panel docks in the side column, like the Outliner.
         c.run("help.hints", Source::Menu);
         assert!(c.panels.hints && c.side_open() && !c.ui_open());
+    }
+
+    /// The Feel Panel docks at the side, and shows the preferences' values.
+    #[test]
+    fn the_feel_panel_opens_and_resets() {
+        let mut c = chrome();
+        assert!(c.enabled("help.feel"));
+        c.run("help.feel", Source::Menu);
+        assert!(c.panels.feel && c.side_open() && !c.ui_open());
+        let mut p = c.prefs;
+        p.inference.aperture = 2.0;
+        p.ease_zoom = false;
+        p.smart_guides = false;
+        p.reset_feel();
+        assert_eq!(p.inference, prism_infer::Settings::default());
+        assert!(p.ease_zoom && !p.smart_guides, "only the feel");
     }
 
     #[test]

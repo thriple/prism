@@ -32,6 +32,8 @@ pub struct Prefs {
     /// finishes.
     pub effects: bool,
     pub effects_length: f64,
+    /// The view glides after a wheel step (the Feel Panel).
+    pub ease_zoom: bool,
 }
 
 impl Default for Prefs {
@@ -43,6 +45,7 @@ impl Default for Prefs {
             smart_budget_ms: prism_tools::session::SMART_BUDGET_MS,
             effects: true,
             effects_length: prism_view::effects::DURATION,
+            ease_zoom: true,
         }
     }
 }
@@ -81,6 +84,12 @@ impl Prefs {
             prism_view::effects::DURATION,
         );
         self.units.decimals = self.units.decimals.min(prism_math::units::MAX_DECIMALS);
+    }
+
+    /// The Feel Panel's Reset.
+    pub fn reset_feel(&mut self) {
+        self.inference = Settings::default();
+        self.ease_zoom = true;
     }
 
     /// Preferences > Reset Units: new documents start in metres again,

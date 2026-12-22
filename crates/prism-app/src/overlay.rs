@@ -128,7 +128,7 @@ fn debug_panel(ui: &mut egui::Ui, info: &DebugInfo<'_>, viewport: &mut Viewport)
     }
 }
 
-/// The viewport's tuning (the prototype's Feel Panel sliders) and counts.
+/// The viewport's tuning and counts.
 fn viewport_controls(ui: &mut egui::Ui, v: &mut Viewport) {
     let s = &mut v.session;
     let m = s.model();
@@ -152,13 +152,12 @@ fn viewport_controls(ui: &mut egui::Ui, v: &mut Viewport) {
     mono(
         ui,
         format!(
-            "aperture {:.2}x   release {:.2}x   wake {:.0} ms   (Window > Preferences)",
+            "aperture {:.2}x   release {:.2}x   wake {:.0} ms   (Help > Developer > Feel Panel)",
             s.settings.aperture,
             s.settings.release,
             s.settings.wake * 1000.0
         ),
     );
-    ui.add(SoftToggle::new(&mut s.ease, "Ease zoom"));
 }
 
 fn demo_panel(ui: &mut egui::Ui, settings: &mut Settings, demo: &mut Demo) {

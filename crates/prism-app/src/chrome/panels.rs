@@ -181,6 +181,8 @@ pub struct Panels {
     pub features_open: std::collections::BTreeSet<Vec<InstanceId>>,
     /// Help > Tool Hint Panel.
     pub hints: bool,
+    /// Help > Developer > Feel Panel.
+    pub feel: bool,
     pub info: bool,
     /// The Inspector window, the field being typed in, and why the last
     /// edit was refused.
@@ -291,6 +293,7 @@ impl Panels {
         self.timelapse
             || self.outliner
             || self.hints
+            || self.feel
             || self.info
             || self.inspector
             || self.tags
@@ -319,6 +322,7 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
         .map(|(k, t)| (k.clone(), t.id()))
         .collect();
     let mut p = chrome.panels.clone();
+    let mut prefs = chrome.prefs;
     let mut ops = Vec::new();
     egui::Area::new(egui::Id::unique("side-column"))
         .order(egui::Order::Middle)
@@ -369,6 +373,7 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
                     super::softening::card(ui, &mut p, &data, &mut ops);
                     super::placing::distribute_card(ui, &mut p, &data, &mut ops);
                     super::hints::card(chrome, ui, &mut p);
+                    super::feel::card(ui, &mut p, &mut prefs);
                     super::inspector::card(ui, &mut p, &data, &mut ops);
                     info(ui, &mut p, &data, &mut ops);
                     super::materials::card(ui, &mut p, &data, &image_pictures, &mut ops);
@@ -383,6 +388,7 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
                 });
         });
     chrome.panels = p;
+    super::prefs::set(chrome, prefs);
     chrome.panel_ops.extend(ops);
 }
 
