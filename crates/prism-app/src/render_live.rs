@@ -184,6 +184,15 @@ impl Live {
                 ..Default::default()
             };
         }
+        if Tracer::stand_in(&device.adapter_info()) {
+            return Progress {
+                problem: Some(
+                    "Rendering needs the graphics card's driver, and Windows is running without it."
+                        .into(),
+                ),
+                ..Default::default()
+            };
+        }
         let now = Instant::now();
         let mut again: Option<f64> = None;
         let mut sooner = |t: f64| again = Some(again.map_or(t, |a| a.min(t)));

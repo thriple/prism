@@ -6175,14 +6175,15 @@ All 7 parts are built.
 - **The document** (`prism-doc/src/light.rs`): `Light` (Point, Spot, Area; a place and a target) and `Environment` (sky image, turn, how bright the sky and sun are), in the assembly beside section planes. `AddLight`, `EditLight`, `DeleteLight`, `SetEnvironment`. Defaults used: DECISIONS #70.
 - **Sky images** (`image.rs`, `Image::read_sky`): HDR, EXR, PNG or JPEG, kept as loaded, drawn at up to 2048 pixels wide. `level` scales any of them so 1 lights a flat white face to white. New image features `hdr` and `exr` (DEPENDENCIES).
 - **The tracer:** `trace/light.rs` packs the lamps and the sky with its table for aiming; both are aimed at and weighed against meeting them by chance. As light, the sky image is read pixel by pixel, just as it is aimed at; only the eye sees it smoothed. The tracer now needs 8 storage buffers (WebGPU's default).
-- **Shadow rays share one loop** in `path` (`trace.wgsl`). Shader compilers copy the tree walk to every place it is called from; with a call per kind of light the tracer tests took over 5 minutes on Windows' CI machine and then crashed. Keep it to one call.
+- **Shadow rays share one place** in `path` (`trace.wgsl`). Shader compilers copy the tree walk to every place it is called from. Keep it to one call.
+- **Windows without a graphics driver:** there wgpu uses Windows' software driver, with FXC, the old shader compiler Windows comes with. The tracer then worked for 36 s (187 s with five calls) and gave black pictures. With DXC, the newer compiler, the picture is the same as on Linux. So the Render View says it cannot run there (`Tracer::stand_in`), and CI tests the tracer on Windows with DXC, in a step of its own. Cards with Vulkan do not come this way. wgpu uses DXC by itself when `dxcompiler.dll` lies beside the program; shipping it (14 MB, NCSA licence, not on our list) is for the owner to decide.
 - **The session** (`session/lights.rs`): the three tools, dragging in Select, outlines, the window's requests. A slider's drag is one undo step (`light_slide`). A change to a lamp does not build the model again.
 - **The window:** `chrome/lights.rs`. **MCP:** `list_lights`, `add_light`, `edit_light`, `set_environment`.
 - **The file:** `lights.json`, and HDR or EXR images as entries of kind "sky". No new schema: an older Prism opens the file and drops them on saving.
 
 **Checked:** in the running app on Linux (software GPU): the menu, placing a spot, the sliders, dragging a lamp, its right-click menu, Ctrl+Z. Chrome's WebGPU compiles the shader. Tests: each kind of lamp against the sum, with a shadow; a lamp in a mirror; an even image against an even sky; a bright spot in the image, its shadow's side and its turn; the tools, dragging, Esc and undo; the file.
 
-**Not checked:** a real GPU, the window in a browser, choosing a sky image in the file dialog (this container has none), and an HDR from a real camera (the tests make their own).
+**Not checked:** a real GPU (above all a Windows one without Vulkan, which would use FXC), the window in a browser, choosing a sky image in the file dialog (this container has none), and an HDR from a real camera (the tests make their own).
 
 **Left over:**
 - Lamp light bent by glass or thrown by metal onto other things comes out as a few specks, until the denoiser (part 4).

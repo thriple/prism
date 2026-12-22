@@ -24,6 +24,11 @@ fn gpu() -> Option<Gpu> {
             .request_adapter(&wgpu::RequestAdapterOptions::default())
             .await
             .ok()?;
+        // CI runs these there in a step of their own, with DXC.
+        if Tracer::stand_in(&adapter.get_info()) && std::env::var_os("PRISM_REQUIRE_GPU").is_none()
+        {
+            return None;
+        }
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),

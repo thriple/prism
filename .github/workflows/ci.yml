@@ -76,6 +76,18 @@ jobs:
       # release profile's whole-program optimisation; and on Windows the
       # screenshot tests crashed in the graphics driver.
       - run: cargo test --workspace
+      # The path tracer on Windows' software driver works only with the newer
+      # shader compiler, DXC, from the Windows SDK (NOTES, Rendering part 3).
+      # The step above leaves these tests out; here they must run.
+      - name: Path tracer tests (Windows, DXC)
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          PRISM_REQUIRE_GPU: "1"
+          WGPU_DX12_COMPILER: dxc
+        run: |
+          sdk=$(ls -d "/c/Program Files (x86)/Windows Kits/10/bin/"10.*/x64 | tail -1)
+          PATH="$sdk:$PATH" cargo test -p prism-render --test trace
 
   web:
     name: Web build

@@ -157,11 +157,8 @@ fn walk(o: vec3f, d: vec3f, most: f32, shadow: bool) -> Hit {
                 if shadow {
                     got_by *= lets_by(h, d);
                     if all(got_by < vec3f(0.001)) {
-                        // Stopped. No return from in here: Windows'
-                        // compiler is weak at those.
                         got_by = vec3f(0.0);
-                        top = 0;
-                        break;
+                        return best;
                     }
                 } else {
                     best = h;

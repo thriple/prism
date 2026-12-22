@@ -115,6 +115,13 @@ impl Tracer {
             && limits.max_compute_invocations_per_workgroup >= 64
     }
 
+    /// Windows' stand-in for a graphics driver. With the shader compiler
+    /// that comes with Windows it works for minutes and then shows black;
+    /// with the newer one (DXC, as in CI) it is fine.
+    pub fn stand_in(gpu: &wgpu::AdapterInfo) -> bool {
+        gpu.backend == wgpu::Backend::Dx12 && gpu.device_type == wgpu::DeviceType::Cpu
+    }
+
     pub fn new(device: &wgpu::Device) -> Tracer {
         let module = device.create_shader_module(wgpu::include_wgsl!("trace.wgsl"));
         let entry = |binding: u32, ty: wgpu::BindingType| wgpu::BindGroupLayoutEntry {
