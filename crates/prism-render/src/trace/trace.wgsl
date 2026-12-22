@@ -157,8 +157,11 @@ fn walk(o: vec3f, d: vec3f, most: f32, shadow: bool) -> Hit {
                 if shadow {
                     got_by *= lets_by(h, d);
                     if all(got_by < vec3f(0.001)) {
+                        // Stopped. No return from in here: Windows'
+                        // compiler is weak at those.
                         got_by = vec3f(0.0);
-                        return best;
+                        top = 0;
+                        break;
                     }
                 } else {
                     best = h;
@@ -833,78 +836,75 @@ fn path(o0: vec3f, d0: vec3f) -> vec3f {
         let below = p - flat_n * nudge(p);
         start += flat_n * nudge(start);
 
-        // What is aimed at: its light, which way, and how far. Whether it
-        // gets here is asked in one place below: shader compilers copy the
-        // walk to every place it is called from, and Windows' own then
-        // takes minutes.
-        var rays: array<Ray, 4>;
-        var count = 0u;
-
-        // The sun.
-        if u.sun_light > 0.0 && !inside {
-            let r = rand2();
-            let a = 2.0 * PI * r.y;
-            let sun = normalize(frame(u.sun)
-                * vec3f(sqrt(r.x) * u.spread * vec2f(cos(a), sin(a)), 1.0));
-            let f = reflect_light(k, v, sun * axes);
-            // A bump may lean toward a sun that is behind the face.
-            if f.w > 0.0 && !(bumped && dot(sun, flat_n) <= 0.0) {
-                var got = carry * f.rgb * PI * u.sun_light * SUN_COLOUR;
-                if !seen { got = dim(got); }
-                // The ground hides the sun from what is under it.
-                if !(u.ground == 1u && start.z < u.ground_z && sun.z > 0.0) {
-                    rays[count] = Ray(got, FAR, sun);
-                    count++;
+        // What is aimed at, one kind after another. Whether its light gets
+        // here is asked in one place below: shader compilers copy the walk
+        // to every place it is called from, and Windows' own then takes
+        // minutes.
+        let kinds = select(select(3u, 4u, u.map_width > 0u), 0u, inside);
+        for (var what = 0u; what < kinds; what++) {
+            var ray = Ray(vec3f(0.0), 0.0, n);
+            // The sun.
+            if what == 0u && u.sun_light > 0.0 {
+                let r = rand2();
+                let a = 2.0 * PI * r.y;
+                let sun = normalize(frame(u.sun)
+                    * vec3f(sqrt(r.x) * u.spread * vec2f(cos(a), sin(a)), 1.0));
+                let f = reflect_light(k, v, sun * axes);
+                // A bump may lean toward a sun that is behind the face.
+                if f.w > 0.0 && !(bumped && dot(sun, flat_n) <= 0.0) {
+                    var got = carry * f.rgb * PI * u.sun_light * SUN_COLOUR;
+                    if !seen { got = dim(got); }
+                    // The ground hides the sun from what is under it.
+                    if !(u.ground == 1u && start.z < u.ground_z && sun.z > 0.0) {
+                        ray = Ray(got, FAR, sun);
+                    }
                 }
             }
-        }
 
-        // A glowing face.
-        if u.lamps > 0u && !inside {
-            let a = aim_at_lamp();
-            let to = a.at - start;
-            let far = length(to);
-            let l = to / max(far, 1e-20);
-            let facing = -dot(l, a.n);
-            let f = reflect_light(k, v, l * axes);
-            if f.w > 0.0 && facing > 0.0 && !(bumped && dot(l, flat_n) <= 0.0)
-                && !(u.ground == 1u && start.z >= u.ground_z && a.at.z < u.ground_z) {
-                let there = a.p * far * far / facing;
-                var got = carry * f.rgb * a.light * trust(there, f.w) / there;
-                if !seen { got = dim(got); }
-                rays[count] = Ray(got, far * 0.9999 - nudge(a.at), l);
-                count++;
+            // A glowing face.
+            if what == 1u && u.lamps > 0u {
+                let a = aim_at_lamp();
+                let to = a.at - start;
+                let far = length(to);
+                let l = to / max(far, 1e-20);
+                let facing = -dot(l, a.n);
+                let f = reflect_light(k, v, l * axes);
+                if f.w > 0.0 && facing > 0.0 && !(bumped && dot(l, flat_n) <= 0.0)
+                    && !(u.ground == 1u && start.z >= u.ground_z && a.at.z < u.ground_z) {
+                    let there = a.p * far * far / facing;
+                    var got = carry * f.rgb * a.light * trust(there, f.w) / there;
+                    if !seen { got = dim(got); }
+                    ray = Ray(got, far * 0.9999 - nudge(a.at), l);
+                }
             }
-        }
 
-        // A lamp.
-        if u.lights > 0u && !inside {
-            let a = aim_at_light(start);
-            let f = reflect_light(k, v, a.l * axes);
-            if a.p > 0.0 && f.w > 0.0 && !(bumped && dot(a.l, flat_n) <= 0.0)
-                && !(u.ground == 1u && start.z >= u.ground_z
-                    && start.z + a.l.z * a.far < u.ground_z) {
-                var got = carry * f.rgb * a.light * trust(a.p, f.w) / a.p;
-                if !seen { got = dim(got); }
-                rays[count] = Ray(got, a.far * 0.9999, a.l);
-                count++;
+            // A lamp.
+            if what == 2u && u.lights > 0u {
+                let a = aim_at_light(start);
+                let f = reflect_light(k, v, a.l * axes);
+                if a.p > 0.0 && f.w > 0.0 && !(bumped && dot(a.l, flat_n) <= 0.0)
+                    && !(u.ground == 1u && start.z >= u.ground_z
+                        && start.z + a.l.z * a.far < u.ground_z) {
+                    var got = carry * f.rgb * a.light * trust(a.p, f.w) / a.p;
+                    if !seen { got = dim(got); }
+                    ray = Ray(got, a.far * 0.9999, a.l);
+                }
             }
-        }
 
-        // The sky image.
-        if u.map_width > 0u && u.sky_light > 0.0 && !inside {
-            let l = aim_at_sky();
-            let p = sky_chance(l, start.z);
-            let f = reflect_light(k, v, l * axes);
-            if p > 0.0 && f.w > 0.0 && !(bumped && dot(l, flat_n) <= 0.0) {
-                var got = carry * f.rgb * sky_image(l) * u.sky_light * trust(p, f.w) / p;
-                if !seen { got = dim(got); }
-                rays[count] = Ray(got, FAR, l);
-                count++;
+            // The sky image.
+            if what == 3u && u.map_width > 0u && u.sky_light > 0.0 {
+                let l = aim_at_sky();
+                let p = sky_chance(l, start.z);
+                let f = reflect_light(k, v, l * axes);
+                if p > 0.0 && f.w > 0.0 && !(bumped && dot(l, flat_n) <= 0.0) {
+                    var got = carry * f.rgb * sky_image(l) * u.sky_light * trust(p, f.w) / p;
+                    if !seen { got = dim(got); }
+                    ray = Ray(got, FAR, l);
+                }
             }
-        }
-        for (var i = 0u; i < count; i++) {
-            light += rays[i].light * lit(start, rays[i].d, rays[i].far);
+            if ray.far > 0.0 {
+                light += ray.light * lit(start, ray.d, ray.far);
+            }
         }
 
         let way = choose(k, v);

@@ -1,0 +1,30 @@
+# Temporary: finds why the path tracer's tests fail on Windows. Goes away
+# with .github/trace-variants once they pass.
+name: Trace on Windows
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/trace-variants/**", ".github/workflows/trace-windows.yml"]
+jobs:
+  trace:
+    name: Trace ${{ matrix.v }}
+    strategy:
+      fail-fast: false
+      matrix:
+        v: [p3, p4, p5, p6]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cp .github/trace-variants/${{ matrix.v }}.wgsl crates/prism-render/src/trace/trace.wgsl
+      - run: cargo test -p prism-render --test trace --no-run
+      - run: |
+          for t in a_white_ball_vanishes_in_a_white_sky a_box_shades_the_ground a_bump_leans_the_face a_bright_spot_in_the_image_casts_a_shadow lamps_light_the_floor a_mirror_shows_a_lamp; do
+            s=$SECONDS
+            timeout 200 cargo test -q -p prism-render --test trace $t -- --nocapture --test-threads 1 2>&1 | grep -v "^$" | cut -c1-400 | head -30
+            echo "@@ $t took $((SECONDS - s)) s"
+          done
