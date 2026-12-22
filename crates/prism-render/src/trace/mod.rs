@@ -1,0 +1,439 @@
+//! The path tracer (brief 69): follows light through the scene the
+//! viewport shows, on the GPU's compute shaders. Each call adds samples to
+//! a picture that sharpens over time; the same scene, view and number of
+//! samples give the same picture.
+
+pub mod bvh;
+mod scene;
+
+pub use scene::{Raw, Surface, TraceScene};
+
+use glam::DVec3;
+use prism_view::Style;
+use prism_view::camera::{Camera, Lens, View};
+use wgpu::util::DeviceExt;
+
+/// Samples each pixel gets before the picture is done.
+pub const SAMPLES: u32 = 512;
+
+/// How much light a white face gets from an open sky, and from the sun
+/// square to it, at View Settings' usual light and shade.
+const SKY_LIGHT: f32 = 0.55;
+const SUN_LIGHT: f32 = 0.6;
+/// How soft the sun's shadows are: the spread of its disc (tangent). A
+/// little wider than the real sun's, which looks hard in a small scene.
+const SUN_SPREAD: f32 = 0.02;
+/// The ground melts into the backdrop by this many model sizes away.
+const GROUND_FADE: f32 = 16.0;
+
+/// Pixels traced in one frame: never fewer, so slow GPUs still get there.
+const LEAST_WORK: u32 = 1 << 15;
+/// The pieces of work one frame can hold.
+const SLOTS: u32 = 16;
+/// A uniform slot's size (WebGPU's alignment).
+const SLOT: u64 = 256;
+
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+struct Uniforms {
+    eye: [f32; 3],
+    foc: f32,
+    right: [f32; 3],
+    width: f32,
+    up: [f32; 3],
+    height: f32,
+    forward: [f32; 3],
+    parallel: f32,
+    sun: [f32; 3],
+    spread: f32,
+    sun_light: f32,
+    sky_light: f32,
+    ground_z: f32,
+    eps: f32,
+    sky_top: [f32; 4],
+    sky_horizon: [f32; 4],
+    ground_horizon: [f32; 4],
+    ground_bottom: [f32; 4],
+    row0: u32,
+    row1: u32,
+    sample: u32,
+    pad0: u32,
+    tris: u32,
+    ground: u32,
+    fade: f32,
+    pad1: u32,
+}
+
+struct Loaded {
+    group: wgpu::BindGroup,
+    origin: DVec3,
+    radius: f32,
+    tris: u32,
+}
+
+struct Target {
+    size: [u32; 2],
+    texture: wgpu::Texture,
+    group: wgpu::BindGroup,
+}
+
+pub struct Tracer {
+    trace: wgpu::ComputePipeline,
+    resolve: wgpu::ComputePipeline,
+    scene_layout: wgpu::BindGroupLayout,
+    target_layout: wgpu::BindGroupLayout,
+    uniforms: wgpu::Buffer,
+    scene: Option<Loaded>,
+    target: Option<Target>,
+    /// What the picture so far shows.
+    shot: Option<Uniforms>,
+    /// Whole samples done, and the rows of the next.
+    sample: u32,
+    row: u32,
+    /// Pixels to trace a frame.
+    work: u32,
+}
+
+impl Tracer {
+    /// Whether this GPU (or browser) can trace.
+    pub fn supported(limits: &wgpu::Limits) -> bool {
+        limits.max_storage_buffers_per_shader_stage >= 6
+            && limits.max_compute_invocations_per_workgroup >= 64
+    }
+
+    pub fn new(device: &wgpu::Device) -> Tracer {
+        let module = device.create_shader_module(wgpu::include_wgsl!("trace.wgsl"));
+        let entry = |binding: u32, ty: wgpu::BindingType| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty,
+            count: None,
+        };
+        let storage = |read_only: bool| wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        };
+        let uniform = wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: true,
+            min_binding_size: wgpu::BufferSize::new(size_of::<Uniforms>() as u64),
+        };
+        let mut entries = vec![entry(0, uniform)];
+        entries.extend((1..6).map(|b| entry(b, storage(true))));
+        let scene_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("trace scene"),
+            entries: &entries,
+        });
+        let target_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("trace picture"),
+            entries: &[
+                entry(0, storage(false)),
+                entry(
+                    1,
+                    wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    },
+                ),
+            ],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("trace"),
+            bind_group_layouts: &[Some(&scene_layout), Some(&target_layout)],
+            ..Default::default()
+        });
+        let pipeline = |name: &str| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(name),
+                layout: Some(&layout),
+                module: &module,
+                entry_point: Some(name),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        Tracer {
+            trace: pipeline("trace"),
+            resolve: pipeline("resolve"),
+            uniforms: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("trace uniforms"),
+                size: SLOT * u64::from(SLOTS),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            scene_layout,
+            target_layout,
+            scene: None,
+            target: None,
+            shot: None,
+            sample: 0,
+            row: 0,
+            work: LEAST_WORK * 8,
+        }
+    }
+
+    /// Load a scene; the picture starts again. Refused when this GPU
+    /// cannot hold it.
+    pub fn set_scene(&mut self, device: &wgpu::Device, s: &TraceScene) -> Result<(), String> {
+        let most = device
+            .limits()
+            .max_storage_buffer_binding_size
+            .min(device.limits().max_buffer_size);
+        // An empty buffer cannot be bound: a missing part is one blank.
+        let bytes: [&[u8]; 5] = [
+            bytemuck::cast_slice(&s.nodes),
+            bytemuck::cast_slice(&s.tris),
+            bytemuck::cast_slice(&s.shades),
+            bytemuck::cast_slice(&s.mats),
+            bytemuck::cast_slice(&s.texels),
+        ];
+        if bytes.iter().any(|b| b.len() as u64 > most) {
+            self.scene = None;
+            return Err("The model is too big for this GPU to render.".into());
+        }
+        let buffers = bytes.map(|b| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("trace scene"),
+                contents: if b.is_empty() { &[0; 96] } else { b },
+                usage: wgpu::BufferUsages::STORAGE,
+            })
+        });
+        let mut entries = vec![wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer: &self.uniforms,
+                offset: 0,
+                size: wgpu::BufferSize::new(size_of::<Uniforms>() as u64),
+            }),
+        }];
+        entries.extend(
+            buffers
+                .iter()
+                .enumerate()
+                .map(|(i, b)| wgpu::BindGroupEntry {
+                    binding: i as u32 + 1,
+                    resource: b.as_entire_binding(),
+                }),
+        );
+        self.scene = Some(Loaded {
+            group: device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("trace scene"),
+                layout: &self.scene_layout,
+                entries: &entries,
+            }),
+            origin: s.origin,
+            radius: s.radius,
+            tris: s.tris.len() as u32,
+        });
+        self.shot = None;
+        Ok(())
+    }
+
+    /// Point it: the picture starts again if anything it shows changed.
+    /// Returns whether [`Tracer::texture`] is a new one.
+    pub fn aim(
+        &mut self,
+        device: &wgpu::Device,
+        size: [u32; 2],
+        camera: &Camera,
+        lens: Lens,
+        style: &Style,
+    ) -> bool {
+        let size = size.map(|s| s.clamp(1, device.limits().max_texture_dimension_2d));
+        let fresh = self.target.as_ref().is_none_or(|t| t.size != size);
+        if fresh {
+            self.target = Some(self.make_target(device, size));
+            self.shot = None;
+        }
+        let Some(scene) = &self.scene else {
+            return fresh;
+        };
+        let shot = uniforms(scene, size, camera, lens, style);
+        if self.shot != Some(shot) {
+            self.shot = Some(shot);
+            self.sample = 0;
+            self.row = 0;
+        }
+        fresh
+    }
+
+    fn make_target(&self, device: &wgpu::Device, size: [u32; 2]) -> Target {
+        let [width, height] = size;
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("render"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let sums = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("trace sums"),
+            size: u64::from(width) * u64::from(height) * 16,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("trace picture"),
+            layout: &self.target_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: sums.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(
+                        &texture.create_view(&Default::default()),
+                    ),
+                },
+            ],
+        });
+        Target {
+            size,
+            texture,
+            group,
+        }
+    }
+
+    /// How long the last frame took (seconds) while tracing: the next one
+    /// does more or less work, to keep the interface quick.
+    pub fn pace(&mut self, dt: f64) {
+        let most = self
+            .target
+            .as_ref()
+            .map_or(LEAST_WORK, |t| (t.size[0] * t.size[1]).saturating_mul(8))
+            .max(LEAST_WORK);
+        if dt < 1.0 / 55.0 {
+            self.work += self.work / 4;
+        } else if dt > 1.0 / 40.0 {
+            self.work = self.work / 3 * 2;
+        }
+        self.work = self.work.clamp(LEAST_WORK, most);
+    }
+
+    /// Trace one frame's worth, up to `samples` in all. Returns whether
+    /// there is more to do.
+    pub fn step(
+        &mut self,
+        queue: &wgpu::Queue,
+        enc: &mut wgpu::CommandEncoder,
+        samples: u32,
+    ) -> bool {
+        let (Some(scene), Some(target), Some(shot)) = (&self.scene, &self.target, self.shot) else {
+            return false;
+        };
+        if self.sample >= samples {
+            return false;
+        }
+        let [w, h] = target.size;
+        let mut left = self.work;
+        let mut slots: Vec<u8> = Vec::new();
+        let mut rows = Vec::new();
+        while left > 0 && self.sample < samples && (rows.len() as u32) < SLOTS {
+            // Whole work groups of 8 rows.
+            let n = left.div_ceil(w).next_multiple_of(8).min(h - self.row);
+            let u = Uniforms {
+                row0: self.row,
+                row1: self.row + n,
+                sample: self.sample,
+                ..shot
+            };
+            slots.extend_from_slice(bytemuck::bytes_of(&u));
+            slots.resize((rows.len() + 1) * SLOT as usize, 0);
+            rows.push(n);
+            left = left.saturating_sub(n * w);
+            self.row += n;
+            if self.row >= h {
+                self.row = 0;
+                self.sample += 1;
+            }
+        }
+        queue.write_buffer(&self.uniforms, 0, &slots);
+        let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("trace"),
+            timestamp_writes: None,
+        });
+        pass.set_bind_group(1, &target.group, &[]);
+        pass.set_pipeline(&self.trace);
+        for (i, n) in rows.iter().enumerate() {
+            pass.set_bind_group(0, &scene.group, &[(i as u64 * SLOT) as u32]);
+            pass.dispatch_workgroups(w.div_ceil(8), n.div_ceil(8), 1);
+        }
+        pass.set_pipeline(&self.resolve);
+        pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
+        drop(pass);
+        self.sample < samples
+    }
+
+    /// The picture: see-through where nothing is traced yet.
+    pub fn texture(&self) -> Option<&wgpu::Texture> {
+        self.target.as_ref().map(|t| &t.texture)
+    }
+
+    /// Whole samples done.
+    pub fn samples(&self) -> u32 {
+        self.sample
+    }
+
+    pub fn loaded(&self) -> bool {
+        self.scene.is_some()
+    }
+}
+
+fn uniforms(
+    scene: &Loaded,
+    [w, h]: [u32; 2],
+    camera: &Camera,
+    lens: Lens,
+    style: &Style,
+) -> Uniforms {
+    let view = View::with_lens(camera, f64::from(w), f64::from(h), lens);
+    let linear = scene::linear;
+    // The view style's sliders, about their usual places.
+    let usual = Style::default();
+    // Near faces of a small model must not be stepped over, nor far ones
+    // met twice.
+    let far = (view.eye - scene.origin).length() as f32;
+    Uniforms {
+        eye: (view.eye - scene.origin).as_vec3().to_array(),
+        foc: view.foc as f32,
+        right: view.r.as_vec3().to_array(),
+        width: w as f32,
+        up: view.u.as_vec3().to_array(),
+        height: h as f32,
+        forward: view.f.as_vec3().to_array(),
+        parallel: view.parallel.unwrap_or(0.0) as f32,
+        sun: DVec3::from_array(style.light)
+            .normalize_or(DVec3::Z)
+            .as_vec3()
+            .to_array(),
+        spread: SUN_SPREAD,
+        sun_light: SUN_LIGHT * style.diffuse / usual.diffuse,
+        sky_light: SKY_LIGHT * style.ambient / usual.ambient,
+        ground_z: -scene.origin.z as f32,
+        eps: 1e-5 * scene.radius + 1e-7 * far,
+        sky_top: linear(style.sky_top),
+        sky_horizon: linear(style.sky_horizon),
+        ground_horizon: linear(style.ground_near_horizon),
+        ground_bottom: linear(style.ground_bottom),
+        row0: 0,
+        row1: 0,
+        sample: 0,
+        pad0: 0,
+        tris: scene.tris,
+        ground: u32::from(style.show_ground),
+        fade: GROUND_FADE * scene.radius.max(1e-6),
+        pad1: 0,
+    }
+}
