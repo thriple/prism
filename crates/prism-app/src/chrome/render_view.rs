@@ -54,7 +54,8 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context, viewport: Rect) {
     let w = want.clamp(size::RENDER_LEAST.min(widest), widest);
     let whole = vec2(w, w * shape) + around;
     let at = pos2(
-        at.x.min(screen.right() - whole.x).max(screen.left()),
+        // Not under a side column that opened since.
+        at.x.min(viewport.right() - whole.x).max(screen.left()),
         at.y.min(screen.bottom() - whole.y).max(screen.top()),
     );
     let mut placed = (at, w);

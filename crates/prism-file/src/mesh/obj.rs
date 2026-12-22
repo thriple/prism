@@ -90,7 +90,7 @@ pub fn write_painted(m: &Mesh, stem: &str) -> Vec<(String, Vec<u8>)> {
     let mut mtl = String::from("# Prism\nnewmtl Default\nKd 1 1 1\n");
     let mut files = Vec::new();
     for (x, n) in m.materials.iter().zip(&names) {
-        let b = x.base;
+        let b = x.surface.base;
         let _ = writeln!(
             mtl,
             "\nnewmtl {n}\nKd {} {} {}\nd {}\nNs {}",
@@ -98,8 +98,14 @@ pub fn write_painted(m: &Mesh, stem: &str) -> Vec<(String, Vec<u8>)> {
             srgb(b[1]),
             srgb(b[2]),
             b[3],
-            ((1.0 - x.roughness).clamp(0.0, 1.0) * 1000.0).round()
+            ((1.0 - x.surface.roughness).clamp(0.0, 1.0) * 1000.0).round()
         );
+        // The light it gives (its own colour, unless it has another).
+        if x.surface.glow > 0.0 {
+            let c = x.surface.emission.unwrap_or([b[0], b[1], b[2]]);
+            let c = c.map(|c| c * x.surface.glow);
+            let _ = writeln!(mtl, "Ke {} {} {}", c[0], c[1], c[2]);
+        }
         if let Some(t) = &x.texture {
             let file = format!("{side}_{n}.{}", t.kind.extension());
             if let Some(size) = t.size {
@@ -155,17 +161,27 @@ pub fn apply_mtl(m: &mut Mesh, mtl: &[u8], sibling: &dyn Fn(&str) -> Option<Vec<
             }
             "Kd" if nums.len() >= 3 => {
                 if let Some(x) = at.map(|k| &mut m.materials[k]) {
-                    x.base = [linear(nums[0]), linear(nums[1]), linear(nums[2]), x.base[3]];
+                    x.surface.base = [
+                        linear(nums[0]),
+                        linear(nums[1]),
+                        linear(nums[2]),
+                        x.surface.base[3],
+                    ];
+                }
+            }
+            "Ke" if nums.len() >= 3 => {
+                if let Some(x) = at.map(|k| &mut m.materials[k]) {
+                    x.surface.set_light([nums[0], nums[1], nums[2]]);
                 }
             }
             "d" if !nums.is_empty() => {
                 if let Some(x) = at.map(|k| &mut m.materials[k]) {
-                    x.base[3] = nums[0].clamp(0.0, 1.0);
+                    x.surface.base[3] = nums[0].clamp(0.0, 1.0);
                 }
             }
             "Tr" if !nums.is_empty() => {
                 if let Some(x) = at.map(|k| &mut m.materials[k]) {
-                    x.base[3] = (1.0 - nums[0]).clamp(0.0, 1.0);
+                    x.surface.base[3] = (1.0 - nums[0]).clamp(0.0, 1.0);
                 }
             }
             "map_Kd" => {
@@ -250,11 +266,15 @@ pub fn read(b: &[u8]) -> Result<Mesh, FileError> {
                         .unwrap_or_else(|| {
                             m.materials.push(MeshMaterial {
                                 name,
-                                base: [1.0; 4],
-                                roughness: 0.5,
-                                metalness: 0.0,
+                                surface: prism_doc::Principled {
+                                    base: [1.0; 4],
+                                    roughness: 0.5,
+                                    metalness: 0.0,
+                                    ..Default::default()
+                                },
                                 texture: None,
                                 normal_texture: None,
+                                relief: None,
                             });
                             m.materials.len() - 1
                         });

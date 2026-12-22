@@ -75,7 +75,7 @@ Things noticed while building that are outside the current chunk, defaults that 
 
 ## For the next Claude Code session (written 2026-11-05)
 
-**Now (2026-12-22):** Rendering, brief 69. Part 1 is built; part 2 (Materials) is next: write its section in the brief first. Cage & Subdivision parts 3 to 7 are paused.
+**Now (2026-12-22):** Rendering, brief 69. Parts 1 and 2 are built; part 3 (Lights and HDRI) is next: write its section in the brief first. Cage & Subdivision parts 3 to 7 are paused.
 
 **Start here (updated 2026-12-02):** read `docs/HANDOFF.md`, its first section: where the project is, what comes next, and how the owner works.
 
@@ -6145,6 +6145,27 @@ All 7 parts are built.
 
 **Left over:**
 - With the default light (sun off) the render's shadow falls away from the shading light, while the viewport's ground shadow uses a direction of its own, so the two differ. With the sun on they agree.
-- Glass is see-through without bending light (part 2). The sun's disc does not show in mirrors (part 3).
+- The sun's disc does not show in mirrors (part 3).
 - Wheels drawn as their game version show as modelled.
 - The picture is the window's size; a chosen size is part 5.
+
+## Rendering part 2: Materials (brief 69, 2026-12-22)
+
+- **The material** (`prism-doc/src/material.rs`): `Principled` has glow, emission, glass, ior, coat, coat_roughness and bump; `Material::bump_image` is the bump's own image. All are left out of files while unused, so there is no new schema; an older Prism opens such a file and drops them.
+- **The tracer:** `trace.wgsl` has the coat, the exact glass reflection, going through (solid or thin), the bump slope, and aiming at glowing faces weighed against meeting them by chance. `scene.rs` finds which glass is closed (edges matched to the last bit) and lists the glowing faces.
+- **The window:** `light()` in `chrome/materials.rs`. Render > Materials… opens it too.
+- **Files:** `MeshMaterial` now holds the whole `Principled`. glTF uses Khronos' transmission, ior, clearcoat and emissive_strength, and `Image::normal_map` for bump.
+- **MCP:** `edit_material`, and more fields in `get_model`.
+- **Ctrl shortcuts after a slider** were ignored until you clicked the viewport, in every panel; fixed in `app.rs`.
+
+**Checked:** in the running app on Linux (software GPU): the sliders for bump, glass and glow, Ctrl+Z after a drag. Tests: a glass ball vanishes in an even sky, solid, thin, coated, frosted and painted outside only; a lamp's light on a floor against the sum; the way bump leans; closed glass; glTF, OBJ and Prism files; one undo step.
+
+**Not checked:** a real GPU, the window in a browser, loading a bump image through the file dialog (this container has none), and the exported glTF in another program.
+
+**Left over:**
+- Very rough glass or metal comes out a little dark (light that would bounce between tiny facets is lost), as in most renderers with this kind of surface.
+- Frosted glass does not glow with the sun behind it.
+- Colour does not deepen with the glass's thickness.
+- Normal maps, and roughness and metalness images, are not read from glTF; nor a glow image that is not the material's own.
+- OBJ carries glow only. STEP and 3MF carry none of these.
+- A closed glass shape with a painted label on it counts as thin.

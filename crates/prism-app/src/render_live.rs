@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::Receiver;
 
-use prism_render::trace::{Raw, SAMPLES, Surface, TraceScene, Tracer};
+use prism_render::trace::{Bump, Raw, SAMPLES, Surface, TraceScene, Tracer};
 use web_time::Instant;
 
 use crate::mcp::image::Rgba;
@@ -46,6 +46,35 @@ pub struct Progress {
     pub problem: Option<String>,
     /// The picture asked for with `save`, a few frames later.
     pub saved: Option<Rgba>,
+}
+
+/// A material as the tracer reads it (`None`: the document has none).
+pub fn surface_of(s: &prism_tools::Session, id: prism_topo::MaterialId) -> Option<Surface> {
+    let (m, relief) = s.material(id)?;
+    let p = m.surface();
+    let bump = relief.and_then(|(image, depth)| {
+        let px = image.viewport()?;
+        Some(Bump {
+            key: image.id().0,
+            width: px.width,
+            height: px.height,
+            rgba: px.rgba.clone(),
+            size: m.image_size()?,
+            depth,
+        })
+    });
+    Some(Surface {
+        opacity: p.base[3],
+        roughness: p.roughness,
+        metalness: p.metalness,
+        glow: p.glow,
+        emission: p.emission,
+        glass: p.glass,
+        ior: p.ior,
+        coat: p.coat,
+        coat_roughness: p.coat_roughness,
+        bump,
+    })
 }
 
 struct Reading {

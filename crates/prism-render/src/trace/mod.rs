@@ -6,7 +6,7 @@
 pub mod bvh;
 mod scene;
 
-pub use scene::{Raw, Surface, TraceScene};
+pub use scene::{Bump, Raw, Surface, TraceScene};
 
 use glam::DVec3;
 use prism_view::Style;
@@ -57,11 +57,11 @@ struct Uniforms {
     row0: u32,
     row1: u32,
     sample: u32,
-    pad0: u32,
+    lamps: u32,
     tris: u32,
     ground: u32,
     fade: f32,
-    pad1: u32,
+    lamp_power: f32,
 }
 
 struct Loaded {
@@ -69,6 +69,8 @@ struct Loaded {
     origin: DVec3,
     radius: f32,
     tris: u32,
+    lamps: u32,
+    lamp_power: f32,
 }
 
 struct Target {
@@ -97,7 +99,7 @@ pub struct Tracer {
 impl Tracer {
     /// Whether this GPU (or browser) can trace.
     pub fn supported(limits: &wgpu::Limits) -> bool {
-        limits.max_storage_buffers_per_shader_stage >= 6
+        limits.max_storage_buffers_per_shader_stage >= 7
             && limits.max_compute_invocations_per_workgroup >= 64
     }
 
@@ -120,7 +122,7 @@ impl Tracer {
             min_binding_size: wgpu::BufferSize::new(size_of::<Uniforms>() as u64),
         };
         let mut entries = vec![entry(0, uniform)];
-        entries.extend((1..6).map(|b| entry(b, storage(true))));
+        entries.extend((1..7).map(|b| entry(b, storage(true))));
         let scene_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("trace scene"),
             entries: &entries,
@@ -182,12 +184,13 @@ impl Tracer {
             .max_storage_buffer_binding_size
             .min(device.limits().max_buffer_size);
         // An empty buffer cannot be bound: a missing part is one blank.
-        let bytes: [&[u8]; 5] = [
+        let bytes: [&[u8]; 6] = [
             bytemuck::cast_slice(&s.nodes),
             bytemuck::cast_slice(&s.tris),
             bytemuck::cast_slice(&s.shades),
             bytemuck::cast_slice(&s.mats),
             bytemuck::cast_slice(&s.texels),
+            bytemuck::cast_slice(&s.lamps),
         ];
         if bytes.iter().any(|b| b.len() as u64 > most) {
             self.scene = None;
@@ -226,6 +229,8 @@ impl Tracer {
             origin: s.origin,
             radius: s.radius,
             tris: s.tris.len() as u32,
+            lamps: s.lamps.len() as u32,
+            lamp_power: s.lamp_power,
         });
         self.shot = None;
         Ok(())
@@ -430,10 +435,10 @@ fn uniforms(
         row0: 0,
         row1: 0,
         sample: 0,
-        pad0: 0,
+        lamps: scene.lamps,
         tris: scene.tris,
         ground: u32::from(style.show_ground),
         fade: GROUND_FADE * scene.radius.max(1e-6),
-        pad1: 0,
+        lamp_power: scene.lamp_power,
     }
 }

@@ -50,9 +50,19 @@ fn shot(
     surface: Surface,
     samples: u32,
 ) -> Vec<[u8; 4]> {
+    let made = Raw::of(scene, style, |_| Some(surface.clone())).finish();
+    shot_of(g, &made, camera, style, samples)
+}
+
+fn shot_of(
+    g: &Gpu,
+    made: &prism_render::trace::TraceScene,
+    camera: Camera,
+    style: &Style,
+    samples: u32,
+) -> Vec<[u8; 4]> {
     let mut t = Tracer::new(&g.device);
-    let made = Raw::of(scene, style, |_| Some(surface)).finish();
-    t.set_scene(&g.device, &made).expect("fits");
+    t.set_scene(&g.device, made).expect("fits");
     t.aim(&g.device, [W, H], &camera, Lens::default(), style);
     loop {
         let mut enc = g.device.create_command_encoder(&Default::default());
@@ -131,6 +141,8 @@ fn ball(r: f64, about: DVec3, material: MaterialId) -> Scene {
     let mut s = Scene::build(&model);
     let (n, m) = (32, 16);
     let at = |i: u32, j: u32| {
+        // Closed to the last bit: at the seam, and at the poles.
+        let i = if j == 0 || j == m { 0 } else { i % n };
         let (a, b) = (
             f64::from(i) / f64::from(n) * std::f64::consts::TAU,
             f64::from(j) / f64::from(m) * std::f64::consts::PI,
@@ -209,6 +221,7 @@ fn a_white_ball_vanishes_in_a_white_sky() {
             let look = Surface {
                 roughness,
                 metalness,
+                ..Default::default()
             };
             let px = shot(&g, &s, c, &style, look, 64);
             let sky = mean(&px, 0..20, 0..20);
@@ -240,8 +253,9 @@ fn a_box_shades_the_ground() {
     let look = Surface {
         roughness: 0.5,
         metalness: 0.0,
+        ..Default::default()
     };
-    let px = shot(&g, &s, c, &style, look, 32);
+    let px = shot(&g, &s, c, &style, look.clone(), 32);
     // From above, east is right. The box hovers 1 m up, so its shadow
     // runs from 4 m west to under it: look 2.5 m out on each side.
     let foc = f64::from(H) * 0.5 / (Lens::default().fov.to_radians() * 0.5).tan();
@@ -250,7 +264,10 @@ fn a_box_shades_the_ground() {
     let west = mean(&px, cx - off - 2..cx - off + 2, cy - 4..cy + 4);
     let east = mean(&px, cx + off - 2..cx + off + 2, cy - 4..cy + 4);
     assert!(east - west > 25.0, "east {east}, west {west}");
-    assert!(px == shot(&g, &s, c, &style, look, 32), "not repeatable");
+    assert!(
+        px == shot(&g, &s, c, &style, look.clone(), 32),
+        "not repeatable"
+    );
 }
 
 /// An image sits on a face the way the viewport draws it: its top at the
@@ -291,6 +308,7 @@ fn an_image_is_the_right_way_round() {
     let look = Surface {
         roughness: 1.0,
         metalness: 0.0,
+        ..Default::default()
     };
     let c = looking_at(DVec3::ZERO, DVec3::new(0.0, -5.0, 0.0));
     let out = shot(&g, &s, c, &Style::default(), look, 16);
@@ -304,4 +322,189 @@ fn an_image_is_the_right_way_round() {
     assert!(g > r + 60 && g > b + 60, "top right {r} {g} {b}");
     let [r, g, b, _] = at(cx - q, cy + q);
     assert!(b > r + 60 && b > g + 60, "bottom left {r} {g} {b}");
+}
+
+/// An even sky that lights as brightly as it looks, and nothing else.
+fn even_sky() -> Style {
+    let grey = Rgba::rgb(170, 170, 170);
+    let usual = Style::default();
+    Style {
+        sky_top: grey,
+        sky_horizon: grey,
+        show_ground: false,
+        diffuse: 0.0,
+        ambient: usual.ambient / 0.55,
+        ..usual
+    }
+}
+
+/// Clear glass in an even sky cannot be seen: what it does not let through
+/// it reflects. Solid (it bends light) and thin, coated and frosted.
+#[test]
+fn a_glass_ball_vanishes_in_an_even_sky() {
+    let Some(g) = gpu() else { return };
+    let style = even_sky();
+    let solid = ball(1.0, DVec3::ZERO, MaterialId(1));
+    // A ball with a hole is not solid.
+    let mut thin = ball(1.0, DVec3::ZERO, MaterialId(1));
+    thin.mesh.indices.truncate(thin.mesh.indices.len() - 6);
+    thin.faces[0].tris.end -= 6;
+    let clear = Surface {
+        roughness: 0.0,
+        glass: 1.0,
+        ..Default::default()
+    };
+    let c = looking_at(DVec3::ZERO, DVec3::new(0.0, -5.0, 1.0));
+    for (name, s) in [("solid", &solid), ("thin", &thin)] {
+        for (roughness, coat, slack) in [(0.0, 0.0, 2.5), (0.0, 1.0, 5.0), (0.5, 0.0, 12.0)] {
+            let look = Surface {
+                roughness,
+                coat,
+                ..clear.clone()
+            };
+            let px = shot(&g, s, c, &style, look, 64);
+            let sky = mean(&px, 0..20, 0..20);
+            let ball = mean(&px, 70..90, 50..70);
+            assert!(
+                (sky - ball).abs() < slack,
+                "{name} {roughness} {coat}: {sky} {ball}"
+            );
+        }
+    }
+}
+
+/// Glass painted on the outside only, as the Paint Bucket does, is glass
+/// from inside too.
+#[test]
+fn glass_painted_outside_is_clear() {
+    let Some(g) = gpu() else { return };
+    let mut s = ball(1.0, DVec3::ZERO, MaterialId(1));
+    s.faces[0].paint[1] = None;
+    let look = Surface {
+        roughness: 0.0,
+        glass: 1.0,
+        ..Default::default()
+    };
+    let c = looking_at(DVec3::ZERO, DVec3::new(0.0, -5.0, 1.0));
+    let px = shot(&g, &s, c, &even_sky(), look, 16);
+    let (sky, ball) = (mean(&px, 0..20, 0..20), mean(&px, 70..90, 50..70));
+    assert!((sky - ball).abs() < 3.0, "{sky} {ball}");
+}
+
+/// Square faces, each with its own material: middle, half its side, and
+/// the way it faces (up or down).
+fn squares(list: &[(DVec3, f64, f64, Rgba)]) -> Scene {
+    let mut s = ball(1.0, DVec3::ZERO, MaterialId(0));
+    let mut face = s.faces.remove(0);
+    s.mesh = Default::default();
+    s.palette.clear();
+    for (i, (at, half, up, colour)) in list.iter().enumerate() {
+        let k = s.mesh.positions.len() as u32;
+        for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            s.mesh
+                .positions
+                .push(*at + DVec3::new(x * half, y * half, 0.0));
+            s.mesh.normals.push(DVec3::Z * *up);
+            s.mesh
+                .uvs
+                .push(prism_math::DVec2::new((x + 1.0) * half, (y + 1.0) * half));
+            s.mesh.faces.push(i as u32);
+        }
+        let from = s.mesh.indices.len() as u32;
+        s.mesh.indices.extend([k, k + 1, k + 2, k, k + 2, k + 3]);
+        face.tris = from..from + 6;
+        face.paint = [Some(MaterialId(i as u32)); 2];
+        s.faces.push(face.clone());
+        s.palette.insert(MaterialId(i as u32), *colour);
+    }
+    s.bounds = Some((DVec3::splat(-5.0), DVec3::splat(5.0)));
+    s
+}
+
+/// What the screen shows of a linear grey (no brighter than it keeps).
+fn on_screen(x: f64) -> f64 {
+    // The tone curve takes a little off (as it does the 4 % a surface
+    // reflects).
+    let x = x - (x - 6.25 * x * x).min(0.04);
+    (1.055 * x.powf(1.0 / 2.4) - 0.055) * 255.0
+}
+
+/// A small lamp over a grey floor: right below, the floor gets the lamp's
+/// light times its area over the distance squared. Only faintly noisy, as
+/// the lamp is aimed at.
+#[test]
+fn a_glowing_face_lights_the_floor() {
+    let Some(g) = gpu() else { return };
+    let black = Rgba::rgb(0, 0, 0);
+    let style = Style {
+        sky_top: black,
+        sky_horizon: black,
+        show_ground: false,
+        diffuse: 0.0,
+        ambient: 0.0,
+        ..Style::default()
+    };
+    let white = Rgba::rgb(255, 255, 255);
+    let s = squares(&[
+        (DVec3::ZERO, 5.0, 1.0, white),
+        (DVec3::Z * 2.0, 0.1, -1.0, white),
+    ]);
+    // The floor right under the lamp, seen from low at the side.
+    let c = looking_at(DVec3::ZERO, DVec3::new(0.0, -6.0, 4.0));
+    let glow = 20.0;
+    for coat in [0.0, 1.0] {
+        let made = Raw::of(&s, &style, |m| {
+            Some(Surface {
+                roughness: 1.0,
+                glow: if m.0 == 1 { glow } else { 0.0 },
+                coat,
+                coat_roughness: 1.0,
+                ..Default::default()
+            })
+        })
+        .finish();
+        let px = shot_of(&g, &made, c, &style, 64);
+        let got = mean(&px, W / 2 - 3..W / 2 + 3, H / 2 - 3..H / 2 + 3);
+        let want = on_screen(glow as f64 * 0.04 / (std::f64::consts::PI * 4.0));
+        assert!((got - want).abs() < 8.0, "coat {coat}: {got} {want}");
+    }
+}
+
+/// Bump: on a ramp from black on the left to white on the right, light from
+/// the left finds the face leaning toward it.
+#[test]
+fn a_bump_leans_the_face() {
+    let Some(g) = gpu() else { return };
+    let grey = Rgba::rgb(120, 120, 120);
+    let s = squares(&[(DVec3::ZERO, 2.0, 1.0, grey)]);
+    let (w, h) = (64u32, 4u32);
+    let across: Vec<u8> = (0..h)
+        .flat_map(|_| (0..w).flat_map(|x| [(x * 4) as u8, (x * 4) as u8, (x * 4) as u8, 255]))
+        .collect();
+    let light = |x: f64| Style {
+        light: [x, 0.0, 1.0],
+        show_ground: false,
+        ..Style::default()
+    };
+    let c = looking_at(DVec3::ZERO, DVec3::new(0.0, -0.01, 8.0));
+    let look = |depth: f64| Surface {
+        roughness: 1.0,
+        bump: (depth > 0.0).then(|| prism_render::trace::Bump {
+            key: "ramp".into(),
+            width: w,
+            height: h,
+            rgba: std::sync::Arc::new(across.clone()),
+            size: [4.0, 4.0],
+            depth,
+        }),
+        ..Default::default()
+    };
+    let at = |x: f64, depth: f64| {
+        let px = shot(&g, &s, c, &light(x), look(depth), 32);
+        mean(&px, W / 2 - 8..W / 2 + 8, H / 2 - 8..H / 2 + 8)
+    };
+    let flat = at(-1.0, 0.0);
+    let (toward, away) = (at(-1.0, 1.2), at(1.0, 1.2));
+    assert!(toward > flat + 4.0, "{toward} {flat}");
+    assert!(away < flat - 4.0, "{away} {flat}");
 }

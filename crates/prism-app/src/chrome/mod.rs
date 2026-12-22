@@ -604,7 +604,7 @@ impl Chrome {
                         self.panels.solids = true;
                         self.panels.folded.remove("Solids");
                     }
-                    "win.materials" => self.panels.materials = true,
+                    "win.materials" | "render.materials" => self.panels.materials = true,
                     "win.timelapse" => self.panels.timelapse = true,
                     // The timeline shows while the recording plays back:
                     // open the playback (and its window) at once.
@@ -1018,6 +1018,10 @@ mod tests {
         assert!(c.render.open && !c.ui_open());
         c.run("render.view", Source::Menu);
         assert!(!c.render.open);
+        // Its materials are the Materials window's.
+        c.panels.materials = false;
+        c.run("render.materials", Source::Menu);
+        assert!(c.panels.materials);
     }
 
     /// The Feel Panel docks at the side, and shows the preferences' values.

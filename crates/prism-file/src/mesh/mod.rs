@@ -51,14 +51,24 @@ pub struct Mesh {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeshMaterial {
     pub name: String,
-    /// Linear RGBA; alpha is opacity.
-    pub base: [f32; 4],
-    pub roughness: f32,
-    pub metalness: f32,
+    /// Its colour and how it takes light. `bump` counts only here, as the
+    /// strength of `relief`.
+    pub surface: prism_doc::Principled,
     /// The base colour image, as stored (PNG or JPEG bytes).
     pub texture: Option<MeshImage>,
     /// A tangent-space normal map (glTF's `normalTexture`, green up), PNG.
     pub normal_texture: Option<MeshImage>,
+    /// Its bump. glTF gets it as a normal map.
+    pub relief: Option<Relief>,
+}
+
+/// A bump image, the size of one copy, and how far white stands above
+/// black (metres).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Relief {
+    pub image: prism_doc::Image,
+    pub size: [f64; 2],
+    pub depth: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -73,7 +83,6 @@ pub struct MeshImage {
 impl MeshMaterial {
     /// A document material as a mesh material (its image looked up).
     pub fn of(m: &prism_doc::Material, asm: &prism_doc::Assembly) -> MeshMaterial {
-        let s = m.surface();
         let texture = m.texture.as_ref().and_then(|t| {
             let i = asm.images().get(&t.image)?;
             Some(MeshImage {
@@ -84,21 +93,29 @@ impl MeshMaterial {
         });
         MeshMaterial {
             name: m.name.clone(),
-            base: s.base,
-            roughness: s.roughness,
-            metalness: s.metalness,
+            surface: m.surface(),
             texture,
             normal_texture: None,
+            relief: m.relief().and_then(|(i, depth)| {
+                Some(Relief {
+                    image: asm.image(i)?.clone(),
+                    size: m.image_size()?,
+                    depth,
+                })
+            }),
         }
+    }
+
+    /// One copy's size of its images, where known.
+    pub fn image_size(&self) -> Option<[f64; 2]> {
+        let own = self.texture.as_ref().and_then(|t| t.size);
+        own.or(self.relief.as_ref().map(|r| r.size))
     }
 
     /// The document material it becomes, and its image (to add first).
     pub fn to_doc(&self, size: [f64; 2]) -> (prism_doc::Material, Option<prism_doc::Image>) {
         let mut m = prism_doc::Material::colour(&self.name, [255, 255, 255]);
-        let sf = m.surface_mut();
-        sf.base = self.base;
-        sf.roughness = self.roughness;
-        sf.metalness = self.metalness;
+        *m.surface_mut() = self.surface;
         let image = self
             .texture
             .as_ref()
@@ -410,9 +427,12 @@ pub fn to_painted_mesh(
             })
         });
         let size = mat
-            .and_then(|(_, x)| x.texture.as_ref())
-            .filter(|_| k.is_some_and(|k| mesh.materials[k as usize].texture.is_some()))
-            .map(|t| DVec2::from_array(t.size).max(DVec2::splat(1e-9)));
+            .and_then(|(_, x)| x.image_size())
+            .filter(|_| {
+                k.map(|k| &mesh.materials[k as usize])
+                    .is_some_and(|m| m.texture.is_some() || m.relief.is_some())
+            })
+            .map(|s| DVec2::from_array(s).max(DVec2::splat(1e-9)));
         textured |= size.is_some();
         let mut corner: std::collections::BTreeMap<u32, u32> = Default::default();
         let tris = &scene.mesh.indices[face.tris.start as usize..face.tris.end as usize];

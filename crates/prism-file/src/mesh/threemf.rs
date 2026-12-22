@@ -87,7 +87,7 @@ pub fn write(m: &Mesh, unit: LengthUnit) -> Vec<u8> {
     if coloured {
         s.push_str("  <basematerials id=\"2\">\n");
         for x in &m.materials {
-            let b = x.base;
+            let b = x.surface.base;
             let _ = writeln!(
                 s,
                 "   <base name=\"{}\" displaycolor=\"#{:02X}{:02X}{:02X}{:02X}\"/>",
@@ -230,11 +230,13 @@ pub fn read(bytes: &[u8]) -> Result<Mesh, FileError> {
                                 Some(base) if name != DEFAULT => {
                                     m.materials.push(MeshMaterial {
                                         name,
-                                        base,
-                                        roughness: 0.5,
-                                        metalness: 0.0,
+                                        surface: prism_doc::Principled {
+                                            base,
+                                            ..Default::default()
+                                        },
                                         texture: None,
                                         normal_texture: None,
+                                        relief: None,
                                     });
                                     Some((m.materials.len() - 1) as u32)
                                 }

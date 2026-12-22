@@ -206,8 +206,7 @@ impl Session {
         [f.paint.front, f.paint.back]
             .into_iter()
             .flatten()
-            .find_map(|id| asm.material(id).and_then(|x| x.texture.as_ref()))
-            .map(|t| t.size)
+            .find_map(|id| asm.material(id).and_then(|x| x.image_size()))
             .filter(|s| s[0] > 0.0 && s[1] > 0.0)
     }
 

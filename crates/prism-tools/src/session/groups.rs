@@ -88,7 +88,7 @@ fn dress(asm: &prism_doc::Assembly, ctx: &[InstanceId], scene: &mut Scene) {
         .materials()
         .0
         .iter()
-        .map(|(id, m)| (*id, prism_view::style::Rgba(m.srgba())))
+        .map(|(id, m)| (*id, prism_view::style::Rgba(m.viewport_srgba())))
         .collect();
     scene.textures = asm
         .materials()

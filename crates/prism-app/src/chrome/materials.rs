@@ -2,28 +2,34 @@
 //! materials as swatches (used ones first), the built-in colours, New,
 //! Duplicate, Delete and Purge Unused, and the chosen material's name,
 //! colour, opacity, roughness, metalness and texture (Basic Materials 2c:
-//! load an image, its size, remove it). Clicking a swatch picks the Paint
+//! load an image, its size, remove it), and its glass, glow, clear coat and
+//! bump for the Render View (brief 69 part 2). Clicking a swatch picks the Paint
 //! Bucket with it. A PNG or JPEG dropped on the window becomes a new
 //! textured material ([`image_loaded`]).
 
 use egui::{RichText, Ui};
-use prism_doc::material::PALETTE;
+use prism_doc::material::{PALETTE, Principled, linear_to_srgb, srgb_to_linear};
 use prism_tools::session::{Brush, MaterialOp, MaterialRow};
 use prism_ui::theme::{self, color, size};
 use prism_ui::widgets::{SideCard, SoftButton, SoftSlider, field, image_swatch, swatch};
 
-use super::panels::{PanelData, PanelOp, Panels, after_card};
+use super::panels::{ImageTo, PanelData, PanelOp, Panels, after_card};
 
-/// An image picked or dropped: onto material `target`, or as a new
+/// An image picked or dropped: onto a material, or as a new
 /// material, which is picked for the Paint Bucket and shown in the open
 /// Materials window. Says in the status bar if the image cannot be read.
 pub fn image_loaded(
     chrome: &mut super::Chrome,
     s: &mut prism_tools::Session,
-    target: Option<prism_topo::MaterialId>,
+    to: ImageTo,
     o: crate::doc_files::Opened,
 ) {
-    match s.load_image(target, &o.name, o.bytes) {
+    let done = match to {
+        ImageTo::Bump(id) => s.load_bump(id, o.bytes).map(|()| None),
+        ImageTo::Texture(id) => s.load_image(Some(id), &o.name, o.bytes),
+        ImageTo::New => s.load_image(None, &o.name, o.bytes),
+    };
+    match done {
         Ok(tool) => {
             if let Some(tool) = tool {
                 chrome.active_tool = tool;
@@ -116,7 +122,7 @@ pub(super) fn card(
                     .on_hover_text("A PNG or JPEG; you can also drop one on the window")
                     .clicked()
                 {
-                    ops.push(PanelOp::LoadImage(None));
+                    ops.push(PanelOp::LoadImage(ImageTo::New));
                 }
                 if let Some(m) = chosen {
                     if ui.add(SoftButton::new("Duplicate").small()).clicked() {
@@ -216,52 +222,165 @@ fn edit(ui: &mut Ui, p: &mut Panels, m: &MaterialRow, ops: &mut Vec<PanelOp>) {
         ops.push(PanelOp::Material(MaterialOp::Edit(m.id, x)));
     }
     texture(ui, p, m, ops);
-    let mut rough = m.roughness;
-    caption(ui, &format!("Roughness {rough:.2}"));
-    if ui
-        .add(SoftSlider::new(&mut rough, 0.0..=1.0, "Roughness"))
-        .changed()
-    {
-        let mut x = base(m);
-        x.surface_mut().roughness = (rough * 100.0).round() / 100.0;
-        ops.push(PanelOp::Material(MaterialOp::Edit(m.id, x)));
-    }
-    let mut metal = m.metalness;
-    caption(ui, &format!("Metalness {metal:.2}"));
-    if ui
-        .add(SoftSlider::new(&mut metal, 0.0..=1.0, "Metalness"))
-        .changed()
-    {
-        let mut x = base(m);
-        x.surface_mut().metalness = (metal * 100.0).round() / 100.0;
-        ops.push(PanelOp::Material(MaterialOp::Edit(m.id, x)));
-    }
+    let s = m.material.surface();
+    amount(ui, m, ops, "Roughness", s.roughness, 1.0, |s, x| {
+        s.roughness = x
+    });
+    amount(ui, m, ops, "Metalness", s.metalness, 1.0, |s, x| {
+        s.metalness = x
+    });
+    light(ui, m, ops);
     ui.label(
-        RichText::new(
-            "Roughness and metalness are kept for rendering; the viewport shows the colour.",
-        )
-        .color(color::MUTED),
+        RichText::new("Render > Render View shows all of these; the viewport shows the colour.")
+            .color(color::MUTED),
     );
+}
+
+/// A named slider from 0 to `most` for one of a surface's amounts.
+fn amount(
+    ui: &mut Ui,
+    m: &MaterialRow,
+    ops: &mut Vec<PanelOp>,
+    name: &str,
+    now: f32,
+    most: f32,
+    set: impl FnOnce(&mut Principled, f32),
+) {
+    let mut x = now;
+    caption(ui, &format!("{name} {x:.2}"));
+    if ui.add(SoftSlider::new(&mut x, 0.0..=most, name)).changed() {
+        change(m, ops, |s| set(s, (x * 100.0).round() / 100.0));
+    }
+}
+
+/// Ask for the chosen material with its surface changed.
+fn change(m: &MaterialRow, ops: &mut Vec<PanelOp>, set: impl FnOnce(&mut Principled)) {
+    let mut x = m.material.clone();
+    set(x.surface_mut());
+    ops.push(PanelOp::Material(MaterialOp::Edit(m.id, x)));
+}
+
+/// Glass, glow, clear coat and bump: each one's further settings show once
+/// it is used.
+fn light(ui: &mut Ui, m: &MaterialRow, ops: &mut Vec<PanelOp>) {
+    let s = m.material.surface();
+    amount(ui, m, ops, "Glass", s.glass, 1.0, set_glass);
+    if s.glass > 0.0 {
+        caption(ui, "Roughness frosts it");
+        let mut ior = s.ior;
+        caption(ui, &format!("Bends light {ior:.2}"));
+        if ui
+            .add(SoftSlider::new(&mut ior, 1.0..=2.5, "Index of refraction"))
+            .on_hover_text("Its index of refraction: water 1.33, glass 1.5, diamond 2.42")
+            .changed()
+        {
+            change(m, ops, |s| s.ior = (ior * 100.0).round() / 100.0);
+        }
+    }
+    // The slider runs with the root: fine at the dim end, up to 100.
+    let mut glow = s.glow.max(0.0).sqrt();
+    caption(ui, &format!("Glow {:.2}", s.glow));
+    if ui
+        .add(SoftSlider::new(&mut glow, 0.0..=10.0, "Glow"))
+        .on_hover_text("1 is as bright as white in the sun; a lamp in a room needs 10 or more")
+        .changed()
+    {
+        change(m, ops, |s| s.glow = (glow * glow * 100.0).round() / 100.0);
+    }
+    if s.glow > 0.0 {
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Glow colour");
+            let screen = |c: f32| (linear_to_srgb(c.clamp(0.0, 1.0)) * 255.0).round() as u8;
+            let own = [m.srgba[0], m.srgba[1], m.srgba[2]];
+            let mut rgb = s.emission.map_or(own, |c| c.map(screen));
+            if egui::widgets::color_picker::color_edit_button_srgb(ui, &mut rgb).changed() {
+                change(m, ops, |s| {
+                    s.emission = Some(rgb.map(|c| srgb_to_linear(f32::from(c) / 255.0)));
+                });
+            }
+            if s.emission.is_some()
+                && ui
+                    .add(SoftButton::new("Its Own").small())
+                    .on_hover_text("Glow in the material's own colour or image")
+                    .clicked()
+            {
+                change(m, ops, |s| s.emission = None);
+            }
+        });
+    }
+    amount(ui, m, ops, "Clear coat", s.coat, 1.0, |s, x| s.coat = x);
+    if s.coat > 0.0 {
+        amount(
+            ui,
+            m,
+            ops,
+            "Coat roughness",
+            s.coat_roughness,
+            1.0,
+            |s, x| s.coat_roughness = x,
+        );
+    }
+    if m.texture.is_some() || m.bump_image.is_some() {
+        amount(ui, m, ops, "Bump", s.bump, 1.0, |s, x| s.bump = x);
+    }
+    ui.horizontal_wrapped(|ui| {
+        let own = m.bump_image.is_some();
+        let label = if own {
+            "Replace Bump Image…"
+        } else {
+            "Bump Image…"
+        };
+        if ui
+            .add(SoftButton::new(label).small())
+            .on_hover_text("A PNG or JPEG whose white parts stand out and black parts lie deep")
+            .clicked()
+        {
+            ops.push(PanelOp::LoadImage(ImageTo::Bump(m.id)));
+        }
+        if own
+            && ui
+                .add(SoftButton::new("Remove Bump Image").small())
+                .clicked()
+        {
+            ops.push(PanelOp::Material(MaterialOp::RemoveBump(m.id)));
+        }
+    });
+}
+
+/// Glass starts clear: raised from nothing, it takes the roughness away.
+fn set_glass(s: &mut Principled, x: f32) {
+    if s.glass == 0.0 && x > 0.0 {
+        s.roughness = 0.0;
+    }
+    s.glass = x;
 }
 
 /// The chosen material's texture: load or replace its image, its size in
 /// the model (the shape kept unless unlocked), or remove it.
 fn texture(ui: &mut Ui, p: &mut Panels, m: &MaterialRow, ops: &mut Vec<PanelOp>) {
     ui.add_space(size::MENU_PAD);
-    let Some(t) = &m.texture else {
+    if m.texture.is_none() {
         caption(ui, "Texture: none");
         if ui
             .add(SoftButton::new("Load Image…").small())
             .on_hover_text("A PNG or JPEG, repeated to fill each face")
             .clicked()
         {
-            ops.push(PanelOp::LoadImage(Some(m.id)));
+            ops.push(PanelOp::LoadImage(ImageTo::Texture(m.id)));
         }
+    }
+    // The bump image shares the texture's size, or has it alone.
+    let Some(t) = m.texture.as_ref().or(m.bump_image.as_ref()) else {
         return;
+    };
+    let what = if m.texture.is_some() {
+        "Texture"
+    } else {
+        "Bump image"
     };
     caption(
         ui,
-        &format!("Texture: {} × {} pixels", t.pixels[0], t.pixels[1]),
+        &format!("{what}: {} × {} pixels", t.pixels[0], t.pixels[1]),
     );
     let text = match &mut p.texture_text {
         Some((id, x)) if *id == m.id => x,
@@ -304,9 +423,12 @@ fn texture(ui: &mut Ui, p: &mut Panels, m: &MaterialRow, ops: &mut Vec<PanelOp>)
     {
         p.texture_free_shape = !keep;
     }
+    if m.texture.is_none() {
+        return;
+    }
     ui.horizontal_wrapped(|ui| {
         if ui.add(SoftButton::new("Replace Image…").small()).clicked() {
-            ops.push(PanelOp::LoadImage(Some(m.id)));
+            ops.push(PanelOp::LoadImage(ImageTo::Texture(m.id)));
         }
         if ui
             .add(SoftButton::new("Remove Texture").small())
@@ -320,4 +442,21 @@ fn texture(ui: &mut Ui, p: &mut Panels, m: &MaterialRow, ops: &mut Vec<PanelOp>)
 
 fn caption(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).color(color::MUTED));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Glass starts clear, and roughness set after that stays.
+    #[test]
+    fn glass_starts_clear() {
+        let mut s = Principled::default();
+        assert!(s.roughness > 0.0);
+        set_glass(&mut s, 0.4);
+        assert_eq!((s.glass, s.roughness), (0.4, 0.0));
+        s.roughness = 0.3;
+        set_glass(&mut s, 0.9);
+        assert_eq!(s.roughness, 0.3);
+    }
 }

@@ -2,6 +2,9 @@
 //!
 //! The same code runs natively (Windows, macOS) and on the web.
 
+// The assistant's tool list is one long `json!`.
+#![recursion_limit = "256"]
+
 pub mod actions;
 mod app;
 pub mod chrome;

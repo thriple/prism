@@ -19,6 +19,47 @@ pub struct Principled {
     pub base: [f32; 4],
     pub roughness: f32,
     pub metalness: f32,
+    /// The light it gives (brief 69 part 2): 1 is as bright as white in
+    /// the sun. In `emission`'s colour (linear), or None for its own colour
+    /// or image. Left out of files while unused, like all below.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub glow: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emission: Option<[f32; 3]>,
+    /// How much light goes through it as through glass, 0 to 1.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub glass: f32,
+    /// Its index of refraction: how far it bends light.
+    #[serde(default = "usual_ior", skip_serializing_if = "is_usual_ior")]
+    pub ior: f32,
+    /// A clear shiny layer on top, 0 to 1, and its own roughness.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub coat: f32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub coat_roughness: f32,
+    /// How strong the relief of its bump image is, 0 to 1
+    /// ([`BUMP_DEPTH`]).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub bump: f32,
+}
+
+/// Window glass, and most clear plastics and varnishes.
+pub const IOR: f32 = 1.5;
+
+/// Bump at full strength: white stands this much of the image's width
+/// above black.
+pub const BUMP_DEPTH: f64 = 0.05;
+
+fn is_zero(x: &f32) -> bool {
+    *x == 0.0
+}
+
+fn usual_ior() -> f32 {
+    IOR
+}
+
+fn is_usual_ior(x: &f32) -> bool {
+    *x == IOR
 }
 
 impl Default for Principled {
@@ -27,6 +68,25 @@ impl Default for Principled {
             base: [0.8, 0.8, 0.8, 1.0],
             roughness: 0.5,
             metalness: 0.0,
+            glow: 0.0,
+            emission: None,
+            glass: 0.0,
+            ior: IOR,
+            coat: 0.0,
+            coat_roughness: 0.0,
+            bump: 0.0,
+        }
+    }
+}
+
+impl Principled {
+    /// Glow with this much light (linear): the brightest of the three as
+    /// the strength, and the rest as its colour.
+    pub fn set_light(&mut self, light: [f32; 3]) {
+        let top = light[0].max(light[1]).max(light[2]);
+        if top > 0.0 && top.is_finite() {
+            self.glow = top;
+            self.emission = Some(light.map(|c| c.max(0.0) / top));
         }
     }
 }
@@ -47,6 +107,10 @@ pub struct Material {
     /// comes from the base colour.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub texture: Option<crate::image::Texture>,
+    /// The image its bump comes from (white is high), if not the texture
+    /// (brief 69 part 2). Its size counts only without a texture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bump_image: Option<crate::image::Texture>,
 }
 
 impl Material {
@@ -60,7 +124,38 @@ impl Material {
                 ..Principled::default()
             })],
             texture: None,
+            bump_image: None,
         }
+    }
+
+    /// Every image it uses.
+    pub fn images(&self) -> impl Iterator<Item = &crate::image::ImageId> {
+        self.texture
+            .iter()
+            .chain(&self.bump_image)
+            .map(|t| &t.image)
+    }
+
+    /// One copy's size in the model, shared by its images.
+    pub fn image_size(&self) -> Option<[f64; 2]> {
+        self.texture
+            .as_ref()
+            .or(self.bump_image.as_ref())
+            .map(|t| t.size)
+    }
+
+    pub fn set_image_size(&mut self, size: [f64; 2]) {
+        for t in self.texture.iter_mut().chain(&mut self.bump_image) {
+            t.size = size;
+        }
+    }
+
+    /// The image its relief comes from, and how far white stands above
+    /// black (metres), if it has any.
+    pub fn relief(&self) -> Option<(&crate::image::ImageId, f64)> {
+        let t = self.bump_image.as_ref().or(self.texture.as_ref())?;
+        let depth = f64::from(self.surface().bump) * BUMP_DEPTH * self.image_size()?[0];
+        (depth > 0.0).then_some((&t.image, depth))
     }
 
     /// The surface the graph ends in.
@@ -79,6 +174,15 @@ impl Material {
             Some(Node::Principled(p)) => p,
             None => unreachable!("a node was just pushed"),
         }
+    }
+
+    /// What the viewport draws: [`Material::srgba`], with glass
+    /// see-through.
+    pub fn viewport_srgba(&self) -> [u8; 4] {
+        let mut c = self.srgba();
+        let through = 0.75 * self.surface().glass.clamp(0.0, 1.0);
+        c[3] = (f32::from(c[3]) * (1.0 - through)).round() as u8;
+        c
     }
 
     /// The base colour in sRGB with alpha (for the screen).

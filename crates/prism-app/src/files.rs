@@ -345,7 +345,7 @@ impl Files {
     pub fn dropped(&mut self, o: Opened, s: &mut Session, chrome: &mut Chrome) {
         if crate::mesh_files::is_image(&o.name) {
             // A PNG or JPEG becomes a new textured material.
-            crate::chrome::image_loaded(chrome, s, None, o);
+            crate::chrome::image_loaded(chrome, s, Default::default(), o);
         } else if o.name.to_ascii_lowercase().ends_with(".prism") {
             self.requests.push(Request::Open(o));
         } else {

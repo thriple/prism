@@ -403,6 +403,30 @@ pub fn tools() -> Value {
             },
         },
         {
+            "name": "edit_material",
+            "title": "Change a material",
+            "description": "Change settings of an existing material, in one undoable step; what is not given stays. Everything but colour and opacity shows in the Render View (run_action render.view, then screenshot with render true). Clear glass needs roughness 0. A closed shape made only of glass bends light; a single glass face is a thin pane.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "material": {"description": "The material's id or name (get_model lists them)."},
+                    "name": {"type": "string", "description": "A new name."},
+                    "colour": {"type": "string", "description": "#rrggbb."},
+                    "opacity": {"type": "number", "description": "0 to 1."},
+                    "roughness": {"type": "number", "description": "0 (a mirror) to 1 (matt)."},
+                    "metalness": {"type": "number", "description": "0 to 1."},
+                    "glass": {"type": "number", "description": "How much light goes through, 0 to 1."},
+                    "ior": {"type": "number", "description": "How far it bends light, 1 to 2.5: water 1.33, glass 1.5."},
+                    "glow": {"type": "number", "description": "The light it gives, 0 to 100: 1 is as bright as white in the sun."},
+                    "glow_colour": {"type": ["string", "null"], "description": "#rrggbb, or null for its own colour or image."},
+                    "coat": {"type": "number", "description": "A clear shiny layer on top, 0 to 1."},
+                    "coat_roughness": {"type": "number", "description": "0 to 1."},
+                    "bump": {"type": "number", "description": "Relief from its bump image, or its texture, 0 to 1."}
+                },
+                "required": ["material"],
+            },
+        },
+        {
             "name": "screenshot",
             "title": "Screenshot",
             "description": "A picture of the viewport as it is after the latest change (PNG, at most 1024 pixels wide). With render true: the path-traced picture in the Render View so far (open it first with run_action render.view, and give it a few seconds to sharpen).",
@@ -672,6 +696,7 @@ mod tests {
                 "remove_joint",
                 "deform",
                 "paint",
+                "edit_material",
                 "screenshot",
                 "replay_session",
                 "run_action"

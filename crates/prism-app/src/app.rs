@@ -710,11 +710,11 @@ impl App {
                             chrome.status_note(why.to_owned());
                         }
                     }
-                    crate::chrome::PanelOp::LoadImage(target) => {
+                    crate::chrome::PanelOp::LoadImage(to) => {
                         match crate::mesh_files::pick_image() {
-                            Ok(Some(o)) => crate::chrome::image_loaded(chrome, s, target, o),
+                            Ok(Some(o)) => crate::chrome::image_loaded(chrome, s, to, o),
                             // On the web the image comes later.
-                            Ok(None) => chrome.panels.image_for = Some(target),
+                            Ok(None) => chrome.panels.image_for = Some(to),
                             Err(e) => chrome.status_note(format!("Could not load the image: {e}")),
                         }
                     }
@@ -723,9 +723,9 @@ impl App {
             }
             // An image picked on the web arrives later.
             if let Some(r) = crate::mesh_files::take_picked_image() {
-                let target = chrome.panels.image_for.take().flatten();
+                let to = chrome.panels.image_for.take().unwrap_or_default();
                 match r {
-                    Ok(o) => crate::chrome::image_loaded(chrome, &mut viewport.session, target, o),
+                    Ok(o) => crate::chrome::image_loaded(chrome, &mut viewport.session, to, o),
                     Err(e) => chrome.status_note(format!("Could not load the image: {e}")),
                 }
             }
@@ -873,13 +873,7 @@ impl App {
         // The Render View (brief 69), after the frame it is shown in.
         let mut render_again = None;
         if chrome.render.open {
-            let surface = |id| {
-                let p = s.material_surface(id)?;
-                Some(prism_render::trace::Surface {
-                    roughness: p.roughness,
-                    metalness: p.metalness,
-                })
-            };
+            let surface = |id| crate::render_live::surface_of(s, id);
             let done = gpu.trace(
                 &self.egui_ctx,
                 &crate::render_live::Job {
@@ -1197,7 +1191,11 @@ impl ApplicationHandler<UserEvent> for App {
                     shift: m.shift_key(),
                     alt: m.alt_key(),
                 };
-                used = self.chrome.key(&press, typing_elsewhere);
+                // A slider just used keeps the plain keys (its arrows), but
+                // Ctrl+Z and the like still work; a text field keeps all.
+                let typing = typing_elsewhere
+                    && (self.egui_ctx.text_edit_focused() || !(press.ctrl || press.cmd));
+                used = self.chrome.key(&press, typing);
             }
             if !used
                 && !typing_elsewhere

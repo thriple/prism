@@ -4615,6 +4615,50 @@ fn the_materials_window_loads_sizes_and_removes_textures() {
     assert!(d.s.document().assembly().images().is_empty());
 }
 
+/// A bump image (brief 69 part 2): it shares the texture's size, starts the
+/// bump, sizes with it, and goes in one step each way.
+#[test]
+fn a_bump_image_shares_the_textures_size() {
+    let mut d = Driver::empty();
+    d.s.load_image(None, "a.png", png(40, 20, [150, 100, 50, 255]))
+        .expect("loads");
+    let id = d.s.material_rows()[0].id;
+    let size = |s: &Session, w: &str| {
+        let r = s.material_rows()[0].clone();
+        let row = if w == "bump" { r.bump_image } else { r.texture };
+        row.map(|t| t.size)
+    };
+    let grow = |d: &mut Driver, text: &str| {
+        d.s.material_op(MaterialOp::TextureSize {
+            id,
+            text: text.into(),
+            height: false,
+            keep_shape: true,
+        });
+    };
+    grow(&mut d, "2");
+    // No bump until it is asked for.
+    assert!(d.s.material(id).unwrap().1.is_none());
+    d.s.load_bump(id, png(10, 10, [9, 9, 9, 255]))
+        .expect("loads");
+    assert_eq!(size(&d.s, "bump"), Some([2.0, 1.0]));
+    // A fifth of the full 5 % of the width.
+    let depth = d.s.material(id).unwrap().1.map(|r| r.1);
+    assert!((depth.unwrap() - 0.02).abs() < 1e-6, "{depth:?}");
+    grow(&mut d, "4");
+    assert_eq!(size(&d.s, "bump"), size(&d.s, "texture"));
+    assert_eq!(size(&d.s, "bump"), Some([4.0, 2.0]));
+    // Without the texture it keeps the size, and can still change it.
+    d.s.material_op(MaterialOp::RemoveTexture(id));
+    grow(&mut d, "1");
+    assert_eq!(size(&d.s, "bump"), Some([1.0, 0.5]));
+    d.s.material_op(MaterialOp::RemoveBump(id));
+    assert!(d.s.material(id).unwrap().1.is_none());
+    act(&mut d, "edit.undo");
+    assert!(d.s.material(id).unwrap().1.is_some());
+    assert!(d.s.load_bump(id, b"no".to_vec()).is_err());
+}
+
 fn press_at(d: &mut Driver, p: DVec3) {
     let s = d.screen(p);
     d.send(Input::Move { x: s.x, y: s.y });

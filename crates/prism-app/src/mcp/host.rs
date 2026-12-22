@@ -232,6 +232,7 @@ impl Host for AppHost<'_> {
                 json!({"done": true, "undo": "run_action edit.undo", "inspector": "get_inspector shows it as feature rows; set_inspector changes its amount and span"})
             }
             "paint" => self.paint(args)?,
+            "edit_material" => self.edit_material(args)?,
             "replay_session" => replay(args)?,
             "run_action" => self.run(args.get("id").and_then(Value::as_str))?,
             // The app takes it after drawing the next frame.
@@ -312,6 +313,15 @@ impl AppHost<'_> {
                 "opacity": f32::from(r.srgba[3]) / 255.0,
                 "roughness": r.roughness,
                 "metalness": r.metalness,
+                "glass": r.material.surface().glass,
+                "ior": r.material.surface().ior,
+                "glow": r.material.surface().glow,
+                // Null: it glows in its own colour or image.
+                "glow_colour": r.material.surface().emission.map(hex_of),
+                "coat": r.material.surface().coat,
+                "coat_roughness": r.material.surface().coat_roughness,
+                "bump": r.material.surface().bump,
+                "bump_image": r.bump_image.map(|t| t.pixels),
                 "used": r.used,
                 // A textured material's colour above is its image's average.
                 "texture": r.texture.map(|t| json!({
@@ -951,29 +961,18 @@ impl AppHost<'_> {
         let with = if args.get("default").and_then(Value::as_bool) == Some(true) {
             PaintWith::Default
         } else if let Some(hex) = args.get("colour").and_then(Value::as_str) {
-            let h = hex.trim_start_matches('#');
-            let byte = |i: usize| h.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok());
-            let (Some(r), Some(g), Some(b), 6) = (byte(0), byte(2), byte(4), h.len()) else {
-                return Err(format!("colour is #rrggbb, not {hex}."));
-            };
+            let rgb = colour_of(hex)?;
             let name = args
                 .get("name")
                 .and_then(Value::as_str)
                 .unwrap_or(hex)
                 .to_owned();
-            PaintWith::New(prism_doc::Material::colour(&name, [r, g, b]))
+            PaintWith::New(prism_doc::Material::colour(&name, rgb))
         } else {
-            let m = args.get("material");
-            let id = match m {
-                Some(Value::Number(n)) => n.as_u64().map(|n| prism_topo::MaterialId(n as u32)),
-                Some(Value::String(name)) => s.material_named(name),
-                _ => {
-                    return Err(
-                        "Say what to paint with: material (id or name), colour, or default.".into(),
-                    );
-                }
-            };
-            PaintWith::Existing(id.ok_or("No material with that name (get_model lists them).")?)
+            PaintWith::Existing(material_in(s, args).ok_or(
+                "Say what to paint with: material (an id or name from get_model), colour, or \
+                 default.",
+            )?)
         };
         let set = faces
             .iter()
@@ -985,6 +984,48 @@ impl AppHost<'_> {
             "material": s.material_name(m),
             "model": self.model()["materials"],
         }))
+    }
+
+    /// MCP `edit_material`: the settings given, in one undo step.
+    fn edit_material(&mut self, args: &Value) -> Result<Value, String> {
+        use prism_doc::material::srgb_to_linear;
+        let s = &mut self.viewport.session;
+        let id = material_in(s, args).ok_or("No such material (get_model lists them).")?;
+        let (m, _) = s.material(id).ok_or("No such material.")?;
+        let mut m = m.clone();
+        if let Some(name) = args.get("name").and_then(Value::as_str) {
+            m.name = name.trim().to_owned();
+        }
+        let light =
+            |hex: &str| colour_of(hex).map(|c| c.map(|c| srgb_to_linear(f32::from(c) / 255.0)));
+        let p = m.surface_mut();
+        if let Some(hex) = args.get("colour").and_then(Value::as_str) {
+            p.base[..3].copy_from_slice(&light(hex)?);
+        }
+        match args.get("glow_colour") {
+            Some(Value::String(hex)) => p.emission = Some(light(hex)?),
+            Some(Value::Null) => p.emission = None,
+            _ => {}
+        }
+        for (key, to, lo, hi) in [
+            ("opacity", &mut p.base[3], 0.0, 1.0),
+            ("roughness", &mut p.roughness, 0.0, 1.0),
+            ("metalness", &mut p.metalness, 0.0, 1.0),
+            ("glass", &mut p.glass, 0.0, 1.0),
+            ("ior", &mut p.ior, 1.0, 2.5),
+            ("glow", &mut p.glow, 0.0, 100.0),
+            ("coat", &mut p.coat, 0.0, 1.0),
+            ("coat_roughness", &mut p.coat_roughness, 0.0, 1.0),
+            ("bump", &mut p.bump, 0.0, 1.0),
+        ] {
+            let Some(v) = args.get(key) else { continue };
+            match v.as_f64() {
+                Some(x) if (lo..=hi).contains(&x) => *to = x as f32,
+                _ => return Err(format!("{key} is a number from {lo} to {hi}.")),
+            }
+        }
+        s.edit_material(id, m);
+        Ok(json!({"material": id.0, "model": self.model()["materials"]}))
     }
 
     /// Each step is done before the next and before the answer: previews
@@ -1199,6 +1240,32 @@ fn replay(args: &Value) -> Result<Value, String> {
         "matches_recording": if r.result.is_empty() { Value::Null } else { json!(r.ends_with_document(s.document())) },
         "end": {"faces": m.face_count(), "edges": m.edge_count(), "points": m.vertex_count(), "tool": s.tool()},
     }))
+}
+
+/// `#rrggbb` as sRGB.
+fn colour_of(hex: &str) -> Result<[u8; 3], String> {
+    let h = hex.trim_start_matches('#');
+    let byte = |i: usize| h.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok());
+    match (byte(0), byte(2), byte(4), h.len()) {
+        (Some(r), Some(g), Some(b), 6) => Ok([r, g, b]),
+        _ => Err(format!("colour is #rrggbb, not {hex}.")),
+    }
+}
+
+/// A linear colour as `#rrggbb`.
+fn hex_of(c: [f32; 3]) -> String {
+    let [r, g, b] =
+        c.map(|c| (prism_doc::material::linear_to_srgb(c.clamp(0.0, 1.0)) * 255.0).round() as u8);
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+/// The material `args` name, by id or name.
+fn material_in(s: &prism_tools::Session, args: &Value) -> Option<prism_topo::MaterialId> {
+    match args.get("material") {
+        Some(Value::Number(n)) => n.as_u64().map(|n| prism_topo::MaterialId(n as u32)),
+        Some(Value::String(name)) => s.material_named(name),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -2514,6 +2581,64 @@ mod tests {
                 .note
                 .as_ref()
                 .is_some_and(|(t, _)| t.starts_with("fake.jpg: "))
+        );
+    }
+
+    /// MCP `edit_material` (brief 69 part 2): the settings given, in one
+    /// undo step; the Render View gets them all; a wrong one is refused.
+    #[test]
+    fn edit_material_changes_what_is_given() {
+        let (mut chrome, mut viewport, mut files) = parts(prism_tools::scenes::cube());
+        let (mut tabs, mut tool) = (Vec::new(), "tool.select");
+        let mut h = AppHost {
+            chrome: &mut chrome,
+            viewport: &mut viewport,
+            files: &mut files,
+            tab_actions: &mut tabs,
+            last_tool: &mut tool,
+        };
+        let face = value(h.call("get_geometry", &json!({})))["faces"][0]["id"].clone();
+        h.call(
+            "paint",
+            &json!({"faces": [face], "colour": "#cc3322", "name": "Lamp"}),
+        )
+        .expect("painted");
+        let r = value(h.call(
+            "edit_material",
+            &json!({"material": "Lamp", "glow": 12, "glow_colour": "#ffcc88", "glass": 0.5}),
+        ));
+        let m = &r["model"][0];
+        assert_eq!(
+            (&m["glow"], &m["glass"], &m["glow_colour"], &m["colour"]),
+            (
+                &json!(12.0),
+                &json!(0.5),
+                &json!("#ffcc88"),
+                &json!("#cc3322")
+            ),
+            "{r}"
+        );
+        assert!(
+            h.call("edit_material", &json!({"material": "Lamp", "ior": 9}))
+                .is_err()
+        );
+        assert!(
+            h.call("edit_material", &json!({"material": "none"}))
+                .is_err()
+        );
+        let s = &mut viewport.session;
+        let id = s.material_named("Lamp").expect("there");
+        let look = crate::render_live::surface_of(s, id).expect("a surface");
+        assert_eq!((look.glow, look.glass, look.ior), (12.0, 0.5, 1.5));
+        s.handle(&prism_tools::Event {
+            t: 0.0,
+            input: prism_tools::Input::Action {
+                id: "edit.undo".into(),
+            },
+        });
+        assert_eq!(
+            crate::render_live::surface_of(s, id).map(|l| l.glow),
+            Some(0.0)
         );
     }
 

@@ -109,6 +109,33 @@ impl Image {
         Image::read(bytes).ok()
     }
 
+    /// The normal map of its relief (tangent space, green up): white is
+    /// high, `depth` above black, over one copy of `size` (metres). At most
+    /// [`VIEWPORT_MAX`] on a side.
+    pub fn normal_map(&self, size: [f64; 2], depth: f64) -> Option<Image> {
+        let px = self.viewport()?;
+        let (w, h) = (px.width as usize, px.height as usize);
+        let high = |x: usize, y: usize| {
+            let p = &px.rgba[(y % h * w + x % w) * 4..];
+            (f64::from(p[0]) * 0.2126 + f64::from(p[1]) * 0.7152 + f64::from(p[2]) * 0.0722) / 255.0
+        };
+        let per = [w as f64 / size[0], h as f64 / size[1]].map(|n| n * 0.5 * depth);
+        let mut rgb = Vec::with_capacity(w * h * 3);
+        for y in 0..h {
+            for x in 0..w {
+                let across = (high(x + 1, y) - high(x + w - 1, y)) * per[0];
+                // Rows run down, and v up.
+                let up = (high(x, y + h - 1) - high(x, y + 1)) * per[1];
+                let n = prism_math::DVec3::new(-across, -up, 1.0).normalize();
+                rgb.extend(
+                    n.to_array()
+                        .map(|c| ((c * 0.5 + 0.5) * 255.0).round() as u8),
+                );
+            }
+        }
+        Image::from_rgb(px.width, px.height, &rgb)
+    }
+
     /// Its name: the same bytes always give the same id.
     pub fn id(&self) -> ImageId {
         id_of(&self.bytes)
@@ -233,6 +260,28 @@ mod tests {
         assert_eq!(a.average(), Some([200, 100, 50, 255]));
         assert_eq!(Texture::of(&a).size, [1.0, 0.5]);
         assert_eq!(Image::read(b"not an image".to_vec()), Err(NOT_AN_IMAGE));
+    }
+
+    /// A ramp up to the right leans every normal left, and none up or down.
+    #[test]
+    fn a_normal_map_leans_down_the_slope() {
+        let img = image::RgbaImage::from_fn(8, 4, |x, _| {
+            let c = (x * 30) as u8;
+            image::Rgba([c, c, c, 255])
+        });
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png)
+            .expect("png");
+        let n = Image::read(out.into_inner())
+            .unwrap()
+            .normal_map([1.0, 0.5], 0.1)
+            .unwrap();
+        let px = n.viewport().unwrap();
+        let mid = &px.rgba[(8 + 3) * 4..][..3];
+        assert!(
+            mid[0] < 125 && (127..=128).contains(&mid[1]) && mid[2] > 240,
+            "{mid:?}"
+        );
     }
 
     #[test]

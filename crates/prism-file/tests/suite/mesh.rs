@@ -433,9 +433,9 @@ fn obj_writes_and_reads_its_mtl_and_images() {
     let (_, brick) = asm.materials().0.iter().next().unwrap();
     for k in 0..3 {
         assert!(
-            (mm.base[k] - brick.surface().base[k]).abs() < 1e-3,
+            (mm.surface.base[k] - brick.surface().base[k]).abs() < 1e-3,
             "{:?}",
-            mm.base
+            mm.surface.base
         );
     }
     let (built, _) = mesh::build_painted(&m, o.unit.metres(), true, true);
@@ -474,7 +474,7 @@ fn three_mf_carries_colours() {
     // The colour, as near as 8 bits allow.
     let (_, brick) = asm.materials().0.iter().next().unwrap();
     let want = brick.surface().base;
-    for (got, want) in m.materials[0].base.iter().zip(want).take(3) {
+    for (got, want) in m.materials[0].surface.base.iter().zip(want).take(3) {
         assert!((got - want).abs() < 0.01);
     }
 }
@@ -512,4 +512,86 @@ fn a_mesh_welds_at_the_documents_tolerance() {
     let big = mesh::weld_tolerance(&m, 1e5, false, std);
     assert!(big.dist > std.dist, "{big:?}");
     assert_eq!(mesh::weld_tolerance(&m, 1.0, false, std), std);
+}
+
+/// glTF carries glass, glow, clear coat and (as a normal map) bump, and
+/// gives back all but the bump; OBJ carries glow (brief 69 part 2).
+#[test]
+fn gltf_carries_how_a_material_takes_light() {
+    let asm = textured_doc();
+    let (id, brick) = asm.materials().0.iter().next().unwrap();
+    let model = &asm.root().model;
+    let with = |set: &dyn Fn(&mut prism_doc::Material)| {
+        let mut m = brick.clone();
+        set(&mut m);
+        let mut asm = asm.clone();
+        asm.edit_material(*id, m.clone());
+        (asm, m)
+    };
+    let plain = |m: &mut prism_doc::Material| {
+        m.texture = None;
+        let s = m.surface_mut();
+        (s.glass, s.ior, s.coat, s.coat_roughness) = (0.75, 1.33, 0.5, 0.25);
+        s.glow = 8.0;
+    };
+    let lamp = |m: &mut prism_doc::Material| {
+        let s = m.surface_mut();
+        s.glow = 4.0;
+        s.emission = Some([1.0, 0.5, 0.25]);
+    };
+    // A screen: it glows with its image. It has relief too.
+    let screen = |m: &mut prism_doc::Material| {
+        let s = m.surface_mut();
+        (s.glow, s.bump) = (2.0, 0.5);
+    };
+    let sets: [&dyn Fn(&mut prism_doc::Material); 3] = [&plain, &lamp, &screen];
+    for (k, set) in sets.into_iter().enumerate() {
+        let (asm, m) = with(set);
+        let o = ExportOptions::for_format(Format::Glb);
+        let bytes = mesh::export_with(model, None, &o, Some(&asm));
+        let back = mesh::read(&bytes, Format::Glb).expect("reads");
+        let mut got = back.materials[0].surface;
+        let want = m.surface();
+        // An image shows as it is, so its colour is white in the file.
+        got.base = want.base;
+        got.bump = want.bump;
+        assert_eq!(got, want, "material {k}");
+        let text = String::from_utf8_lossy(&bytes);
+        assert_eq!(text.contains("normalTexture"), k == 2);
+        assert_eq!(text.contains("KHR_materials_transmission"), k == 0);
+    }
+    let (asm, _) = with(&lamp);
+    let o = ExportOptions::for_format(Format::Obj);
+    let files = mesh::export_files(model, None, &o, Some(&asm), "lamp");
+    let mut m = mesh::read(&files[0].1, Format::Obj).unwrap();
+    let sibling = |n: &str| files.iter().find(|f| f.0 == n).map(|f| f.1.clone());
+    mesh::obj_materials(&mut m, &files[0].1, &sibling);
+    let s = m.materials[0].surface;
+    assert_eq!((s.glow, s.emission), (4.0, Some([1.0, 0.5, 0.25])));
+}
+
+/// A Prism file keeps every setting and the bump image; a material that
+/// uses none is written as before.
+#[test]
+fn a_file_keeps_how_a_material_takes_light() {
+    let asm = textured_doc();
+    let (id, brick) = asm.materials().0.iter().next().unwrap();
+    let text = serde_json::to_string(brick).unwrap();
+    for key in ["glow", "glass", "ior", "coat", "bump", "emission"] {
+        assert!(!text.contains(key), "{key} in {text}");
+    }
+    let mut m = brick.clone();
+    m.bump_image = m.texture.take();
+    let s = m.surface_mut();
+    (s.glass, s.ior, s.coat, s.bump) = (1.0, 1.33, 0.5, 0.3);
+    (s.glow, s.emission) = (2.0, Some([1.0, 0.5, 0.0]));
+    let mut asm = asm.clone();
+    asm.edit_material(*id, m.clone());
+    let text = serde_json::to_string(&m).unwrap();
+    assert_eq!(
+        serde_json::from_str::<prism_doc::Material>(&text).unwrap(),
+        m
+    );
+    // The bump image counts as used.
+    assert_eq!(asm.purge_counts(), (0, 0));
 }

@@ -1,3 +1,7 @@
+**New: glass, glow, clear coat and bump** (Window > Materials, seen in the Render View). Glass bends light, tints it, and frosts with roughness. Glowing faces light the scene, in their own colour, their image, or a colour you pick. Clear coat adds a lacquer layer. Bump gives relief from the texture or an image of its own. glTF export carries them all.
+
+**Fixed:** Ctrl+Z and other Ctrl shortcuts work right after you use a slider or a button in a panel.
+
 **New: Render View** (Render menu). A window over the viewport shows your model with real light: soft shadows, light bouncing between faces, reflections and metal. It follows the camera and your edits, and the picture sharpens while you watch. Pause it, resize it, or save it as a PNG. Light comes from View Settings, and materials use their roughness and metalness.
 
 **New: Mouse and Navigation settings** (Window > Preferences). Choose which button orbits, pans and zooms, what a two-finger scroll does, the zoom and orbit speed, and which way the wheel zooms.

@@ -12,6 +12,17 @@ use prism_ui::widgets::{SideCard, SideCardResponse, SoftButton, field};
 
 use super::Chrome;
 
+/// Where a loaded image goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum ImageTo {
+    /// Onto a new material.
+    #[default]
+    New,
+    /// A material's texture, or its bump.
+    Texture(prism_topo::MaterialId),
+    Bump(prism_topo::MaterialId),
+}
+
 /// What the panels ask the session to do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PanelOp {
@@ -50,8 +61,7 @@ pub enum PanelOp {
     Style(StyleOp),
     /// The Materials window.
     Material(prism_tools::session::MaterialOp),
-    /// Load an image: onto this material, or as a new one.
-    LoadImage(Option<prism_topo::MaterialId>),
+    LoadImage(ImageTo),
     /// The Fillet window: its kind, or its size as typed.
     Round(prism_tools::session::RoundOp),
     RoundSize(String),
@@ -212,7 +222,7 @@ pub struct Panels {
     pub texture_free_shape: bool,
     /// On the web, the image being picked is for this material (or a new
     /// one); it arrives a few frames later.
-    pub image_for: Option<Option<prism_topo::MaterialId>>,
+    pub image_for: Option<ImageTo>,
     /// The Fillet window (shown only with its tool), and its size field
     /// while it is being typed in.
     pub fillet: bool,

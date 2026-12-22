@@ -206,11 +206,15 @@ impl Builder<'_> {
                 }
                 let rubber = |name: &str| MeshMaterial {
                     name: name.to_owned(),
-                    base: [0.03, 0.03, 0.03, 1.0],
-                    roughness: 0.9,
-                    metalness: 0.0,
+                    surface: prism_doc::Principled {
+                        base: [0.03, 0.03, 0.03, 1.0],
+                        roughness: 0.9,
+                        metalness: 0.0,
+                        ..Default::default()
+                    },
                     texture: None,
                     normal_texture: None,
+                    relief: None,
                 };
                 let mut band = rubber("Tread");
                 // The map baked with Bake Normal Map, else one baked now.

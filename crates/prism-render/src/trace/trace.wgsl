@@ -14,18 +14,26 @@ struct Uniforms {
     sky_horizon: vec4f,
     ground_horizon: vec4f,
     ground_bottom: vec4f,
-    row0: u32, row1: u32, sample: u32, pad0: u32,
-    tris: u32, ground: u32, fade: f32, pad1: u32,
+    row0: u32, row1: u32, sample: u32, lamps: u32,
+    tris: u32, ground: u32, fade: f32, lamp_power: f32,
 }
 
 struct Node { lo: vec3f, first: u32, hi: vec3f, count: u32 }
-struct Tri { v0: vec3f, front: u32, e1: vec3f, back: u32, e2: vec3f, pad: u32 }
+struct Tri { v0: vec3f, front: u32, e1: vec3f, back: u32, e2: vec3f, solid: u32 }
 struct Shade { n: array<vec4f, 3>, front_v: vec4f, back_u: vec4f, back_v: vec4f }
 struct Mat {
     base: vec4f,
     roughness: f32, metalness: f32, texels: u32, width: u32,
-    height: u32, p0: u32, p1: u32, p2: u32,
+    height: u32, bump_texels: u32, bump_width: u32, bump_height: u32,
+    // The light it gives, times its image if `glow_image`; how bright.
+    glow: vec3f, glow_image: u32,
+    // How far white stands above black in the bump image.
+    bump: f32, glass: f32, ior: f32, coat: f32,
+    coat_roughness: f32, brightness: f32, p0: u32, p1: u32,
 }
+// One side of a glowing triangle (twice its number, and 1 for the back),
+// and the share of all the light given up to and with it.
+struct Lamp { side: u32, upto: f32 }
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var<storage, read> nodes: array<Node>;
@@ -33,6 +41,7 @@ struct Mat {
 @group(0) @binding(3) var<storage, read> shades: array<Shade>;
 @group(0) @binding(4) var<storage, read> mats: array<Mat>;
 @group(0) @binding(5) var<storage, read> texels: array<u32>;
+@group(0) @binding(6) var<storage, read> lamps: array<Lamp>;
 @group(1) @binding(0) var<storage, read_write> sums: array<vec4f>;
 @group(1) @binding(1) var picture: texture_storage_2d<rgba8unorm, write>;
 
@@ -107,15 +116,15 @@ fn safe_inverse(d: vec3f) -> vec3f {
     return 1.0 / select(d, tiny, abs(d) < tiny);
 }
 
-// The nearest triangle; or, for `shadow`, how much light gets by before
-// `most` in `t` (1 for all of it).
+// The light that got by, after a `walk` for `shadow`.
+var<private> got_by: vec3f;
+
+// The nearest triangle before `most`; or, for `shadow`, how much light gets
+// by, in `got_by`.
 fn walk(o: vec3f, d: vec3f, most: f32, shadow: bool) -> Hit {
     var best = Hit(most, 0xffffffffu, 0.0, 0.0);
-    var through = 1.0;
-    if u.tris == 0u {
-        if shadow { best.t = 1.0; }
-        return best;
-    }
+    got_by = vec3f(1.0);
+    if u.tris == 0u { return best; }
     let inv = safe_inverse(d);
     var stack: array<u32, 64>;
     var top = 0;
@@ -127,8 +136,11 @@ fn walk(o: vec3f, d: vec3f, most: f32, shadow: bool) -> Hit {
                 let h = meet(i, o, d, best.t);
                 if h.t >= best.t { continue; }
                 if shadow {
-                    through *= 1.0 - opacity(h, d);
-                    if through < 0.001 { return Hit(0.0, i, 0.0, 0.0); }
+                    got_by *= lets_by(h, d);
+                    if all(got_by < vec3f(0.001)) {
+                        got_by = vec3f(0.0);
+                        return best;
+                    }
                 } else {
                     best = h;
                 }
@@ -150,8 +162,12 @@ fn walk(o: vec3f, d: vec3f, most: f32, shadow: bool) -> Hit {
         top--;
         at = stack[top];
     }
-    if shadow { best.t = through; }
     return best;
+}
+
+fn lit(o: vec3f, d: vec3f, most: f32) -> vec3f {
+    walk(o, d, most, true);
+    return got_by;
 }
 
 // ---- Materials ----
@@ -172,18 +188,20 @@ fn texel(m: Mat, x: i32, y: i32) -> vec4f {
     return vec4f(to_linear(c.rgb), c.a);
 }
 
+// Where a hit is on its side's image, in repeats.
+fn place(h: Hit, front: bool) -> vec2f {
+    let s = shades[h.tri];
+    let w = vec3f(1.0 - h.u - h.v, h.u, h.v);
+    if front {
+        return vec2f(dot(w, vec3f(s.n[0].w, s.n[1].w, s.n[2].w)), dot(w, s.front_v.xyz));
+    }
+    return vec2f(dot(w, s.back_u.xyz), dot(w, s.back_v.xyz));
+}
+
 // The colour and opacity at a hit.
 fn colour(m: Mat, h: Hit, front: bool) -> vec4f {
     if m.width == 0u { return m.base; }
-    let s = shades[h.tri];
-    let w = vec3f(1.0 - h.u - h.v, h.u, h.v);
-    var q: vec2f;
-    if front {
-        q = vec2f(dot(w, vec3f(s.n[0].w, s.n[1].w, s.n[2].w)), dot(w, s.front_v.xyz));
-    } else {
-        q = vec2f(dot(w, s.back_u.xyz), dot(w, s.back_v.xyz));
-    }
-    q = q * vec2f(f32(m.width), f32(m.height)) - 0.5;
+    let q = place(h, front) * vec2f(f32(m.width), f32(m.height)) - 0.5;
     let f = floor(q);
     let x = i32(f.x);
     let y = i32(f.y);
@@ -196,23 +214,116 @@ fn colour(m: Mat, h: Hit, front: bool) -> vec4f {
     return vec4f(c.rgb, c.a * m.base.a);
 }
 
-fn opacity(h: Hit, d: vec3f) -> f32 {
-    let front = side(h, d);
-    let m = mats[select(tris[h.tri].back, tris[h.tri].front, front)];
-    if m.width == 0u { return m.base.a; }
-    return colour(m, h, front).a;
+// The bump image's height at a pixel, 0 to 1: its grey as stored.
+fn high(m: Mat, x: i32, y: i32) -> f32 {
+    let w = i32(m.bump_width);
+    let h = i32(m.bump_height);
+    let i = ((y % h + h) % h) * w + (x % w + w) % w;
+    return brightness(unpack4x8unorm(texels[m.bump_texels + u32(i)]).rgb);
 }
 
-// A metallic-roughness surface: a matt part under a clear reflecting one
-// (GGX), or metal.
-struct Look { base: vec3f, metal: f32, alpha: f32, matt: bool }
+// The slope of the bump at a hit, along the face, as height over distance.
+fn slope(m: Mat, h: Hit, front: bool) -> vec3f {
+    let size = vec2f(f32(m.bump_width), f32(m.bump_height));
+    let q = place(h, front) * size - 0.5;
+    let f = floor(q);
+    let x = i32(f.x);
+    let y = i32(f.y);
+    let k = q - f;
+    // Heights of the four by four pixels around, without the corners.
+    let a = high(m, x, y);
+    let b = high(m, x + 1, y);
+    let c = high(m, x, y + 1);
+    let d = high(m, x + 1, y + 1);
+    // Each pixel's own slope (between its neighbours), then between them.
+    let across = mix(
+        mix(b - high(m, x - 1, y), high(m, x + 2, y) - a, k.x),
+        mix(d - high(m, x - 1, y + 1), high(m, x + 2, y + 1) - c, k.x),
+        k.y,
+    ) * 0.5 * size.x * m.bump;
+    let down = mix(
+        mix(c - high(m, x, y - 1), d - high(m, x + 1, y - 1), k.x),
+        mix(high(m, x, y + 2) - a, high(m, x + 1, y + 2) - b, k.x),
+        k.y,
+    ) * 0.5 * size.y * m.bump;
+    // From the image's ways to the triangle's edges, to space.
+    let q0 = place(Hit(0.0, h.tri, 0.0, 0.0), front);
+    let q1 = place(Hit(0.0, h.tri, 1.0, 0.0), front) - q0;
+    let q2 = place(Hit(0.0, h.tri, 0.0, 1.0), front) - q0;
+    let e1 = tris[h.tri].e1;
+    let e2 = tris[h.tri].e2;
+    let n = cross(e1, e2);
+    let g = dot(vec2f(across, down), q1) * cross(e2, n)
+        + dot(vec2f(across, down), q2) * cross(n, e1);
+    return g / max(dot(n, n), 1e-30);
+}
+
+// How much light goes straight by a face to what it would shade. Glass
+// casts a light shadow in its colour; the light it would gather is left
+// out.
+fn lets_by(h: Hit, d: vec3f) -> vec3f {
+    let front = side(h, d);
+    let tri = tris[h.tri];
+    let m = mats[select(tri.back, tri.front, front)];
+    if m.width == 0u && m.glass == 0.0 { return vec3f(1.0 - m.base.a); }
+    let c = colour(m, h, front);
+    let k = look(m, c, front, tri.solid == 1u);
+    let cosine = abs(dot(normalize(cross(tri.e1, tri.e2)), d));
+    let passed = (1.0 - m.metalness) * m.glass * k.tint * (1.0 - schlick(vec3f(k.f0), cosine));
+    return 1.0 - c.a + c.a * passed;
+}
+
+// How a surface takes light. From the top: a clear coat, then a part that
+// reflects (GGX; all of it in a metal), then glass and a matt part.
+struct Look {
+    base: vec3f, metal: f32,
+    // The reflecting part's roughness squared, its reflection head on.
+    alpha: f32, f0: f32,
+    coat: f32, coat_alpha: f32,
+    glass: f32, tint: vec3f,
+    // The index on this side over the one beyond; a thin pane has the
+    // same on both sides, and lets light straight through.
+    eta: f32, thin: bool,
+    matt: bool,
+}
+
+fn look(m: Mat, c: vec4f, front: bool, solid: bool) -> Look {
+    let r = (m.ior - 1.0) / (m.ior + 1.0);
+    return Look(
+        c.rgb, m.metalness,
+        max(m.roughness * m.roughness, 0.002), r * r,
+        m.coat, max(m.coat_roughness * m.coat_roughness, 0.002),
+        // A solid's colour is met going in and coming out: half each.
+        m.glass, select(c.rgb, sqrt(c.rgb), solid),
+        select(1.0 / m.ior, m.ior, solid && !front), !solid,
+        false,
+    );
+}
+
+fn paper(c: vec3f) -> Look {
+    return Look(c, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, c, 1.0, true, true);
+}
 
 fn schlick(f0: vec3f, c: f32) -> vec3f {
     return f0 + (1.0 - f0) * pow(clamp(1.0 - c, 0.0, 1.0), 5.0);
 }
 
-fn mirror_colour(k: Look) -> vec3f {
-    return select(mix(vec3f(0.04), k.base, k.metal), vec3f(0.0), k.matt);
+// How much is reflected at a cosine: Schlick's sum, or for glass the exact
+// one, which knows when none gets out.
+fn fresnel(k: Look, c: f32) -> vec3f {
+    let metal = schlick(k.base, c);
+    if k.glass == 0.0 { return mix(schlick(vec3f(k.f0), c), metal, k.metal); }
+    let s2 = k.eta * k.eta * (1.0 - c * c);
+    var f = 1.0;
+    if s2 < 1.0 {
+        let ct = sqrt(1.0 - s2);
+        let rs = (k.eta * c - ct) / (k.eta * c + ct);
+        let rp = (k.eta * ct - c) / (k.eta * ct + c);
+        f = 0.5 * (rs * rs + rp * rp);
+        // A pane reflects at both its faces, back and forth.
+        if k.thin { f = 2.0 * f / (1.0 + f); }
+    }
+    return mix(vec3f(f), metal, k.metal);
 }
 
 fn g1(c: f32, a: f32) -> f32 {
@@ -221,47 +332,70 @@ fn g1(c: f32, a: f32) -> f32 {
 
 fn brightness(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
 
-// How often to follow the reflection rather than the matt part.
-fn mirror_share(k: Look, v: vec3f) -> f32 {
-    if k.matt { return 0.0; }
-    let f = brightness(schlick(mirror_colour(k), v.z));
-    let d = brightness(k.base) * (1.0 - k.metal) * (1.0 - f);
-    return clamp(f / max(f + d, 1e-6), 0.1, 1.0 - 0.1 * (1.0 - k.metal));
+fn coat_share(k: Look, c: f32) -> f32 {
+    return k.coat * (0.04 + 0.96 * pow(clamp(1.0 - c, 0.0, 1.0), 5.0));
 }
 
-// What leaves toward v of the light from l (times the cosine), and how
-// likely `choose` is to pick l. Both about the normal z.
+// How often a tiny mirror that is part glass reflects, met at a cosine.
+fn turns_back(k: Look, c: f32) -> f32 {
+    if k.glass == 0.0 { return 1.0; }
+    let f = brightness(fresnel(k, c));
+    let tint = max(k.tint.r, max(k.tint.g, k.tint.b));
+    return f / max(f + (1.0 - k.metal) * (1.0 - f) * k.glass * tint, 1e-6);
+}
+
+// How often to follow the coat, the tiny mirrors (back or through), and
+// the matt part.
+fn shares(k: Look, v: vec3f) -> vec3f {
+    if k.matt { return vec3f(0.0, 0.0, 1.0); }
+    let f = brightness(fresnel(k, v.z));
+    let deep = (1.0 - k.metal) * (1.0 - f);
+    let rest = 1.0 - k.metal;
+    let s = vec3f(
+        coat_share(k, v.z),
+        f + deep * k.glass * max(k.tint.r, max(k.tint.g, k.tint.b)),
+        deep * (1.0 - k.glass) * brightness(k.base),
+    );
+    // Never too seldom, or the few paths that go there make specks.
+    let least = 0.1 * vec3f(k.coat, 1.0, rest * (1.0 - k.glass));
+    let w = max(s, least);
+    return w / dot(w, vec3f(1.0));
+}
+
+// A reflecting layer's light, without its colour, and how likely
+// `tiny_mirror` is to send v to l.
+fn gloss(alpha: f32, v: vec3f, l: vec3f, h: vec3f) -> vec2f {
+    let a2 = alpha * alpha;
+    let q = h.z * h.z * (a2 - 1.0) + 1.0;
+    let p = g1(v.z, alpha) * a2 / (PI * q * q) / (4.0 * v.z);
+    return vec2f(p * g1(l.z, alpha), p);
+}
+
+// What leaves toward v of the light from l on the same side (times the
+// cosine), and how likely `choose` is to pick l. Both about the normal z.
 fn reflect_light(k: Look, v: vec3f, l: vec3f) -> vec4f {
     if l.z <= 0.0 || v.z <= 0.0 { return vec4f(0.0); }
+    if k.matt { return vec4f(k.base, 1.0) * l.z / PI; }
     let h = normalize(v + l);
     let hv = max(dot(h, v), 0.0);
-    let f = select(schlick(mirror_colour(k), hv), vec3f(0.0), k.matt);
-    let matt = k.base * (1.0 - k.metal) * (1.0 - f) / PI;
-    var mirror = vec3f(0.0);
-    var p = 0.0;
-    if !k.matt {
-        let a2 = k.alpha * k.alpha;
-        let q = h.z * h.z * (a2 - 1.0) + 1.0;
-        let d = a2 / (PI * q * q);
-        let gv = g1(v.z, k.alpha);
-        mirror = f * d * gv * g1(l.z, k.alpha) / (4.0 * v.z * l.z);
-        p = gv * d / (4.0 * v.z);
+    let f = fresnel(k, hv);
+    let share = shares(k, v);
+    let matt = k.base * (1.0 - k.metal) * (1.0 - k.glass) * (1.0 - f) * l.z / PI;
+    let mirror = gloss(k.alpha, v, l, h);
+    var out = matt + f * mirror.x;
+    var p = share.z * l.z / PI + share.y * turns_back(k, hv) * mirror.y;
+    if k.coat > 0.0 {
+        let coat = gloss(k.coat_alpha, v, l, h);
+        out = out * (1.0 - coat_share(k, v.z)) + coat_share(k, hv) * coat.x;
+        p += share.x * coat.y;
     }
-    let share = mirror_share(k, v);
-    return vec4f((matt + mirror) * l.z, mix(l.z / PI, p, share));
+    return vec4f(out, p);
 }
 
-// A direction to follow the light back along.
-fn choose(k: Look, v: vec3f) -> vec3f {
-    let pick = rand();
+// The normal of one of the tiny mirrors seen from v (Heitz 2018).
+fn tiny_mirror(a: f32, v: vec3f) -> vec3f {
     let r = rand2();
     let phi = 2.0 * PI * r.y;
-    if pick >= mirror_share(k, v) {
-        let s = sqrt(r.x);
-        return vec3f(s * cos(phi), s * sin(phi), sqrt(max(1.0 - r.x, 0.0)));
-    }
-    // One of the tiny mirrors seen from v (Heitz 2018).
-    let a = k.alpha;
     let vh = normalize(vec3f(a * v.x, a * v.y, v.z));
     let len = vh.x * vh.x + vh.y * vh.y;
     var t1 = vec3f(1.0, 0.0, 0.0);
@@ -272,8 +406,81 @@ fn choose(k: Look, v: vec3f) -> vec3f {
     let half = 0.5 * (1.0 + vh.z);
     let p2 = (1.0 - half) * sqrt(max(1.0 - p1 * p1, 0.0)) + half * s * sin(phi);
     let n = p1 * t1 + p2 * t2 + sqrt(max(1.0 - p1 * p1 - p2 * p2, 0.0)) * vh;
-    let h = normalize(vec3f(a * n.x, a * n.y, max(n.z, 0.0)));
-    return reflect(-v, h);
+    return normalize(vec3f(a * n.x, a * n.y, max(n.z, 0.0)));
+}
+
+// A direction to follow the light back along, what is left of it, and how
+// likely it was (0 through glass, where no other way is weighed against it).
+struct Way { l: vec3f, left: vec3f, p: f32 }
+
+fn choose(k: Look, v: vec3f) -> Way {
+    let share = shares(k, v);
+    let pick = rand();
+    var l: vec3f;
+    if pick < share.x {
+        l = reflect(-v, tiny_mirror(k.coat_alpha, v));
+    } else if pick < share.x + share.y {
+        let h = tiny_mirror(k.alpha, v);
+        let hv = max(dot(h, v), 0.0);
+        let back = turns_back(k, hv);
+        l = reflect(-v, h);
+        if rand() >= back {
+            if !k.thin { l = refract(-v, h, k.eta); }
+            // All that gets in goes through: what tiny facets would shade is
+            // kept, or frosted glass would look sooty. (Past the angle where
+            // glass turns to a mirror nothing gets in.)
+            l.z = min(-abs(l.z), -1e-4);
+            let through = (1.0 - fresnel(k, hv)) * (1.0 - k.metal) * k.glass
+                * k.tint * (1.0 - coat_share(k, v.z));
+            return Way(normalize(l), through / (share.y * (1.0 - back)), 0.0);
+        }
+    } else {
+        let r = rand2();
+        let s = sqrt(r.x);
+        let phi = 2.0 * PI * r.y;
+        l = vec3f(s * cos(phi), s * sin(phi), sqrt(max(1.0 - r.x, 0.0)));
+    }
+    let f = reflect_light(k, v, l);
+    if f.w <= 0.0 { return Way(l, vec3f(0.0), 0.0); }
+    return Way(l, f.rgb / f.w, f.w);
+}
+
+// ---- Glowing faces ----
+
+struct Aim { at: vec3f, n: vec3f, light: vec3f, p: f32 }
+
+// A place on one of the glowing faces, brighter and bigger ones oftener;
+// `p` is how likely, for each unit of area.
+fn aim_at_lamp() -> Aim {
+    let r = rand();
+    var lo = 0u;
+    var hi = u.lamps - 1u;
+    while lo < hi {
+        let mid = (lo + hi) / 2u;
+        if lamps[mid].upto <= r { lo = mid + 1u; } else { hi = mid; }
+    }
+    let tri = tris[lamps[lo].side / 2u];
+    let front = lamps[lo].side % 2u == 0u;
+    let m = mats[select(tri.back, tri.front, front)];
+    let q = rand2();
+    let s = sqrt(q.x);
+    let h = Hit(0.0, lamps[lo].side / 2u, s * (1.0 - q.y), s * q.y);
+    let c = colour(m, h, front);
+    return Aim(
+        tri.v0 + tri.e1 * h.u + tri.e2 * h.v,
+        normalize(cross(tri.e1, tri.e2)) * select(-1.0, 1.0, front),
+        glow(m, c) * c.a,
+        m.brightness / u.lamp_power,
+    );
+}
+
+fn glow(m: Mat, c: vec4f) -> vec3f {
+    return m.glow * select(vec3f(1.0), c.rgb, m.glow_image == 1u);
+}
+
+// Two ways to find the same light: how far to trust the one with `a`.
+fn trust(a: f32, b: f32) -> f32 {
+    return a * a / max(a * a + b * b, 1e-30);
 }
 
 // ---- Light from outside ----
@@ -306,6 +513,10 @@ fn path(o0: vec3f, d0: vec3f) -> vec3f {
     var bounce = 0;
     var passes = 0;
     var seen = true;
+    // The last face that could have aimed at a lamp, and how likely it was
+    // to send the path this way (0: none yet).
+    var last = o0;
+    var last_p = 0.0;
     loop {
         var h = walk(o, d, FAR, false);
         // The ground, seen from above only. A face lying on it wins.
@@ -334,12 +545,14 @@ fn path(o0: vec3f, d0: vec3f) -> vec3f {
         var flat_n: vec3f;
         var start = p;
         var k: Look;
+        var inside = false;
+        var bumped = false;
         if on_ground {
             p.z = u.ground_z;
             start = p;
             n = vec3f(0.0, 0.0, 1.0);
             flat_n = n;
-            k = Look(u.ground_bottom.rgb, 0.0, 1.0, true);
+            k = paper(u.ground_bottom.rgb);
         } else {
             let front = side(h, d);
             let tri = tris[h.tri];
@@ -352,6 +565,18 @@ fn path(o0: vec3f, d0: vec3f) -> vec3f {
                 if passes > PASSES { break; }
                 o = p - flat_n * nudge(p);
                 continue;
+            }
+            // The light it gives.
+            if m.brightness > 0.0 {
+                var got = carry * glow(m, c);
+                if last_p > 0.0 {
+                    let to = p - last;
+                    let there = m.brightness / u.lamp_power * dot(to, to)
+                        / max(-dot(normalize(to), flat_n), 1e-6);
+                    got *= trust(last_p, there);
+                }
+                if !seen { got *= min(1.0, CLAMP / max(brightness(got), 1e-6)); }
+                light += got;
             }
             let s = shades[h.tri];
             let w = vec3f(1.0 - h.u - h.v, h.u, h.v);
@@ -369,45 +594,84 @@ fn path(o0: vec3f, d0: vec3f) -> vec3f {
             start = p - (min(dot(q0, n0), 0.0) * n0 * w.x
                 + min(dot(q1, n1), 0.0) * n1 * w.y
                 + min(dot(q2, n2), 0.0) * n2 * w.z);
+            if m.bump > 0.0 {
+                bumped = true;
+                n = normalize(n - slope(m, h, front));
+            }
             // Never a normal that faces away from the eye.
             let away = dot(n, d);
             if away > -0.001 { n = normalize(n - d * (away + 0.001)); }
-            k = Look(c.rgb, m.metalness, max(m.roughness * m.roughness, 0.002), false);
+            let solid = tri.solid == 1u;
+            k = look(m, c, front, solid);
+            inside = solid && !front;
         }
         let axes = frame(n);
         let v = -d * axes;
+        let below = p - flat_n * nudge(p);
         start += flat_n * nudge(start);
 
         // The sun.
-        if u.sun_light > 0.0 {
+        if u.sun_light > 0.0 && !inside {
             let r = rand2();
             let a = 2.0 * PI * r.y;
             let sun = normalize(frame(u.sun)
                 * vec3f(sqrt(r.x) * u.spread * vec2f(cos(a), sin(a)), 1.0));
             let f = reflect_light(k, v, sun * axes);
-            if f.w > 0.0 {
+            // A bump may lean toward a sun that is behind the face.
+            if f.w > 0.0 && !(bumped && dot(sun, flat_n) <= 0.0) {
                 var got = carry * f.rgb * PI * u.sun_light * SUN_COLOUR;
                 if !seen { got *= min(1.0, CLAMP / max(brightness(got), 1e-6)); }
                 // The ground hides the sun from what is under it.
                 if !(u.ground == 1u && start.z < u.ground_z && sun.z > 0.0) {
-                    light += got * walk(start, sun, FAR, true).t;
+                    light += got * lit(start, sun, FAR);
                 }
             }
         }
 
-        bounce++;
-        if bounce > BOUNCES { break; }
-        let l = choose(k, v);
-        let f = reflect_light(k, v, l);
-        if f.w <= 0.0 { break; }
-        carry *= f.rgb / f.w;
-        d = normalize(axes * l);
-        // A smooth normal can send it into the flat triangle: turned back
-        // out, so no light is lost at a ball's rim.
+        // A glowing face.
+        if u.lamps > 0u && !inside {
+            let a = aim_at_lamp();
+            let to = a.at - start;
+            let far = length(to);
+            let l = to / max(far, 1e-20);
+            let facing = -dot(l, a.n);
+            let f = reflect_light(k, v, l * axes);
+            if f.w > 0.0 && facing > 0.0 && !(bumped && dot(l, flat_n) <= 0.0)
+                && !(u.ground == 1u && start.z >= u.ground_z && a.at.z < u.ground_z) {
+                let there = a.p * far * far / facing;
+                var got = carry * f.rgb * a.light * trust(there, f.w) / there;
+                if !seen { got *= min(1.0, CLAMP / max(brightness(got), 1e-6)); }
+                light += got * lit(start, l, far * 0.9999 - nudge(a.at));
+            }
+        }
+
+        let way = choose(k, v);
+        if all(way.left <= vec3f(0.0)) { break; }
+        carry *= way.left;
+        d = normalize(axes * way.l);
+        // Through glass, or about inside it: not a bounce, and what it
+        // meets counts as the last face's light.
+        let through = way.l.z < 0.0;
+        if through || inside {
+            passes++;
+            if passes > PASSES { break; }
+        } else {
+            bounce++;
+            if bounce > BOUNCES { break; }
+            seen = false;
+            last = start;
+            last_p = way.p;
+        }
+        // A smooth normal can send it to the wrong side of the flat
+        // triangle: turned back, so no light is lost at a ball's rim.
         let into = dot(d, flat_n);
-        if into <= 0.0 { d -= 2.0 * into * flat_n; }
-        o = start;
-        seen = false;
+        if through {
+            if into >= 0.0 { d -= 2.0 * into * flat_n; }
+            o = below;
+        } else {
+            if into <= 0.0 { d -= 2.0 * into * flat_n; }
+            o = start;
+        }
         // Dim paths end early, the rest make up for them.
         if bounce > 2 {
             let keep = clamp(max(carry.r, max(carry.g, carry.b)), 0.05, 1.0);

@@ -26,6 +26,8 @@ pub struct MaterialRow {
     pub material: Material,
     /// Its texture, if it has one.
     pub texture: Option<TextureRow>,
+    /// The bump image, if it has one of its own.
+    pub bump_image: Option<TextureRow>,
     /// Its texture's image, for the window's picture of it.
     pub image: Option<prism_doc::ImageId>,
 }
@@ -61,7 +63,12 @@ pub enum MaterialOp {
     },
     /// The material goes back to its colour.
     RemoveTexture(MaterialId),
+    /// The bump comes from the texture again.
+    RemoveBump(MaterialId),
 }
+
+/// The bump a newly loaded bump image starts with.
+const FIRST_BUMP: f32 = 0.2;
 
 /// Said when a texture size cannot be read.
 pub const NOT_A_SIZE: &str = "Type a size greater than zero, such as 1.2 or 600mm.";
@@ -139,9 +146,22 @@ impl Session {
         self.doc.assembly().image(id)
     }
 
-    /// How a material takes light (the Render View).
-    pub fn material_surface(&self, id: MaterialId) -> Option<prism_doc::material::Principled> {
-        self.doc.assembly().material(id).map(Material::surface)
+    /// Change a material as one undo step of its own.
+    pub fn edit_material(&mut self, id: MaterialId, material: Material) {
+        self.cancel();
+        self.run(Command::EditMaterial { id, material });
+        self.mark_all_dirty();
+    }
+
+    /// A material, and the image its relief comes from with its depth in
+    /// metres (the Render View).
+    pub fn material(&self, id: MaterialId) -> Option<(&Material, Option<(&Image, f64)>)> {
+        let asm = self.doc.assembly();
+        let m = asm.material(id)?;
+        let relief = m
+            .relief()
+            .and_then(|(image, depth)| Some((asm.image(image)?, depth)));
+        Some((m, relief))
     }
 
     /// The document's materials, used ones first, then by name.
@@ -154,12 +174,17 @@ impl Session {
             .iter()
             .map(|(id, m)| {
                 let s = m.surface();
+                let row = |t: &Option<Texture>| {
+                    let t = t.as_ref()?;
+                    let i = asm.images().get(&t.image)?;
+                    Some(TextureRow {
+                        pixels: [i.width, i.height],
+                        size: t.size,
+                        size_text: t.size.map(|x| self.number.show(x)),
+                    })
+                };
                 let image = m.texture.as_ref().and_then(|t| asm.images().get(&t.image));
-                let texture = m.texture.as_ref().zip(image).map(|(t, i)| TextureRow {
-                    pixels: [i.width, i.height],
-                    size: t.size,
-                    size_text: t.size.map(|x| self.number.show(x)),
-                });
+                let texture = row(&m.texture);
                 // A textured material's swatch: its image's average colour.
                 let mut srgba = m.srgba();
                 if let Some(a) = image.and_then(|i| i.viewport()).map(|p| p.average) {
@@ -175,6 +200,7 @@ impl Session {
                     name: m.name.clone(),
                     srgba,
                     texture,
+                    bump_image: row(&m.bump_image),
                     roughness: s.roughness,
                     metalness: s.metalness,
                     used: !unused.contains(id),
@@ -226,22 +252,29 @@ impl Session {
                 keep_shape,
             } => {
                 let mut m = self.doc.assembly().material(id).cloned()?;
-                let t = m.texture.as_mut()?;
+                let mut size = m.image_size()?;
                 let Some(x) = self.number.length(text.trim()).filter(|x| *x > 0.0) else {
                     self.material_refused = Some(NOT_A_SIZE);
                     return None;
                 };
                 let k = usize::from(height);
-                let ratio = t.size[1 - k] / t.size[k];
-                t.size[k] = x;
+                let ratio = size[1 - k] / size[k];
+                size[k] = x;
                 if keep_shape && ratio.is_finite() {
-                    t.size[1 - k] = x * ratio;
+                    size[1 - k] = x * ratio;
                 }
+                m.set_image_size(size);
                 self.run(Command::EditMaterial { id, material: m });
             }
             MaterialOp::RemoveTexture(id) => {
                 let mut m = self.doc.assembly().material(id).cloned()?;
                 if m.texture.take().is_some() {
+                    self.run(Command::EditMaterial { id, material: m });
+                }
+            }
+            MaterialOp::RemoveBump(id) => {
+                let mut m = self.doc.assembly().material(id).cloned()?;
+                if m.bump_image.take().is_some() {
                     self.run(Command::EditMaterial { id, material: m });
                 }
             }
@@ -288,10 +321,12 @@ impl Session {
         let tool = match target.and_then(|id| Some((id, self.doc.assembly().material(id)?.clone())))
         {
             Some((id, mut m)) => {
-                if let Some(old) = &m.texture {
-                    texture.size = [old.size[0], old.size[0] * texture.size[1]];
+                if let Some(old) = m.image_size() {
+                    texture.size = [old[0], old[0] * texture.size[1]];
                 }
+                let size = texture.size;
                 m.texture = Some(texture);
+                m.set_image_size(size);
                 self.run(Command::Batch {
                     commands: vec![add, Command::EditMaterial { id, material: m }],
                 });
@@ -315,6 +350,35 @@ impl Session {
         };
         self.mark_all_dirty();
         Ok(tool)
+    }
+
+    /// A bump image for material `id` (brief 69 part 2), at the texture's
+    /// size if it has one. Starts the bump if there was none. One undo step.
+    pub fn load_bump(&mut self, id: MaterialId, bytes: Vec<u8>) -> Result<(), &'static str> {
+        let image = Image::read(bytes)?;
+        let Some(mut m) = self.doc.assembly().material(id).cloned() else {
+            return Ok(());
+        };
+        let mut t = Texture::of(&image);
+        match (&m.texture, &m.bump_image) {
+            (Some(of), _) => t.size = of.size,
+            (None, Some(old)) => t.size = [old.size[0], old.size[0] * t.size[1]],
+            _ => {}
+        }
+        m.bump_image = Some(t);
+        let s = m.surface_mut();
+        if s.bump == 0.0 {
+            s.bump = FIRST_BUMP;
+        }
+        self.cancel();
+        self.run(Command::Batch {
+            commands: vec![
+                Command::AddImage { image },
+                Command::EditMaterial { id, material: m },
+            ],
+        });
+        self.mark_all_dirty();
+        Ok(())
     }
 
     /// Why the Materials window's last request was refused (taken once,

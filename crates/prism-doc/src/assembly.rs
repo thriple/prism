@@ -3769,6 +3769,12 @@ impl Assembly {
             {
                 m.texture = None;
             }
+            if m.bump_image
+                .as_ref()
+                .is_some_and(|t| !self.images.contains_key(&t.image))
+            {
+                m.bump_image = None;
+            }
         }
         self
     }
@@ -3778,7 +3784,7 @@ impl Assembly {
         let used: BTreeSet<&crate::image::ImageId> = self
             .materials
             .values()
-            .filter_map(|m| m.texture.as_ref().map(|t| &t.image))
+            .flat_map(|m| m.images())
             // A wheel's baked normal map (brief 57).
             .chain(
                 self.defs
@@ -3801,7 +3807,7 @@ impl Assembly {
             .materials
             .iter()
             .filter(|(id, _)| !gone.contains(*id))
-            .filter_map(|(_, m)| m.texture.as_ref().map(|t| &t.image))
+            .flat_map(|(_, m)| m.images())
             .chain(
                 self.defs
                     .values()

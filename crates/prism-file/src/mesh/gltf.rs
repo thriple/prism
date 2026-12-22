@@ -2,6 +2,8 @@
 //! Only triangle primitives, with each node's transform applied.
 
 use prism_math::{DMat4, DQuat, DVec3};
+use std::collections::BTreeSet;
+
 use serde_json::{Value, json};
 
 use prism_doc::image::ImageKind;
@@ -179,11 +181,12 @@ pub fn write_scene(sc: &Scene) -> Vec<u8> {
         .collect();
     // Materials, and their images in the binary chunk.
     let (mut images, mut textures, mut materials) = (Vec::new(), Vec::new(), Vec::new());
+    let mut extensions: BTreeSet<&str> = BTreeSet::new();
     for mm in &sc.materials {
         let mut pbr = json!({
-            "baseColorFactor": mm.base,
-            "metallicFactor": mm.metalness,
-            "roughnessFactor": mm.roughness,
+            "baseColorFactor": mm.surface.base,
+            "metallicFactor": mm.surface.metalness,
+            "roughnessFactor": mm.surface.roughness,
         });
         if let Some(t) = &mm.texture {
             pad(&mut bin, 0);
@@ -198,9 +201,25 @@ pub fn write_scene(sc: &Scene) -> Vec<u8> {
             textures.push(json!({"source": images.len() - 1, "sampler": 0}));
             pbr["baseColorTexture"] = json!({"index": textures.len() - 1});
             // The image shows as it is; the material keeps its opacity.
-            pbr["baseColorFactor"] = json!([1.0, 1.0, 1.0, mm.base[3]]);
+            pbr["baseColorFactor"] = json!([1.0, 1.0, 1.0, mm.surface.base[3]]);
         }
         let mut x = json!({"name": mm.name, "pbrMetallicRoughness": pbr, "doubleSided": true});
+        let own = mm.texture.as_ref().map(|_| textures.len() - 1);
+        light_out(&mm.surface, own, &mut x, &mut extensions);
+        // The wheels' own maps win (nothing has both).
+        if let Some(map) = mm
+            .relief
+            .as_ref()
+            .and_then(|r| r.image.normal_map(r.size, r.depth))
+        {
+            pad(&mut bin, 0);
+            let at = bin.len();
+            bin.extend_from_slice(&map.bytes);
+            views.push(json!({"buffer": 0, "byteOffset": at, "byteLength": map.bytes.len()}));
+            images.push(json!({"bufferView": views.len() - 1, "mimeType": "image/png"}));
+            textures.push(json!({"source": images.len() - 1, "sampler": 0}));
+            x["normalTexture"] = json!({"index": textures.len() - 1});
+        }
         if let Some(t) = &mm.normal_texture {
             pad(&mut bin, 0);
             let at = bin.len();
@@ -212,10 +231,10 @@ pub fn write_scene(sc: &Scene) -> Vec<u8> {
             // A normal map is lit from both sides only with its own sides.
             x["doubleSided"] = json!(false);
         }
-        if mm.base[3] < 1.0 {
+        if mm.surface.base[3] < 1.0 {
             x["alphaMode"] = json!("BLEND");
         }
-        if let Some(size) = mm.texture.as_ref().and_then(|t| t.size) {
+        if let Some(size) = mm.image_size() {
             // Prism's own: one copy's size in metres, so a re-import keeps it.
             x["extras"] = json!({"prism_texture_size_m": size});
         }
@@ -254,6 +273,9 @@ pub fn write_scene(sc: &Scene) -> Vec<u8> {
     });
     if !materials.is_empty() {
         doc["materials"] = json!(materials);
+    }
+    if !extensions.is_empty() {
+        doc["extensionsUsed"] = json!(extensions);
     }
     if !images.is_empty() {
         doc["images"] = json!(images);
@@ -718,20 +740,117 @@ impl Doc<'_> {
                             .filter(|s| s[0] > 0.0 && s[1] > 0.0);
                         i
                     });
+                let mut surface = prism_doc::Principled {
+                    base,
+                    // glTF's defaults are fully rough and metal.
+                    roughness: num("roughnessFactor", 1.0).clamp(0.0, 1.0),
+                    metalness: num("metallicFactor", 1.0).clamp(0.0, 1.0),
+                    ..Default::default()
+                };
+                light_in(x, texture.is_some(), &mut surface);
                 MeshMaterial {
                     name: x
                         .get("name")
                         .and_then(Value::as_str)
                         .map_or_else(|| format!("Material {}", k + 1), str::to_owned),
-                    base,
-                    // glTF's defaults are fully rough and metal.
-                    roughness: num("roughnessFactor", 1.0).clamp(0.0, 1.0),
-                    metalness: num("metallicFactor", 1.0).clamp(0.0, 1.0),
+                    surface,
                     texture,
                     normal_texture: None,
+                    relief: None,
                 }
             })
             .collect()
+    }
+}
+
+/// A surface's glow, glass and clear coat as glTF has them (Khronos'
+/// extensions). `image`: its colour's texture, to glow with.
+fn light_out(
+    s: &prism_doc::Principled,
+    image: Option<usize>,
+    x: &mut Value,
+    used: &mut BTreeSet<&str>,
+) {
+    let mut ext = |name: &'static str, v: Value| {
+        x["extensions"][name] = v;
+        used.insert(name);
+    };
+    if s.glass > 0.0 {
+        ext(
+            "KHR_materials_transmission",
+            json!({"transmissionFactor": s.glass}),
+        );
+    }
+    if s.ior != prism_doc::material::IOR {
+        ext("KHR_materials_ior", json!({"ior": s.ior}));
+    }
+    if s.coat > 0.0 {
+        ext(
+            "KHR_materials_clearcoat",
+            json!({"clearcoatFactor": s.coat, "clearcoatRoughnessFactor": s.coat_roughness}),
+        );
+    }
+    if s.glow > 0.0 {
+        ext(
+            "KHR_materials_emissive_strength",
+            json!({"emissiveStrength": s.glow}),
+        );
+        x["emissiveFactor"] = match (s.emission, image) {
+            (Some(c), _) => json!(c),
+            (None, Some(i)) => {
+                x["emissiveTexture"] = json!({"index": i});
+                json!([1.0, 1.0, 1.0])
+            }
+            (None, None) => json!(&s.base[..3]),
+        };
+    }
+}
+
+/// [`light_out`] read back. An image of light that is not the material's
+/// own is left out, and the glow with it.
+fn light_in(x: &Value, textured: bool, s: &mut prism_doc::Principled) {
+    let num = |ext: &str, key: &str, d: f32| {
+        x.get("extensions")
+            .and_then(|e| e.get(ext)?.get(key)?.as_f64())
+            .map_or(d, |v| v as f32)
+    };
+    s.glass = num("KHR_materials_transmission", "transmissionFactor", 0.0).clamp(0.0, 1.0);
+    s.ior = num("KHR_materials_ior", "ior", s.ior).clamp(1.0, 2.5);
+    s.coat = num("KHR_materials_clearcoat", "clearcoatFactor", 0.0).clamp(0.0, 1.0);
+    s.coat_roughness =
+        num("KHR_materials_clearcoat", "clearcoatRoughnessFactor", 0.0).clamp(0.0, 1.0);
+    let c: Vec<f32> = x
+        .get("emissiveFactor")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_f64)
+                .map(|v| v as f32)
+                .collect()
+        })
+        .unwrap_or_default();
+    let [r, g, b] = c[..] else { return };
+    let light = [r, g, b]
+        .map(|c| c * num("KHR_materials_emissive_strength", "emissiveStrength", 1.0).max(0.0));
+    let index = |t: Option<&Value>| t.and_then(|t| t.get("index")?.as_u64());
+    let own = index(
+        x.get("pbrMetallicRoughness")
+            .and_then(|p| p.get("baseColorTexture")),
+    );
+    match index(x.get("emissiveTexture")) {
+        None => {
+            s.set_light(light);
+            // The same as its colour: it glows in its own.
+            if s.glow > 0.0 && !textured && [r, g, b] == s.base[..3] {
+                s.glow = num("KHR_materials_emissive_strength", "emissiveStrength", 1.0);
+                s.emission = None;
+            }
+        }
+        Some(i) if own == Some(i) => {
+            s.set_light(light);
+            s.emission = None;
+        }
+        Some(_) => {}
     }
 }
 

@@ -1,6 +1,6 @@
 # Brief 69: Rendering
 
-Status: **started** (part 1 built 2026-12-22; NOTES). Owner (2026-12-22): "We'll move onto Rendering after those", then "Start Rendering".
+Status: **started** (parts 1 and 2 built 2026-12-22; NOTES). Owner (2026-12-22): "We'll move onto Rendering after those", then "Start Rendering".
 
 Read `CLAUDE.md`, PLAN 1.16, 4 (materials, GPU compute), 4.1 and 6.0a, and `docs/research/risks.md` items 1 and 3 first.
 
@@ -34,3 +34,16 @@ Each part's section is written just before it is built.
 - **MCP:** `run_action` opens it; `screenshot` takes `render: true` for its picture.
 - **Tests:** the triangle tree against testing every triangle; a white ball in an even white sky vanishes (no light made or lost); the shadow falls where it should; the same render twice is the same.
 - **Out of this part:** everything listed under parts 2 to 6.
+
+## Part 2: Materials
+
+Each setting is a slider in the Materials window, shows live in the Render View, is one undo step per drag, and is kept in the file. A material that uses none of them is stored as before (no new schema: older versions leave them out).
+
+- **Glass:** light goes through and bends (its index, 1.5 to start). A closed shape made only of glass is solid and bends light; any other glass face (a window in a wall) is a thin pane and lets it straight through. Roughness frosts it. Raising Glass from nothing sets roughness to 0, so it starts clear. The colour tints what passes, and the shadow. The viewport draws it see-through.
+- **Glow:** the face gives light, in its own colour or image or in a colour you pick. 1 is as bright as white in the sun. Small bright faces light the scene without specks (they are aimed at, like the sun).
+- **Clear coat:** a second shiny layer, with its own roughness.
+- **Bump:** relief from the material's image, or from a bump image of its own (white is high). 100 % is 5 % of the image's width.
+- **Export:** glTF carries glass, index, glow and coat (Khronos' extensions) and bump as a normal map, and reads all but the normal map back. OBJ carries glow.
+- **MCP:** `get_model` lists them; `edit_material` changes any setting of a material in one undo step.
+- **Tests:** a clear glass ball in an even sky vanishes, solid and thin; a small lamp lights a floor as the sum says; bump leans the light the right way; which glass is solid; the file and glTF keep every setting.
+- **Out of this part:** colour that deepens with thickness, normal-map images, roughness and metalness images, lamps as objects (part 3).

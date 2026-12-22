@@ -46,7 +46,6 @@ Written 2026-11-16 (owner: "make sure every planned feature is assigned to the p
 | `render.engine` | Engine | Rendering |
 | `render.passes` | Output and Passes… | Rendering |
 | `render.denoise` | Denoise | Rendering |
-| `render.materials` | Materials… | Rendering |
 | `render.lights` | Lights | Rendering |
 | `render.env` | Environment | Rendering |
 | `render.queue` | Render Queue | Rendering |
