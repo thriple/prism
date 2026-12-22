@@ -14863,3 +14863,61 @@ fn a_line_turns_square_to_the_edge_it_starts_on() {
     let i = near(&mut d);
     assert_ne!(i.label, "Square to Edge");
 }
+
+// ---------- Brief 68 part 4: mouse and navigation ----------
+
+/// The right button can orbit: a drag turns the view and opens no menu, a
+/// click opens it where it was pressed and leaves the view alone.
+#[test]
+fn the_right_button_orbits_and_still_clicks() {
+    use prism_tools::session::{NavButton, NavMove};
+    let mut d = Driver::new(Document::new());
+    let ev = |d: &mut Driver, input: Input| {
+        d.t += 0.05;
+        d.s.handle(&Event { t: d.t, input })
+    };
+    let press = Input::Press {
+        button: Button::Right,
+        x: 500.0,
+        y: 300.0,
+        shift: false,
+        ctrl: false,
+        alt: false,
+    };
+    let release = Input::Release {
+        button: Button::Right,
+    };
+    // By default a right press opens the menu at once.
+    assert!(ev(&mut d, press.clone()).context_menu.is_some());
+    assert!(ev(&mut d, release.clone()).context_menu.is_none());
+    d.s.nav.bind(NavMove::Orbit, NavButton::Right);
+    let was = d.s.camera();
+    assert!(ev(&mut d, press.clone()).context_menu.is_none());
+    ev(&mut d, Input::Move { x: 501.0, y: 301.0 });
+    let r = ev(&mut d, release.clone());
+    assert_eq!(r.context_menu, Some(DVec2::new(500.0, 300.0)));
+    assert_eq!(d.s.camera(), was);
+    ev(&mut d, press);
+    ev(&mut d, Input::Move { x: 560.0, y: 300.0 });
+    assert!(ev(&mut d, release).context_menu.is_none());
+    assert_ne!(d.s.camera(), was);
+}
+
+/// The wheel turned round zooms out, and a two-finger scroll can orbit.
+#[test]
+fn the_wheel_and_the_scroll_follow_the_settings() {
+    let mut d = Driver::new(Document::new());
+    let far = |d: &Driver| d.s.camera().eye.z;
+    let was = far(&d);
+    d.s.nav.invert_wheel = true;
+    let (x, y) = (500.0, 350.0);
+    d.send(Input::Wheel { x, y, notches: 1.0 });
+    assert!(far(&d) > was);
+    let c = d.s.camera();
+    d.s.nav.scroll = prism_tools::session::NavMove::Orbit;
+    let (dx, dy) = (30.0, 0.0);
+    d.send(Input::Scroll { x, y, dx, dy });
+    let turned = d.s.camera();
+    let dir = |c: Camera| (c.target - c.eye).normalize();
+    assert!(dir(c).distance(dir(turned)) > 1e-3, "it turned");
+}

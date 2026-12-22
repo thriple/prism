@@ -555,7 +555,13 @@ impl Viewport {
                         }
                     } else if !*pressed && self.held {
                         self.held = false;
-                        self.send(Input::Release { button: b });
+                        let r = self.send(Input::Release { button: b });
+                        // The right button also moves the view: its click
+                        // opens the menu when it is let go.
+                        if let Some(at) = r.context_menu {
+                            let p = rect.min + egui::vec2(at.x as f32, at.y as f32);
+                            chrome.open_context(p, self.counts());
+                        }
                     }
                 }
                 egui::Event::MouseWheel {

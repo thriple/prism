@@ -2,12 +2,13 @@
 
 use egui::{Context, RichText};
 use prism_math::LengthUnit;
+use prism_tools::session::{Nav, NavButton, NavMove};
 use prism_ui::theme::{self, color, size};
 use prism_ui::widgets::{SoftButton, SoftDialog, SoftSelect, SoftSlider, SoftToggle};
 
 use super::{Chrome, Source, storage};
 use crate::actions::keymap::{Keymap, Preset};
-use crate::prefs::{APERTURE, EFFECTS_LENGTH, Prefs, RELEASE, SMART_BUDGET, WAKE};
+use crate::prefs::{APERTURE, EFFECTS_LENGTH, NAV_SPEED, Prefs, RELEASE, SMART_BUDGET, WAKE};
 
 fn heading(ui: &mut egui::Ui, t: &str) {
     ui.add_space(size::MENU_PAD);
@@ -84,6 +85,47 @@ pub(super) fn feel_sliders(ui: &mut egui::Ui, p: &mut Prefs) {
     );
 }
 
+/// Mouse and Navigation (brief 68 part 4).
+fn navigation(ui: &mut egui::Ui, nav: &mut Nav, mac: bool) {
+    let names = NavButton::ALL.map(|b| b.name(mac));
+    for (mv, label) in NavMove::ALL.into_iter().zip(NavMove::NAMES) {
+        let old = NavButton::ALL
+            .iter()
+            .position(|b| *b == nav.button(mv))
+            .unwrap_or(0);
+        let mut i = old;
+        ui.add(SoftSelect::new(&mut i, &names, label));
+        if i != old {
+            nav.bind(mv, NavButton::ALL[i]);
+        }
+    }
+    let mut i = NavMove::ALL
+        .iter()
+        .position(|m| *m == nav.scroll)
+        .unwrap_or(1);
+    ui.add(SoftSelect::new(
+        &mut i,
+        &NavMove::NAMES,
+        "Two-finger scroll",
+    ));
+    nav.scroll = NavMove::ALL[i];
+    ui.add(SoftToggle::new(&mut nav.invert_wheel, "Invert wheel zoom"));
+    slider(ui, &mut nav.zoom_speed, NAV_SPEED, 1.0, "Zoom speed", "x");
+    slider(ui, &mut nav.orbit_speed, NAV_SPEED, 1.0, "Orbit speed", "x");
+    note(
+        ui,
+        "The wheel and a pinch always zoom. Picking a button another move has \
+         swaps the two. With the right button in use here, a right-click \
+         without a drag still opens the menu.",
+    );
+    if ui
+        .add(SoftButton::new("Reset Navigation").small())
+        .clicked()
+    {
+        *nav = Nav::default();
+    }
+}
+
 /// The folders the Components window's Library reads: the user's own, then
 /// the ones added here (brief 62 part C).
 fn library_folders(ui: &mut egui::Ui, folders: &mut Vec<String>) {
@@ -138,6 +180,10 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
         .position(|x| *x == chrome.keymap.preset)
         .unwrap_or(0);
     let old_preset = preset;
+    let mac = matches!(
+        chrome.platform,
+        crate::actions::keymap::Platform::Mac | crate::actions::keymap::Platform::Web { mac: true }
+    );
     let mut shortcuts = false;
     let names: Vec<&str> = LengthUnit::ALL.iter().map(|u| u.name()).collect();
     let presets: Vec<&str> = Preset::ALL.iter().map(|x| x.label()).collect();
@@ -191,6 +237,9 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
                     if ui.add(SoftButton::new("Reset Inference").small()).clicked() {
                         p.inference = prism_infer::Settings::default();
                     }
+
+                    heading(ui, "Mouse and Navigation");
+                    navigation(ui, &mut p.nav, mac);
 
                     heading(ui, "Smart Guides");
                     ui.add(SoftToggle::new(

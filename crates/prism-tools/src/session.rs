@@ -57,6 +57,7 @@ mod joints;
 mod lofting;
 mod materials;
 mod mirror;
+mod nav;
 mod paint;
 mod placement;
 mod precision;
@@ -114,6 +115,7 @@ pub use joints::{BALL_TOOL, FIXED_TOOL, HINGE_TOOL, JointIsland, JointIslandSet,
 pub use lofting::{LOFT, LoftOp, LoftPanel};
 pub use materials::{MaterialOp, MaterialRow, NOT_A_SIZE, PaintWith, TextureRow};
 pub use mirror::{MIRROR_NOTHING, MIRROR_TOOL};
+pub use nav::{Nav, NavButton, NavMove};
 pub use paint::{Brush, PAINT};
 pub use precision::{BELOW_PRECISION, PRESETS, PrecisionChange};
 pub use primitives::{PRIM_TOOL, PrimPanel, PrimSet};
@@ -507,6 +509,8 @@ pub struct StartState {
     pub lens: prism_view::Lens,
     pub view: prism_view::ViewStyle,
     pub smart_on: bool,
+    #[serde(default)]
+    pub nav: Nav,
     pub selection: Selection,
     pub sides: u32,
     pub last_push: Option<(f64, bool)>,
@@ -654,6 +658,11 @@ pub struct Session {
     series_pre: Selection,
     clicks: ClickSeries,
     middle_clicks: ClickSeries,
+    /// Preferences > Mouse and Navigation (brief 68), a right press that
+    /// may be a click, and the last scroll's time and point.
+    pub nav: Nav,
+    right_press: Option<nav::RightPress>,
+    scroll_at: Option<(f64, DVec3)>,
     drag: Option<Drag>,
     boxing: Option<BoxOp>,
     line_start: Option<DVec3>,
@@ -1109,6 +1118,9 @@ impl Session {
             series_pre: Selection::default(),
             clicks: ClickSeries::default(),
             middle_clicks: ClickSeries::default(),
+            nav: Nav::default(),
+            right_press: None,
+            scroll_at: None,
             drag: None,
             boxing: None,
             line_start: None,
@@ -1638,6 +1650,7 @@ impl Session {
                 lens: self.lens,
                 view: self.view.clone(),
                 smart_on: self.smart_on,
+                nav: self.nav,
                 selection: self.selection.clone(),
                 sides: self.sides,
                 last_push: self.last_push,
@@ -1713,6 +1726,7 @@ impl Session {
             s.set_lens(st.lens);
             s.set_view_style(st.view.clone());
             s.smart_on = st.smart_on;
+            s.nav = st.nav;
             s.selection = st.selection.clone();
             s.sides = st.sides;
             s.last_push = st.last_push;
@@ -1871,33 +1885,41 @@ impl Session {
                 let shift = *shift || self.surface_picking();
                 self.press(*button, DVec2::new(*x, *y), shift, *ctrl, &mut resp);
             }
-            Input::Release { button } => self.release(*button),
+            Input::Release { button } => {
+                self.release(*button);
+                if *button == Button::Right
+                    && let Some(s) = self.nav_right_click()
+                {
+                    self.right_click(s, &mut resp);
+                }
+            }
             Input::Wheel { x, y, notches } => {
                 let s = DVec2::new(*x, *y);
                 self.settle_goal();
                 let view = self.view();
                 let q = self.surface(&view, s);
-                let goal = self
-                    .camera
-                    .wheel_lens(q, *notches, self.min_distance(), self.lens);
+                let goal = self.camera.wheel_lens(
+                    q,
+                    self.nav_notches(*notches),
+                    self.min_distance(),
+                    self.lens,
+                );
                 self.ease_to(goal, EASE_WHEEL);
                 self.refresh();
             }
             Input::Scroll { x, y, dx, dy } => {
-                self.settle();
-                let view = self.view();
-                let q = self.surface(&view, DVec2::new(*x, *y));
-                self.camera = self.camera.pan(&view, q, DVec2::new(*dx, *dy));
-                self.dirty = true;
-                self.refresh();
+                self.nav_scroll(DVec2::new(*x, *y), DVec2::new(*dx, *dy));
             }
             Input::Pinch { x, y, factor } => {
                 self.settle();
                 let view = self.view();
                 let q = self.surface(&view, DVec2::new(*x, *y));
-                self.camera = self
-                    .camera
-                    .pinch_lens(q, *factor, self.min_distance(), self.lens);
+                self.camera = self.camera.pinch_lens(
+                    q,
+                    factor.powf(self.nav.zoom_speed),
+                    self.min_distance(),
+                    self.lens,
+                );
                 self.dirty = true;
                 self.refresh();
             }
@@ -3001,15 +3023,20 @@ impl Session {
             self.overlay_dirty = true;
             self.dirty = true;
         }
+        self.nav_moved(s);
         if let (Some(drag), Some(last)) = (self.drag, last) {
             let d = s - last;
             let c = match drag {
-                Drag::Orbit { pivot } => self.camera.orbit_drag(pivot, d.x, d.y),
-                Drag::Pan { grab } => self.camera.pan(&self.view(), grab, d),
-                Drag::Zoom { toward } => {
-                    self.camera
-                        .zoom_lens(toward, -d.y * ZOOM_PER_DRAG_PX, self.lens)
+                Drag::Orbit { pivot } => {
+                    let d = d * self.nav.orbit_speed;
+                    self.camera.orbit_drag(pivot, d.x, d.y)
                 }
+                Drag::Pan { grab } => self.camera.pan(&self.view(), grab, d),
+                Drag::Zoom { toward } => self.camera.zoom_lens(
+                    toward,
+                    -d.y * ZOOM_PER_DRAG_PX * self.nav.zoom_speed,
+                    self.lens,
+                ),
                 other => match self.camera_drag(other, s, d) {
                     Some(c) => c,
                     None => return,
@@ -3048,22 +3075,8 @@ impl Session {
                 self.update_hover(s);
                 self.paste_press();
             }
-            Button::Middle => {
-                self.settle();
-                let view = self.view();
-                let q = self.surface(&view, s);
-                if self.middle_clicks.press(self.time, s) == 2 {
-                    self.camera = self.camera.recentre(q);
-                    self.dirty = true;
-                    self.drag = None;
-                    return;
-                }
-                self.drag = Some(if shift {
-                    Drag::Pan { grab: q }
-                } else {
-                    Drag::Orbit { pivot: q }
-                });
-            }
+            Button::Middle | Button::Right if self.nav_press(button, s, shift, ctrl) => {}
+            Button::Middle => {}
             Button::Left if is_nav(&self.tool) => {
                 self.settle();
                 if let Some(d) = self.camera_press(s) {
@@ -3113,40 +3126,41 @@ impl Session {
                 }
                 _ => {}
             },
-            Button::Right => {
-                let on_model =
-                    pick::pick(&self.scene, &self.view(), s, self.settings.aperture).is_some();
-                self.ann_right_click(s, on_model);
-                if self.tool == SELECT
-                    && let Some(h) =
-                        pick::pick(&self.scene, &self.view(), s, self.settings.aperture)
-                {
-                    let has = match h.hit {
-                        Hit::Vertex(v) => self.selection.vertices.contains(&v),
-                        Hit::Edge(e) => self.selection.edges.contains(&e),
-                        Hit::Face(f) => self.selection.faces.contains(&f),
-                    };
-                    match self.owner(h.hit) {
-                        Some(Owner::Child(g)) => {
-                            if !self.groups.contains(&g) {
-                                self.set_selection(Selection::default());
-                                self.set_groups([g].into());
-                            }
-                        }
-                        Some(Owner::Outside) => {}
-                        None if !has => {
-                            self.set_groups(BTreeSet::new());
-                            let named = self
-                                .feature_click(h.hit)
-                                .unwrap_or_else(|| click_select(self.work_model(), Some(h.hit), 1));
-                            self.set_selection(named);
-                        }
-                        None => {}
+            Button::Right => self.right_click(s, resp),
+        }
+    }
+
+    /// A right-click: what is under it, and the menu.
+    fn right_click(&mut self, s: DVec2, resp: &mut Response) {
+        let on_model = pick::pick(&self.scene, &self.view(), s, self.settings.aperture).is_some();
+        self.ann_right_click(s, on_model);
+        if self.tool == SELECT
+            && let Some(h) = pick::pick(&self.scene, &self.view(), s, self.settings.aperture)
+        {
+            let has = match h.hit {
+                Hit::Vertex(v) => self.selection.vertices.contains(&v),
+                Hit::Edge(e) => self.selection.edges.contains(&e),
+                Hit::Face(f) => self.selection.faces.contains(&f),
+            };
+            match self.owner(h.hit) {
+                Some(Owner::Child(g)) => {
+                    if !self.groups.contains(&g) {
+                        self.set_selection(Selection::default());
+                        self.set_groups([g].into());
                     }
                 }
-                resp.context_menu = Some(s);
+                Some(Owner::Outside) => {}
+                None if !has => {
+                    self.set_groups(BTreeSet::new());
+                    let named = self
+                        .feature_click(h.hit)
+                        .unwrap_or_else(|| click_select(self.work_model(), Some(h.hit), 1));
+                    self.set_selection(named);
+                }
+                None => {}
             }
         }
+        resp.context_menu = Some(s);
     }
 
     fn release(&mut self, button: Button) {

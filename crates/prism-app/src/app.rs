@@ -721,6 +721,7 @@ impl App {
             }
             // Preferences reach every tab: the active one each frame.
             viewport.session.settings = chrome.prefs.inference;
+            viewport.session.nav = chrome.prefs.nav;
             viewport.session.ease = chrome.prefs.ease_zoom;
             viewport.session.set_smart_guides(chrome.prefs.smart_guides);
             viewport

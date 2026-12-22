@@ -15,6 +15,8 @@ pub const RELEASE: (f64, f64) = (1.0, 3.0);
 pub const WAKE: (f64, f64) = (0.05, 0.8);
 /// Smart Guides' time budget per cursor move (milliseconds).
 pub const SMART_BUDGET: (f64, f64) = (0.5, 10.0);
+/// Zoom and orbit speed (times the usual).
+pub const NAV_SPEED: (f64, f64) = (0.25, 3.0);
 /// How long an effect lasts (seconds).
 pub const EFFECTS_LENGTH: (f64, f64) = (0.3, 2.0);
 
@@ -34,6 +36,8 @@ pub struct Prefs {
     pub effects_length: f64,
     /// The view glides after a wheel step (the Feel Panel).
     pub ease_zoom: bool,
+    /// Which button moves the view, and how fast (brief 68 part 4).
+    pub nav: prism_tools::session::Nav,
 }
 
 impl Default for Prefs {
@@ -46,6 +50,7 @@ impl Default for Prefs {
             effects: true,
             effects_length: prism_view::effects::DURATION,
             ease_zoom: true,
+            nav: prism_tools::session::Nav::default(),
         }
     }
 }
@@ -73,6 +78,8 @@ impl Prefs {
         i.aperture = fit(i.aperture, APERTURE, d.aperture);
         i.release = fit(i.release, RELEASE, d.release);
         i.wake = fit(i.wake, WAKE, d.wake);
+        self.nav.zoom_speed = fit(self.nav.zoom_speed, NAV_SPEED, 1.0);
+        self.nav.orbit_speed = fit(self.nav.orbit_speed, NAV_SPEED, 1.0);
         self.smart_budget_ms = fit(
             self.smart_budget_ms,
             SMART_BUDGET,
