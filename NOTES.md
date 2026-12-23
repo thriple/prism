@@ -6197,6 +6197,7 @@ All 7 parts are built.
 - **What it goes by:** `guide` in `trace.wgsl` sends 16 rays a pixel, one a frame, that stop at the first surface that is not clear glass or a mirror.
 - **When it runs:** each time there is a quarter more samples, and at the end; not every frame.
 - **The sums of light** now also carry how noisy each pixel is, packed in with the count (12 bits, so 4095 samples at most). `tone.wgsl` holds what both shaders share.
+- **On Metal** wgpu 30 writes code Apple's compiler refuses for `bitcast` of a `vec3` held in a struct. Cast its numbers one at a time. Only the Mac CI job catches this.
 - **Memory:** 48 bytes a pixel while on.
 
 **Measured** (a box, the sun and a lamp, 160 by 120; how far from 1000 samples, of 255): 1 sample 14.1, denoised 5.0; 4 samples 7.2 and 3.3; 16 samples 4.0 and 2.3; 64 samples 2.0 and 1.4; 512 samples 0.6 and 0.6.

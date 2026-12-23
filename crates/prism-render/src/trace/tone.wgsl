@@ -33,7 +33,13 @@ fn unpack_sum(s: vec4u) -> Sum {
 
 fn pack_sum(s: Sum) -> vec4u {
     let square = (bitcast<u32>(s.square) + (1u << 10u)) >> 11u;
-    return vec4u(bitcast<vec3u>(s.light), (u32(s.count) << 20u) | (square & 0xfffffu));
+    // One number at a time: on Metal, wgpu cannot cast three from a struct.
+    return vec4u(
+        bitcast<u32>(s.light.x),
+        bitcast<u32>(s.light.y),
+        bitcast<u32>(s.light.z),
+        (u32(s.count) << 20u) | (square & 0xfffffu),
+    );
 }
 
 fn brightness(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
