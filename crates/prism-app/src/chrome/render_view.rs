@@ -16,6 +16,8 @@ use super::{Chrome, PanelOp, Source};
 #[derive(Default)]
 pub struct RenderView {
     pub open: bool,
+    /// Render Settings opened with it, and closes with it.
+    pub brought: bool,
     pub paused: bool,
     /// Save Image was pressed.
     pub save: bool,

@@ -110,6 +110,7 @@ What Prism does:
 - **While anything moves** (the view, a lamp, a setting that changes the light) the picture is coarser, as little as keeps about 30 a second, with a whole sample every frame.
 - **At rest** (0.15 s) the full picture starts. The coarse one shows until it has a sample.
 - **While the model is edited** the usual view shows, so that the shape is never an old one.
+- **A Render switch** at the top right, beside Effects and Record. Switching it on opens Render Settings at the side; switching it off closes them, unless they were open before (owner, 2026-12-23).
 - **The bar:** Pause, samples so far, a box for how many, Denoise, Settings, Save Image, and × to go back.
 
 ### 5b: Render Image

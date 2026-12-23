@@ -654,7 +654,20 @@ impl Chrome {
                         }
                     }
                     "help.hints" => self.panels.hints = true,
-                    "render.view" => self.render.open = !self.render.open,
+                    "render.view" => {
+                        let on = !self.render.open;
+                        self.render.open = on;
+                        self.set_on(id, on);
+                        // Its settings come and go with it, unless they
+                        // were open already.
+                        if on {
+                            self.render.brought = !self.panels.render;
+                            self.panels.render = true;
+                            self.panels.folded.remove(render_settings::TITLE);
+                        } else if std::mem::take(&mut self.render.brought) {
+                            self.panels.render = false;
+                        }
+                    }
                     "render.final" => {
                         self.render.start = true;
                     }
@@ -1042,8 +1055,15 @@ mod tests {
         assert!(c.render.open && !c.ui_open());
         // The usual view: nothing is traced yet.
         assert_eq!((c.render.samples, c.render.paused), (0, false));
+        // Its settings open with it, and go with it.
+        assert!(c.panels.render && c.is_on("render.view"));
         c.run("render.view", Source::Menu);
-        assert!(!c.render.open);
+        assert!(!c.render.open && !c.panels.render && !c.is_on("render.view"));
+        // Settings that were open already stay.
+        c.run("render.settings", Source::Menu);
+        c.run("render.view", Source::Menu);
+        c.run("render.view", Source::Menu);
+        assert!(!c.render.open && c.panels.render);
         // The denoiser is on until switched off.
         assert!(c.prefs.denoise);
         c.run("render.denoise", Source::Menu);

@@ -1,4 +1,4 @@
-**New: the Render View fills the viewport.** Orbit, select and draw as usual: the picture is coarser while you move and sharpens when you stop. The bar at the bottom has the samples, Pause and Denoise.
+**New: the Render View fills the viewport.** Switch it on with **Render** at the top right; its settings open beside it. Orbit, select and draw as usual: the picture is coarser while you move and sharpens when you stop. The bar at the bottom has the samples, Pause and Denoise.
 
 **New: Render Image** (Render menu, set up in Render Settings). Choose the size, samples, a time limit and a name; it saves itself as Renderpic_001, 002 and so on, and you can keep working.
 

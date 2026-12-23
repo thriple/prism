@@ -553,7 +553,7 @@ fn corner_toggles(chrome: &mut Chrome, ui: &mut egui::Ui, bar: Rect, labels: boo
         ui.painter()
             .circle_filled(pos2(dot, y), size::RECORD_DOT, color::WARN);
     }
-    soft_switch(
+    let r = soft_switch(
         chrome,
         ui,
         dot - size::RECORD_DOT - size::TOP_BAR_PAD,
@@ -561,6 +561,15 @@ fn corner_toggles(chrome: &mut Chrome, ui: &mut egui::Ui, bar: Rect, labels: boo
         "view.effects",
         label("Effects"),
         "Effects: a short line animation when an edit finishes",
+    );
+    soft_switch(
+        chrome,
+        ui,
+        r.left() - size::TOP_BAR_PAD,
+        y,
+        "render.view",
+        label("Render"),
+        "Render View: the viewport with real light, and its settings at the side",
     );
 }
 
@@ -589,6 +598,8 @@ fn corner_left(ui: &egui::Ui, bar: Rect, labels: bool) -> f32 {
         - size::RECORD_DOT
         - size::TOP_BAR_PAD
         - one("Effects")
+        - size::TOP_BAR_PAD
+        - one("Render")
         - size::TOP_BAR_PAD
 }
 
