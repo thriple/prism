@@ -73,6 +73,8 @@ pub enum PanelOp {
     /// Focus the Render View on a place in the picture (0 to 1 across and
     /// down; its width over its height).
     Focus([f64; 2], f64),
+    /// Render Image.
+    RenderImage,
     /// The Fillet window: its kind, or its size as typed.
     Round(prism_tools::session::RoundOp),
     RoundSize(String),
@@ -152,6 +154,11 @@ pub struct PanelData {
     pub style_overridden: bool,
     pub lights: prism_tools::session::LightsPanel,
     pub render: prism_doc::RenderSettings,
+    /// The viewport in pixels, the file Render Image would make, and
+    /// whether it is at work.
+    pub render_px: [u32; 2],
+    pub render_next: Option<String>,
+    pub rendering: bool,
     /// The Materials window: the document's materials, the Paint Bucket's
     /// brush, and Default's colour (the style's front colour).
     pub materials: Vec<prism_tools::session::MaterialRow>,
@@ -355,7 +362,7 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
         .map(|(k, t)| (k.clone(), t.id()))
         .collect();
     let mut p = chrome.panels.clone();
-    let mut prefs = chrome.prefs;
+    let mut prefs = chrome.prefs.clone();
     let mut ops = Vec::new();
     egui::Area::new(egui::Id::unique("side-column"))
         .order(egui::Order::Middle)
@@ -411,7 +418,7 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
                     info(ui, &mut p, &data, &mut ops);
                     super::materials::card(ui, &mut p, &data, &image_pictures, &mut ops);
                     super::lights::card(ui, &mut p, &data, &mut ops);
-                    super::render_settings::card(ui, &mut p, &data, &mut ops);
+                    super::render_settings::card(ui, &mut p, &data, &mut prefs, &mut ops);
                     outliner(ui, &mut p, &data, &mut ops);
                     super::components::card(chrome, ui, &mut p.folded);
                     tags(ui, &mut p, &data, &mut ops);

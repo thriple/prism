@@ -655,27 +655,30 @@ impl Chrome {
                     }
                     "help.hints" => self.panels.hints = true,
                     "render.view" => self.render.open = !self.render.open,
+                    "render.final" => {
+                        self.render.start = true;
+                    }
                     "help.feel" => {
                         self.panels.feel = true;
                         self.panels.folded.remove(feel::TITLE);
                     }
                     "view.smart" => {
-                        let mut p = self.prefs;
+                        let mut p = self.prefs.clone();
                         p.smart_guides = !p.smart_guides;
                         prefs::set(self, p);
-                        self.set_on(id, p.smart_guides);
+                        self.set_on(id, self.prefs.smart_guides);
                     }
                     "view.effects" => {
-                        let mut p = self.prefs;
+                        let mut p = self.prefs.clone();
                         p.effects = !p.effects;
                         prefs::set(self, p);
-                        self.set_on(id, p.effects);
+                        self.set_on(id, self.prefs.effects);
                     }
                     "render.denoise" => {
-                        let mut p = self.prefs;
+                        let mut p = self.prefs.clone();
                         p.denoise = !p.denoise;
                         prefs::set(self, p);
-                        self.set_on(id, p.denoise);
+                        self.set_on(id, self.prefs.denoise);
                     }
                     "help.update" => {
                         self.updates_open = true;
@@ -1037,6 +1040,8 @@ mod tests {
         assert!(c.enabled("render.view"));
         c.run("render.view", Source::Menu);
         assert!(c.render.open && !c.ui_open());
+        // The usual view: nothing is traced yet.
+        assert_eq!((c.render.samples, c.render.paused), (0, false));
         c.run("render.view", Source::Menu);
         assert!(!c.render.open);
         // The denoiser is on until switched off.
@@ -1049,6 +1054,8 @@ mod tests {
         c.panels.materials = false;
         c.run("render.materials", Source::Menu);
         assert!(c.panels.materials);
+        c.run("render.final", Source::Menu);
+        assert!(c.render.start);
         c.run("render.settings", Source::Menu);
         assert!(c.panels.render && c.side_open());
         for id in ["render.lights", "render.env", "tool.spotlight"] {
@@ -1065,7 +1072,7 @@ mod tests {
         assert!(c.enabled("help.feel"));
         c.run("help.feel", Source::Menu);
         assert!(c.panels.feel && c.side_open() && !c.ui_open());
-        let mut p = c.prefs;
+        let mut p = c.prefs.clone();
         p.inference.aperture = 2.0;
         p.ease_zoom = false;
         p.smart_guides = false;
@@ -1077,7 +1084,7 @@ mod tests {
     #[test]
     fn preferences_are_kept_in_range() {
         let mut c = chrome();
-        let mut p = c.prefs;
+        let mut p = c.prefs.clone();
         p.inference.aperture = 50.0;
         prefs::set(&mut c, p);
         assert_eq!(c.prefs.inference.aperture, crate::prefs::APERTURE.1);

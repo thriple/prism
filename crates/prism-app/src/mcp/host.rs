@@ -801,11 +801,23 @@ impl AppHost<'_> {
         if let Some(x) = whole("bounces", render::MOST_BOUNCES)? {
             r.bounces = x;
         }
+        if let Some(x) = whole("final_samples", render::MOST_SAMPLES)? {
+            r.final_samples = x;
+        }
+        if let Some(x) = whole("size", *render::SIZES.end())? {
+            r.size = x;
+        }
         let stops = f64::from(render::MOST_EXPOSURE);
         for (k, lo, hi, to) in [
             ("denoise", 0.0, 1.0, &mut r.smooth),
             ("exposure", -stops, stops, &mut r.exposure),
             ("warmth", -1.0, 1.0, &mut r.warmth),
+            (
+                "minutes",
+                0.0,
+                f64::from(render::MOST_MINUTES),
+                &mut r.limit,
+            ),
             ("blur", 0.0, f64::from(render::MOST_BLUR), &mut r.blur),
         ] {
             if let Some(x) = number_in(args, k, lo, hi)? {
@@ -841,6 +853,9 @@ impl AppHost<'_> {
             "blur": r.blur,
             "focus": r.focus.map(point),
             "clay": r.clay,
+            "size": r.size,
+            "final_samples": r.final_samples,
+            "minutes": r.limit,
         }))
     }
 

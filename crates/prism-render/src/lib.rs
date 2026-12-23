@@ -3,6 +3,7 @@
 //! re-exported here.
 
 pub mod gpu;
+mod lay;
 pub mod trace;
 
 pub use prism_view::{Camera, Hit, Motion, Picked, Scene, Style, View};

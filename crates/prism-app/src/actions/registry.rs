@@ -117,7 +117,7 @@ pub struct Context {
 }
 
 /// Actions Rust runs in this chunk (opens a window, toggles a panel).
-const COMMANDS: [&str; 47] = [
+const COMMANDS: [&str; 48] = [
     // The Soften Edges window (Drawing & Edit Polish part 3).
     "win.soften",
     // The Tolerance window (Fit & Mechanisms part 4).
@@ -144,6 +144,7 @@ const COMMANDS: [&str; 47] = [
     // Kept in the preferences.
     "render.denoise",
     "render.settings",
+    "render.final",
     "render.materials",
     "render.lights",
     "render.env",
@@ -193,8 +194,9 @@ const EVENTS: [&str; 8] = [
     "cmd:shadow",
 ];
 /// Settings that show a check mark while on.
-const TOGGLES: [&str; 34] = [
-    // The Render View's denoiser (brief 69 part 4).
+const TOGGLES: [&str; 35] = [
+    // The Render View and its denoiser (brief 69).
+    "render.view",
     "render.denoise",
     // Glue Components (brief 62 part A): on by default.
     "edit.glue",

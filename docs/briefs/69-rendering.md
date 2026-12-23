@@ -1,6 +1,6 @@
 # Brief 69: Rendering
 
-Status: **started** (parts 1 to 3 built 2026-12-22, parts 4 and 5a 2026-12-23; NOTES). Owner (2026-12-22): "We'll move onto Rendering after those", then "Start Rendering".
+Status: **started** (parts 1 to 3 built 2026-12-22, parts 4 and 5a to 5c 2026-12-23; NOTES). Owner (2026-12-22): "We'll move onto Rendering after those", then "Start Rendering".
 
 Read `CLAUDE.md`, PLAN 1.16, 4 (materials, GPU compute), 4.1 and 6.0a, and `docs/research/risks.md` items 1 and 3 first.
 
@@ -79,9 +79,10 @@ Each setting is a slider in the Materials window, shows live in the Render View,
 In four slices, each usable by itself:
 
 - **5a. Render Settings.** Below.
-- **5b. The final picture.** Its own size (typed, or a multiple of the view), rendered in the background with progress and Cancel; PNG, JPEG and EXR; a see-through background and a shadow catcher; the passes (depth, normal, colour, and so on).
-- **5c. The queue.** Several renders one after another, a history to compare, a turntable.
-- **5d. Viewport shadows.** Cascades and edge shadows. Last: the owner said shadows are not important now (2026-12-08).
+- **5b. Render Image.** Below.
+- **5c. Render in the viewport.** Below. Built before 5b (owner, 2026-12-23).
+- **5d. More from Render Image.** JPEG and EXR; a see-through background and a shadow catcher; the passes (depth, normal, colour, and so on); a queue, a history to compare, a turntable.
+- **5e. Viewport shadows.** Cascades and edge shadows. Last: the owner said shadows are not important now (2026-12-08).
 
 ### 5a: Render Settings
 
@@ -94,3 +95,29 @@ A window at the side (Render > Render Settings…). Kept in the file, each chang
 - **Clay:** everything in plain grey.
 - **MCP:** `set_render`.
 - **Out of 5a:** a time limit and a noise limit, separate limits for each kind of bounce, f-stops and sensor sizes, ISO and shutter, glare and vignette.
+
+### 5c: Render in the viewport
+
+The owner asked (2026-12-23) for the picture to take over the viewport, as in Blender and KeyShot. What others do:
+
+- **Blender (Cycles):** aims for 30 pictures a second while the view moves, by making the picture coarser; it does not refine until the move ends, and then goes to full size.
+- **KeyShot:** starts again when the camera moves, and gets better for as long as it is left alone.
+- **Rhino:** a bar at the foot of the viewport with pause and the samples; a click on the number changes it.
+
+What Prism does:
+
+- **Render View** switches the viewport itself; the window is gone. Orbit, select and every tool work as usual. Selection, guides and tool feedback draw over the picture; edges, grid and axes do not show.
+- **While anything moves** (the view, a lamp, a setting that changes the light) the picture is coarser, as little as keeps about 30 a second, with a whole sample every frame.
+- **At rest** (0.15 s) the full picture starts. The coarse one shows until it has a sample.
+- **While the model is edited** the usual view shows, so that the shape is never an old one.
+- **The bar:** Pause, samples so far, a box for how many, Denoise, Settings, Save Image, and × to go back.
+
+### 5b: Render Image
+
+In Render Settings, and Render > Render Image (owner's list, 2026-12-23):
+
+- **Longer side** in pixels; the picture has the viewport's shape.
+- **Samples** of its own, and a **Time limit** (minutes, or m:ss). Whichever comes first ends it, and it saves itself.
+- **Name:** `Renderpic` unless changed. Each image gets the next free number: `Renderpic_001.png`. Never over another file. **Folder…** picks where; `Pictures/Prism` to start with.
+- It works from a copy of the model as it was, so the work can go on. **Finish Now** saves it as it is; **Cancel** saves nothing. The Render View waits meanwhile.
+- A size the GPU cannot hold is refused, with the size that fits.

@@ -600,6 +600,9 @@ impl App {
                     style_overridden: s.styles().overridden(&s.view_style().name),
                     lights: s.lights_panel(),
                     render: *s.render(),
+                    render_px: chrome.render.px,
+                    render_next: chrome.render.next.as_ref().map(|(_, f)| f.clone()),
+                    rendering: chrome.render.image.is_some(),
                     materials: s.material_rows(),
                     purge: s.purge_counts(),
                     brush: s.brush(),
@@ -715,6 +718,7 @@ impl App {
                     }
                     crate::chrome::PanelOp::Tool(tool) => chrome.active_tool = tool,
                     crate::chrome::PanelOp::Render(r, what) => s.set_render(r, what),
+                    crate::chrome::PanelOp::RenderImage => chrome.render.start = true,
                     crate::chrome::PanelOp::Focus(at, shape) => {
                         if !s.focus_at(at[0], at[1], shape) {
                             chrome.status_note("Nothing there to focus on.".into());
@@ -766,6 +770,7 @@ impl App {
                 .set_effects_length(chrome.prefs.effects_length);
             chrome.set_on("view.effects", chrome.prefs.effects);
             chrome.set_on("render.denoise", chrome.prefs.denoise);
+            chrome.set_on("render.view", chrome.render.open);
             chrome.set_on("rec.model", viewport.session.modeling_recording_on());
             chrome.tolerance = crate::prefs::tolerance_text(viewport.session.scene().tol.dist);
             let status = viewport.status();
@@ -864,6 +869,110 @@ impl App {
             group_edges: s.group_edges(),
         };
         let (scene, style) = (s.display_scene(), &s.style);
+        // The Render View (brief 69), before the frame it is shown in.
+        let mut render_again = None;
+        let mut traced = None;
+        if chrome.render.open {
+            let surface = |id| crate::render_live::surface_of(s, id);
+            let done = gpu.trace(
+                &self.egui_ctx,
+                &crate::render_live::Job {
+                    size: viewport_px,
+                    key: (
+                        active_tab,
+                        s.version(),
+                        [style.face_front, style.face_back],
+                        s.render().clay,
+                    ),
+                    scene,
+                    style,
+                    camera: s.camera(),
+                    lens: s.lens(),
+                    surface: &surface,
+                    lighting: crate::render_live::lighting_of(s),
+                    settings: crate::render_live::settings_of(s.render(), chrome.prefs.denoise),
+                    samples: s.render().samples,
+                    // An image being rendered gets the GPU's time.
+                    paused: chrome.render.paused || chrome.render.image.is_some(),
+                    save: std::mem::take(&mut chrome.render.save),
+                },
+            );
+            let v = &mut chrome.render;
+            render_again = done.again;
+            // One more frame shows how far this one got.
+            if (v.samples, &v.problem) != (done.samples, &done.problem) {
+                render_again = Some(0.0);
+            }
+            v.samples = done.samples;
+            v.problem = done.problem;
+            traced = done.picture;
+            redraw = true;
+            if let Some(p) = done.saved {
+                let png = p.png();
+                match crate::mesh_files::save_all("Render", "png", &|name| {
+                    vec![(format!("{name}.png"), png.clone())]
+                }) {
+                    Ok(Some(to)) => chrome.status_note(format!("Saved the render to {to}.")),
+                    Ok(None) => {}
+                    Err(e) => chrome.status_note(format!("Could not save the render: {e}")),
+                }
+            }
+        } else if gpu.tracing() {
+            gpu.end_trace();
+            redraw = true;
+        }
+        // Render Image: a copy of what the viewport shows now.
+        chrome.render.px = viewport_px;
+        let (folder, name) = chrome.prefs.render_to();
+        if std::mem::take(&mut chrome.render.start) && chrome.render.image.is_none() {
+            use crate::{render_final, render_live};
+            let surface = |id| render_live::surface_of(s, id);
+            let r = *s.render();
+            let raw = prism_render::trace::Raw::of(scene, style, surface);
+            let order = render_final::Order {
+                size: render_final::size_of(r.size, viewport_px),
+                style: *style,
+                camera: s.camera(),
+                lens: s.lens(),
+                lighting: render_live::lighting_of(s),
+                settings: render_live::settings_of(&r, chrome.prefs.denoise),
+                samples: r.final_samples,
+                limit: (r.limit > 0.0).then_some(f64::from(r.limit) * 60.0),
+                folder: folder.clone(),
+                name: name.clone(),
+            };
+            let raw = if r.clay { raw.clay() } else { raw };
+            if let Err(why) = gpu.start_image(&self.egui_ctx, raw, order) {
+                chrome.status_note(why);
+            }
+        }
+        if let Some(keep) = chrome.render.end.take() {
+            gpu.end_image(keep);
+        }
+        let was = chrome.render.image.take();
+        match gpu.image_frame() {
+            Some(crate::render_final::Step::Going(g)) => {
+                chrome.render.image = Some(g);
+                render_again = Some(0.0);
+            }
+            Some(crate::render_final::Step::Done(r)) => {
+                chrome.render.next = None;
+                chrome.status_note(match r {
+                    Ok(to) => format!("Saved the render to {to}."),
+                    Err(e) => format!("Could not render the image: {e}"),
+                });
+                render_again = Some(0.0);
+            }
+            None if was.is_some() => render_again = Some(0.0),
+            None => {}
+        }
+        // The name it would get: looked up again when one was saved or the
+        // folder or name changed.
+        let to = (folder, name);
+        if chrome.panels.render && chrome.render.next.as_ref().is_none_or(|(k, _)| *k != to) {
+            let file = crate::render_final::next_file(&to.0, &to.1);
+            chrome.render.next = Some((to, file));
+        }
         let shadow = style.ground_shadow;
         let draw = crate::gpu::ViewportDraw {
             size: viewport_px,
@@ -879,6 +988,7 @@ impl App {
                 style,
                 shadow,
                 bounds: scene.bounds,
+                traced: traced.as_ref(),
             },
         };
         gpu.render(
@@ -887,59 +997,6 @@ impl App {
             output.pixels_per_point,
             Some(draw),
         );
-        // The Render View (brief 69), after the frame it is shown in.
-        let mut render_again = None;
-        if chrome.render.open {
-            let surface = |id| crate::render_live::surface_of(s, id);
-            let done = gpu.trace(
-                &self.egui_ctx,
-                &crate::render_live::Job {
-                    size: chrome.render.px,
-                    key: (
-                        active_tab,
-                        s.version(),
-                        [style.face_front, style.face_back],
-                        s.render().clay,
-                    ),
-                    scene,
-                    style,
-                    camera: s.camera(),
-                    lens: s.lens(),
-                    surface: &surface,
-                    lighting: crate::render_live::lighting_of(s),
-                    settings: crate::render_live::settings_of(s.render(), chrome.prefs.denoise),
-                    samples: s.render().samples,
-                    paused: chrome.render.paused,
-                    save: std::mem::take(&mut chrome.render.save),
-                },
-            );
-            let v = &mut chrome.render;
-            // One more frame shows what this one traced.
-            if v.samples != done.samples || v.texture != done.texture || v.problem != done.problem {
-                render_again = Some(0.0);
-            }
-            v.samples = done.samples;
-            v.texture = done.texture;
-            v.problem = done.problem;
-            render_again = match (render_again, done.again) {
-                (Some(_), _) => render_again,
-                (None, a) => a,
-            };
-            if let Some(p) = done.saved {
-                let stem = "Render";
-                let png = p.png();
-                match crate::mesh_files::save_all(stem, "png", &|name| {
-                    vec![(format!("{name}.png"), png.clone())]
-                }) {
-                    Ok(Some(to)) => chrome.status_note(format!("Saved the render to {to}.")),
-                    Ok(None) => {}
-                    Err(e) => chrome.status_note(format!("Could not save the render: {e}")),
-                }
-            }
-        } else {
-            chrome.render.texture = None;
-            gpu.end_trace();
-        }
         // The assistant's screenshots show this frame (brief 21).
         if !self.shots.is_empty() {
             #[cfg(not(target_arch = "wasm32"))]

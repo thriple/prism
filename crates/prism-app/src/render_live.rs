@@ -1,7 +1,7 @@
 //! The Render View's work on the GPU (brief 69): loads the scene into the
-//! path tracer when an edit is done, traces a frame's worth at a time, and
-//! reads the picture back to save it. Made when the window opens, dropped
-//! when it closes.
+//! path tracer when an edit is done, traces a frame's worth at a time (a
+//! coarse picture while things move), and reads the picture back to save
+//! it. Made when it is switched on, dropped when it is switched off.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -9,7 +9,8 @@ use std::sync::mpsc::Receiver;
 
 use prism_doc::LightKind;
 use prism_render::trace::{
-    Bump, LightShape, Lighting, Raw, Settings, SkyImage, Surface, TraceLight, TraceScene, Tracer,
+    Bump, LightShape, Lighting, Pacer, Raw, Settings, SkyImage, Surface, TraceLight, TraceScene,
+    Tracer,
 };
 use web_time::Instant;
 
@@ -18,6 +19,10 @@ use crate::mcp::image::Rgba;
 /// How long the model must be still before it is loaded again (seconds):
 /// a drag changes it every frame.
 const SETTLE: f64 = 0.15;
+
+/// How long the view, lamps and settings must be still before the full
+/// picture starts (seconds).
+const REST: f64 = 0.15;
 
 /// What the scene was made from: tab, model version, the colours of
 /// Default faces, and whether all is clay.
@@ -45,7 +50,9 @@ pub struct Job<'a> {
 /// How it stands after a frame.
 #[derive(Default)]
 pub struct Progress {
-    pub texture: Option<egui::TextureId>,
+    /// The picture to show in the viewport. None while the model changes:
+    /// the viewport shows it as usual.
+    pub picture: Option<wgpu::TextureView>,
     pub samples: u32,
     /// Draw another frame soon: `Some(0.0)` for at once.
     pub again: Option<f64>,
@@ -165,7 +172,21 @@ pub fn lighting_of(s: &prism_tools::Session) -> Lighting {
     }
 }
 
-struct Reading {
+/// Why this GPU cannot render, if it cannot.
+pub fn cannot(device: &wgpu::Device, gpu: &wgpu::AdapterInfo) -> Option<String> {
+    if !Tracer::supported(&device.limits()) {
+        Some("This GPU or browser cannot render: it has no compute shaders (WebGPU).".into())
+    } else if Tracer::stand_in(gpu) {
+        Some(
+            "Rendering needs the graphics card's driver, and Windows is running without it.".into(),
+        )
+    } else {
+        None
+    }
+}
+
+/// A picture on its way back from the GPU.
+pub struct Reading {
     buffer: wgpu::Buffer,
     /// 0 waiting, 1 done, 2 failed.
     state: Arc<AtomicU8>,
@@ -173,18 +194,44 @@ struct Reading {
     row: u32,
 }
 
+impl Reading {
+    /// Once its copy was sent to the GPU: `None` while it is not here yet,
+    /// `Some(None)` if it failed.
+    pub fn poll(&self, device: &wgpu::Device) -> Option<Option<Rgba>> {
+        if self.state.load(Ordering::Acquire) == NOT_ASKED {
+            self.state.store(WAITING, Ordering::Release);
+            let state = self.state.clone();
+            self.buffer
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, move |res| {
+                    state.store(if res.is_ok() { DONE } else { FAILED }, Ordering::Release);
+                });
+        }
+        let _ = device.poll(wgpu::PollType::Poll);
+        match self.state.load(Ordering::Acquire) {
+            DONE => Some(finish_read(self)),
+            FAILED => Some(None),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Live {
     tracer: Option<Tracer>,
-    texture: Option<egui::TextureId>,
+    /// How coarse the picture is while things move, and when they last did.
+    pacer: Pacer,
+    moved: Option<Instant>,
     /// The scene loaded or being built.
     loaded: Option<SceneKey>,
     /// The last one seen, and since when.
     seen: Option<(SceneKey, Instant)>,
     building: Option<Receiver<TraceScene>>,
     problem: Option<String>,
-    /// When the last frame traced, if it did.
-    last: Option<Instant>,
+    /// When the last frame traced, if it did, and whether it was coarse.
+    last: Option<(Instant, bool)>,
+    /// The picture is to be saved, once it is a full one.
+    save: bool,
     reading: Option<Reading>,
 }
 
@@ -193,24 +240,12 @@ impl Live {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        egui: &mut egui_wgpu::Renderer,
         ctx: &egui::Context,
         job: &Job,
     ) -> Progress {
-        if !Tracer::supported(&device.limits()) {
+        if let Some(why) = cannot(device, &device.adapter_info()) {
             return Progress {
-                problem: Some(
-                    "This GPU or browser cannot render: it has no compute shaders (WebGPU).".into(),
-                ),
-                ..Default::default()
-            };
-        }
-        if Tracer::stand_in(&device.adapter_info()) {
-            return Progress {
-                problem: Some(
-                    "Rendering needs the graphics card's driver, and Windows is running without it."
-                        .into(),
-                ),
+                problem: Some(why),
                 ..Default::default()
             };
         }
@@ -241,7 +276,20 @@ impl Live {
             self.problem = tracer.set_scene(device, &s).err();
             sooner(0.0);
         }
+        self.save |= job.save;
+        if self.loaded != Some(job.key) || self.building.is_some() || !tracer.loaded() {
+            self.last = None;
+            return Progress {
+                again,
+                problem: self.problem.clone(),
+                ..Default::default()
+            };
+        }
         tracer.set(&job.settings);
+        let rest = self
+            .moved
+            .is_some_and(|t| now.duration_since(t).as_secs_f64() >= REST);
+        tracer.hurry(self.pacer.divide(), rest);
         if tracer.aim(
             device,
             queue,
@@ -250,59 +298,49 @@ impl Live {
             job.lens,
             job.style,
             &job.lighting,
-        ) && let Some(t) = tracer.texture()
-        {
-            let view = t.create_view(&Default::default());
-            let filter = wgpu::FilterMode::Linear;
-            match self.texture {
-                Some(id) => egui.update_egui_texture_from_wgpu_texture(device, &view, filter, id),
-                None => {
-                    self.texture = Some(egui.register_native_texture(device, &view, filter));
-                }
-            }
+        ) {
+            self.moved = Some(now);
         }
-        if let Some(last) = self.last.take() {
-            tracer.pace(now.duration_since(last).as_secs_f64());
+        let quick = tracer.quick();
+        if let Some((last, was)) = self.last.take()
+            && was == quick
+        {
+            let dt = now.duration_since(last).as_secs_f64();
+            if quick {
+                self.pacer.frame(dt);
+            } else {
+                tracer.pace(dt);
+            }
         }
         let mut enc = device.create_command_encoder(&Default::default());
         // One sample at least, so a pause still shows where you look.
         let most = if job.paused { 1 } else { job.samples };
-        if tracer.step(device, queue, &mut enc, most) {
-            self.last = Some(now);
+        if tracer.step(device, queue, &mut enc, most) || quick {
+            self.last = Some((now, quick));
             sooner(0.0);
         }
-        if job.save
+        if self.save
             && self.reading.is_none()
-            && tracer.loaded()
+            && !quick
+            && tracer.samples() > 0
             && let Some(t) = tracer.texture()
         {
             self.reading = Some(start_read(device, &mut enc, t));
+            self.save = false;
         }
         queue.submit([enc.finish()]);
         let mut saved = None;
         if let Some(r) = &self.reading {
-            let first = r.state.load(Ordering::Acquire) == NOT_ASKED;
-            if first {
-                r.state.store(WAITING, Ordering::Release);
-                let state = r.state.clone();
-                r.buffer
-                    .slice(..)
-                    .map_async(wgpu::MapMode::Read, move |res| {
-                        state.store(if res.is_ok() { DONE } else { FAILED }, Ordering::Release);
-                    });
-            }
-            let _ = device.poll(wgpu::PollType::Poll);
-            match r.state.load(Ordering::Acquire) {
-                DONE => {
-                    saved = finish_read(r);
+            match r.poll(device) {
+                Some(p) => {
+                    saved = p;
                     self.reading = None;
                 }
-                FAILED => self.reading = None,
-                _ => sooner(0.0),
+                None => sooner(0.0),
             }
         }
         Progress {
-            texture: self.texture.filter(|_| tracer.loaded()),
+            picture: tracer.texture().map(|t| t.create_view(&Default::default())),
             samples: tracer.samples(),
             again,
             problem: self.problem.clone(),
@@ -318,13 +356,6 @@ impl Live {
             .filter(|t| t.loaded())
             .and_then(|t| t.texture())
     }
-
-    /// Give back what it holds in egui, before it is dropped.
-    pub fn close(self, egui: &mut egui_wgpu::Renderer) {
-        if let Some(id) = self.texture {
-            egui.free_texture(&id);
-        }
-    }
 }
 
 const WAITING: u8 = 0;
@@ -335,7 +366,7 @@ const NOT_ASKED: u8 = 3;
 
 /// Build the triangle tree away from the interface, where there are
 /// threads.
-fn build(raw: Raw, ctx: &egui::Context) -> Receiver<TraceScene> {
+pub fn build(raw: Raw, ctx: &egui::Context) -> Receiver<TraceScene> {
     let (tx, rx) = std::sync::mpsc::channel();
     let ctx = ctx.clone();
     let work = move || {
@@ -349,7 +380,11 @@ fn build(raw: Raw, ctx: &egui::Context) -> Receiver<TraceScene> {
     rx
 }
 
-fn start_read(device: &wgpu::Device, enc: &mut wgpu::CommandEncoder, t: &wgpu::Texture) -> Reading {
+pub fn start_read(
+    device: &wgpu::Device,
+    enc: &mut wgpu::CommandEncoder,
+    t: &wgpu::Texture,
+) -> Reading {
     let size = [t.width(), t.height()];
     let row = (size[0] * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {

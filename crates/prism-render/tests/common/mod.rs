@@ -94,6 +94,7 @@ impl Gpu {
                 style,
                 shadow: true,
                 bounds,
+                traced: None,
             },
         );
         let row = (w * 4).div_ceil(256) * 256;

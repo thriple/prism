@@ -214,13 +214,9 @@ pub mod size {
     pub const FOCUS_WIDTH: f32 = 2.0;
     /// The faint border of floating cards.
     pub const EDGE_WIDTH: f32 = 1.0;
-    /// The Render View: around the picture, above and below it, its usual
-    /// width and its least.
+    /// The Render View's bar: the space around it, and a box for a number.
     pub const RENDER_PAD: f32 = 16.0;
-    pub const RENDER_HEAD: f32 = 46.0;
-    pub const RENDER_FOOT: f32 = 56.0;
-    pub const RENDER_WIDTH: f32 = 560.0;
-    pub const RENDER_LEAST: f32 = 300.0;
+    pub const NUMBER_BOX: f32 = 56.0;
     /// The tool hint panel's pictures: lines, dashes, arrow heads and
     /// numbered clicks.
     pub const HINT_LINE: f32 = 1.6;

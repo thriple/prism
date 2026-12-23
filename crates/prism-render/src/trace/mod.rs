@@ -6,6 +6,7 @@
 pub mod bvh;
 mod denoise;
 mod light;
+mod pace;
 mod scene;
 
 pub use light::{LightShape, Lighting, SkyImage, TraceLight};
@@ -15,6 +16,8 @@ use glam::DVec3;
 use prism_view::Style;
 use prism_view::camera::{Camera, Lens, View};
 use wgpu::util::DeviceExt;
+
+pub use pace::Pacer;
 
 /// How to make the picture, besides what is in it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -152,6 +155,16 @@ pub struct Tracer {
     target: Option<Target>,
     /// What the picture so far shows.
     shot: Option<Uniforms>,
+    /// The shot at full size: what was asked for last.
+    asked: Option<Uniforms>,
+    /// Quick while things move (see [`Tracer::hurry`]): how coarse, and
+    /// whether they have come to rest.
+    hurry: Option<(u32, bool)>,
+    /// This shot is a quick one: a whole sample every step.
+    quick: bool,
+    /// The picture of the other size (the coarse one, or the full one),
+    /// and its denoiser's room. It shows until the new one has a sample.
+    spare: Option<(Target, Option<denoise::Room>)>,
     /// The denoiser, once it is first used, and its buffers for this size
     /// of picture.
     denoiser: Option<denoise::Denoiser>,
@@ -173,6 +186,14 @@ impl Tracer {
     pub fn supported(limits: &wgpu::Limits) -> bool {
         limits.max_storage_buffers_per_shader_stage >= 8
             && limits.max_compute_invocations_per_workgroup >= 64
+    }
+
+    /// The most pixels a picture may have: 16 bytes each in one buffer.
+    pub fn most_pixels(limits: &wgpu::Limits) -> u64 {
+        limits
+            .max_storage_buffer_binding_size
+            .min(limits.max_buffer_size)
+            / 16
     }
 
     /// Windows' stand-in for a graphics driver. With the shader compiler
@@ -275,6 +296,10 @@ impl Tracer {
             scene: None,
             target: None,
             shot: None,
+            asked: None,
+            hurry: None,
+            quick: false,
+            spare: None,
             denoiser: None,
             room: None,
             settings: Settings::default(),
@@ -344,11 +369,19 @@ impl Tracer {
             lamp_power: s.lamp_power,
         });
         self.shot = None;
+        self.asked = None;
         Ok(())
     }
 
+    /// Before [`Tracer::aim`]: while things move, trace a picture `divide`
+    /// times coarser each way, a whole sample every step, and the full one
+    /// once they are at `rest`.
+    pub fn hurry(&mut self, divide: u32, rest: bool) {
+        self.hurry = Some((divide.max(1), rest));
+    }
+
     /// Point it: the picture starts again if anything it shows changed.
-    /// Returns whether [`Tracer::texture`] is a new one.
+    /// Returns whether it did.
     #[allow(clippy::too_many_arguments)]
     pub fn aim(
         &mut self,
@@ -361,14 +394,8 @@ impl Tracer {
         lighting: &Lighting,
     ) -> bool {
         let size = size.map(|s| s.clamp(1, device.limits().max_texture_dimension_2d));
-        let fresh = self.target.as_ref().is_none_or(|t| t.size != size);
-        if fresh {
-            self.target = Some(self.make_target(device, size));
-            self.room = None;
-            self.shot = None;
-        }
         let Some(scene) = &self.scene else {
-            return fresh;
+            return false;
         };
         if self
             .lights
@@ -384,19 +411,34 @@ impl Tracer {
                 scene.origin,
                 old,
             ));
+            self.asked = None;
             self.shot = None;
         }
         let map = self.lights.as_ref().and_then(|l| l.map());
-        let shot = uniforms(
-            scene,
-            size,
-            camera,
-            lens,
-            style,
-            lighting,
-            map,
-            &self.settings,
-        );
+        let shot = |size| {
+            let set = &self.settings;
+            uniforms(scene, size, camera, lens, style, lighting, map, set)
+        };
+        let asked = shot(size);
+        let moved = self.asked != Some(asked);
+        let divide = self
+            .hurry
+            .filter(|(_, rest)| moved || !rest)
+            .map(|(divide, _)| divide);
+        let size = size.map(|s| s.div_ceil(divide.unwrap_or(1)));
+        let shot = shot(size);
+        self.asked = Some(asked);
+        self.quick = divide.is_some();
+        if self.target.as_ref().is_none_or(|t| t.size != size) {
+            let old = self.target.take().map(|t| (t, self.room.take()));
+            let (target, room) = match std::mem::replace(&mut self.spare, old) {
+                Some((t, room)) if t.size == size => (t, room),
+                _ => (self.make_target(device, size), None),
+            };
+            self.target = Some(target);
+            self.room = room;
+            self.shot = None;
+        }
         if self.shot != Some(shot) {
             self.shot = Some(shot);
             self.sample = 0;
@@ -404,7 +446,7 @@ impl Tracer {
             self.guides = 0;
             self.shown = Shown::Grain;
         }
-        fresh
+        moved
     }
 
     fn make_target(&self, device: &wgpu::Device, size: [u32; 2]) -> Target {
@@ -465,6 +507,29 @@ impl Tracer {
         if !settings.denoise {
             self.room = None;
             self.guides = 0;
+            if let Some((_, room)) = &mut self.spare {
+                *room = None;
+            }
+        }
+    }
+
+    fn make_denoiser(&self, device: &wgpu::Device) -> denoise::Denoiser {
+        denoise::Denoiser::new(
+            device,
+            &self.module,
+            &self.scene_layout,
+            &self.lights_layout,
+        )
+    }
+
+    /// After [`Tracer::aim`]: make the room the denoiser needs now, not at
+    /// the first step, to see whether the GPU has it.
+    pub fn reserve(&mut self, device: &wgpu::Device) {
+        if let (true, Some(t)) = (self.settings.denoise, &self.target) {
+            let size = t.size;
+            let d = self.make_denoiser(device);
+            self.room = Some(d.room(device, size));
+            self.denoiser = Some(d);
         }
     }
 
@@ -499,7 +564,11 @@ impl Tracer {
             return false;
         };
         let [w, h] = target.size;
-        let mut left = if self.sample < samples { self.work } else { 0 };
+        let mut left = match self.sample < samples {
+            true if self.quick => w * h,
+            true => self.work,
+            false => 0,
+        };
         let mut slots: Vec<u8> = Vec::new();
         let mut rows = Vec::new();
         while left > 0 && self.sample < samples && (rows.len() as u32) < SLOTS {
@@ -522,12 +591,7 @@ impl Tracer {
             }
         }
         if self.settings.denoise && self.denoiser.is_none() {
-            self.denoiser = Some(denoise::Denoiser::new(
-                device,
-                &self.module,
-                &self.scene_layout,
-                &self.lights_layout,
-            ));
+            self.denoiser = Some(self.make_denoiser(device));
         }
         let denoiser = self.denoiser.as_ref().filter(|_| self.settings.denoise);
         let guides = denoise::guides(shot.lens > 0.0);
@@ -621,9 +685,17 @@ impl Tracer {
         pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
     }
 
-    /// The picture: see-through where nothing is traced yet.
+    /// The picture: see-through where nothing is traced yet, unless there
+    /// is one of another size to show meanwhile.
     pub fn texture(&self) -> Option<&wgpu::Texture> {
-        self.target.as_ref().map(|t| &t.texture)
+        let spare = self.spare.as_ref().map(|(t, _)| t);
+        let t = self.target.as_ref();
+        if self.sample == 0 { spare.or(t) } else { t }.map(|t| &t.texture)
+    }
+
+    /// Whether the picture is a coarse one, for while things move.
+    pub fn quick(&self) -> bool {
+        self.quick
     }
 
     /// Whole samples done.

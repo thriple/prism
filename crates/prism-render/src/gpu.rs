@@ -521,6 +521,7 @@ pub struct Renderer {
     draws: Vec<DrawSlot>,
     ids_layout: wgpu::BindGroupLayout,
     bg: wgpu::RenderPipeline,
+    lay: crate::lay::Lay,
     shadow: wgpu::RenderPipeline,
     faces: [wgpu::RenderPipeline; 2],
     /// The faces' depth seen from the sun, and what faces read it with.
@@ -635,6 +636,9 @@ pub struct Frame<'a> {
     pub shadow: bool,
     /// Bounds of the model, to fit the depth range.
     pub bounds: Option<(DVec3, DVec3)>,
+    /// The path tracer's picture, in place of the faces, the sky and the
+    /// lines of the model (Render View).
+    pub traced: Option<&'a wgpu::TextureView>,
 }
 
 impl Renderer {
@@ -1029,6 +1033,7 @@ impl Renderer {
             shadow_map,
             shadow_view,
             shadow_group,
+            lay: crate::lay::Lay::new(device),
             bg: pipeline(
                 "sky and ground",
                 "bg_vs",
@@ -2282,7 +2287,7 @@ impl Renderer {
         // The sun's view of the model, relative to the eye (PLAN 4).
         let sun_vp = f
             .bounds
-            .filter(|_| s.face_shadows && s.faces != FaceDraw::None)
+            .filter(|_| s.face_shadows && s.faces != FaceDraw::None && f.traced.is_none())
             .map(|(lo, hi)| sun_view_proj(DVec3::from_array(s.light), lo, hi, view.eye));
         // Fog runs over the model's own depth from the eye (PLAN 1.14).
         let fog = match (s.fog, f.bounds) {
@@ -2454,7 +2459,7 @@ impl Renderer {
         }
 
         // Accurate X-ray (View & Materials Polish part 3).
-        let accurate = s.faces == FaceDraw::XRay && s.xray_accurate;
+        let accurate = s.faces == FaceDraw::XRay && s.xray_accurate && f.traced.is_none();
         let faces = (s.faces != FaceDraw::None).then_some(()).and(
             self.face_vertices
                 .as_ref()
@@ -2462,7 +2467,7 @@ impl Renderer {
         );
         if let Some((vb, ib)) = faces {
             pass.set_vertex_buffer(0, vb.slice(..));
-            if f.shadow {
+            if f.shadow && f.traced.is_none() {
                 pass.set_pipeline(&self.shadow);
                 pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..self.opaque_count, 0, 0..1);
@@ -2513,9 +2518,15 @@ impl Renderer {
                     at = end;
                 }
             }
-            if !accurate {
-                self.draw_tints(&mut pass);
-            }
+        }
+        if let Some(view) = f.traced {
+            self.lay.draw(device, &mut pass, view);
+            pass.set_bind_group(0, &self.globals_group, &[]);
+            pass.set_bind_group(1, &self.draws[PLAIN].group, &[]);
+            pass.set_bind_group(3, &self.shadow_group, &[]);
+        }
+        if faces.is_some() && !accurate {
+            self.draw_tints(&mut pass);
         }
         drop(pass);
         if let (true, Some((vb, ib))) = (accurate, faces) {
@@ -2594,8 +2605,10 @@ impl Renderer {
         pass.set_bind_group(1, &self.draws[PLAIN].group, &[]);
         pass.set_bind_group(2, &target.ids_group, &[]);
         pass.set_pipeline(&self.line);
-        self.grid.draw(&mut pass);
-        if s.show_lines {
+        if f.traced.is_none() {
+            self.grid.draw(&mut pass);
+        }
+        if s.show_lines && f.traced.is_none() {
             self.edges.draw(&mut pass);
             if s.faces != FaceDraw::None {
                 self.outlines.draw(&mut pass);
@@ -2606,7 +2619,7 @@ impl Renderer {
                 pass.set_bind_group(1, &self.draws[PLAIN].group, &[]);
             }
         }
-        if s.show_points {
+        if s.show_points && f.traced.is_none() {
             self.points.draw(&mut pass);
         }
         self.highlight_lines.draw(&mut pass);

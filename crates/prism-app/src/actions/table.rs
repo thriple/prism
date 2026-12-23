@@ -1584,6 +1584,13 @@ pub const ACTIONS: &[RawAction] = &[
         when: "",
     },
     RawAction {
+        id: "render.final",
+        name: "Render Image",
+        key: "",
+        proto_run: "",
+        when: "",
+    },
+    RawAction {
         id: "render.view",
         name: "Render View",
         key: "",
@@ -2369,6 +2376,7 @@ pub const MENUBAR: &[(&str, &[Item])] = &[
             Item::Action("render.lights"),
             Item::Action("render.env"),
             Item::Action("render.view"),
+            Item::Action("render.final"),
             Item::Action("render.queue"),
             Item::Separator,
             Item::Action("render.blender"),

@@ -20,7 +20,7 @@ pub const NAV_SPEED: (f64, f64) = (0.25, 3.0);
 /// How long an effect lasts (seconds).
 pub const EFFECTS_LENGTH: (f64, f64) = (0.3, 2.0);
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
     /// The units a new document starts with.
@@ -36,6 +36,9 @@ pub struct Prefs {
     pub effects_length: f64,
     /// Render > Denoise (brief 69 part 4).
     pub denoise: bool,
+    /// Render Image's name and folder; empty for the usual ones.
+    pub render_name: String,
+    pub render_folder: String,
     /// The view glides after a wheel step (the Feel Panel).
     pub ease_zoom: bool,
     /// Which button moves the view, and how fast (brief 68 part 4).
@@ -52,6 +55,8 @@ impl Default for Prefs {
             effects: true,
             effects_length: prism_view::effects::DURATION,
             denoise: true,
+            render_name: String::new(),
+            render_folder: String::new(),
             ease_zoom: true,
             nav: prism_tools::session::Nav::default(),
         }
@@ -59,6 +64,15 @@ impl Default for Prefs {
 }
 
 impl Prefs {
+    /// Render Image's folder and name.
+    pub fn render_to(&self) -> (String, String) {
+        let folder = match self.render_folder.trim() {
+            "" => crate::render_final::usual_folder(),
+            f => f.to_owned(),
+        };
+        (folder, crate::render_final::clean(&self.render_name))
+    }
+
     /// Read saved preferences; anything missing or out of range falls
     /// back to the defaults.
     pub fn from_json(text: &str) -> Prefs {

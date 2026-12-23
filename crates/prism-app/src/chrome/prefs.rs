@@ -191,7 +191,7 @@ fn library_folders(ui: &mut egui::Ui, folders: &mut Vec<String>) {
 }
 
 pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
-    let mut p = chrome.prefs;
+    let mut p = chrome.prefs.clone();
     let mut preset = Preset::ALL
         .iter()
         .position(|x| *x == chrome.keymap.preset)
@@ -331,10 +331,10 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
 pub(crate) fn set(chrome: &mut Chrome, mut p: Prefs) {
     p.clamp();
     if p != chrome.prefs {
-        chrome.prefs = p;
         if chrome.persist {
             storage::save_prefs(&p.to_json());
         }
+        chrome.prefs = p;
     }
 }
 

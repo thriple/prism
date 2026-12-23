@@ -1,4 +1,8 @@
-**New: Render Settings** (in the Render menu). Quality, exposure, warmth, a film look, focus blur (click in the Render View on what should be sharp), and Clay to see only the form.
+**New: the Render View fills the viewport.** Orbit, select and draw as usual: the picture is coarser while you move and sharpens when you stop. The bar at the bottom has the samples, Pause and Denoise.
+
+**New: Render Image** (Render menu, set up in Render Settings). Choose the size, samples, a time limit and a name; it saves itself as Renderpic_001, 002 and so on, and you can keep working.
+
+**New: Render Settings** (in the Render menu). Quality, exposure, warmth, a film look, focus blur (click in the viewport on what should be sharp), and Clay to see only the form.
 
 **New: Denoise** (in the Render View). The picture looks clean after a few samples instead of hundreds. It is on to start with; switch it off in the window's title bar or the Render menu.
 

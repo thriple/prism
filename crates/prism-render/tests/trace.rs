@@ -1063,3 +1063,47 @@ fn clay_is_plain_grey() {
         "{r} {gr} {b}"
     );
 }
+
+/// While the view moves the picture is a coarse one, whole after every
+/// step; at rest it is the full one, and the coarse one shows until that
+/// has a sample.
+#[test]
+fn it_is_coarse_while_moving_and_full_at_rest() {
+    let Some(g) = gpu() else { return };
+    let style = Style::default();
+    let s = ball(1.0, DVec3::Z, MaterialId(1));
+    let mut t = Tracer::new(&g.device);
+    t.set_scene(&g.device, &Raw::of(&s, &style, |_| None).finish())
+        .expect("fits");
+    let lens = Lens::default();
+    let lighting = Lighting::default();
+    let mut frame = |x: f64, rest: bool| {
+        t.hurry(4, rest);
+        let c = looking_at(DVec3::Z, DVec3::new(x, -5.0, 2.0));
+        let moved = t.aim(&g.device, &g.queue, [W, H], &c, lens, &style, &lighting);
+        let mut enc = g.device.create_command_encoder(&Default::default());
+        t.step(&g.device, &g.queue, &mut enc, 512);
+        g.queue.submit([enc.finish()]);
+        let wide = t.texture().expect("a picture").width();
+        (moved, t.quick(), t.samples(), wide)
+    };
+    // Each move starts again, with a whole sample to show for it.
+    for x in [0.0, 0.1, 0.2] {
+        assert_eq!(frame(x, false), (true, true, 1, W / 4), "{x}");
+    }
+    // Still, but not for long yet: it gets better.
+    assert_eq!(frame(0.2, false), (false, true, 2, W / 4));
+    // At rest the full one starts, and is not lost on the next frame.
+    let (moved, quick, n, wide) = frame(0.2, true);
+    assert_eq!((moved, quick), (false, false));
+    assert_eq!(wide, if n == 0 { W / 4 } else { W });
+    let mut last = n;
+    for _ in 0..40 {
+        let (moved, quick, n, _) = frame(0.2, true);
+        assert!(!moved && !quick && n >= last);
+        last = n;
+    }
+    assert!(last > 0);
+    // A move while at rest is coarse at once.
+    assert_eq!(frame(0.3, true), (true, true, 1, W / 4));
+}

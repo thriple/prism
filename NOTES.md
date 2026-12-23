@@ -75,7 +75,7 @@ Things noticed while building that are outside the current chunk, defaults that 
 
 ## For the next Claude Code session (written 2026-11-05)
 
-**Now (2026-12-22):** Rendering, brief 69. Parts 1 to 4 and 5a (Render Settings) are built; 5b (the final picture) is next: the slices are listed in the brief. Cage & Subdivision parts 3 to 7 are paused.
+**Now (2026-12-22):** Rendering, brief 69. Parts 1 to 4 and 5a to 5c (Render Settings, Render Image, Render in the viewport) are built; 5d (EXR, see-through background, passes, queue) is next: the slices are listed in the brief. Cage & Subdivision parts 3 to 7 are paused.
 
 **Start here (updated 2026-12-02):** read `docs/HANDOFF.md`, its first section: where the project is, what comes next, and how the owner works.
 
@@ -6223,3 +6223,18 @@ All 7 parts are built.
 **Left over:**
 - A parallel view has no blur.
 - The ground keeps its colour in Clay.
+
+## Rendering parts 5b and 5c: Render Image, and rendering in the viewport (brief 69, 2026-12-23)
+
+- **In the viewport:** `Frame::traced` in `gpu.rs`: the picture is laid over the faces (`lay.rs`), whose depth stays for the tints and lines. The trace now runs before the viewport is drawn, so both show the same camera.
+- **Coarse and full:** `Tracer::hurry` before `aim`; `aim` says whether anything moved. The tracer keeps two targets and swaps them. `trace/pace.rs` picks how coarse from how long frames take; a step that was too slow is not tried again for 10 s of moving, or it would flicker between two.
+- **Render Image:** `render_final.rs`: its own tracer and scene, a bit each frame; the file is written on another thread. Memory is asked for in an error scope, so too big a picture is a message, not a crash. Name and folder are preferences; the numbers are in the document.
+- **Typed boxes:** on the frame Enter is pressed, egui says a box still has the focus and has lost it. Look at `lost_focus` first.
+- `Prefs` is no longer `Copy`.
+
+**Checked:** in the running app on Linux (software GPU): orbiting, push/pull while rendering, the boxes, images ended by samples and by time, the numbers. **Not checked:** speed and memory on a real GPU.
+
+**Left over:**
+- An image being rendered stops while the window is hidden, where the system stops drawing it.
+- On a high-density screen the full picture has every pixel; a coarser full one (Blender's Pixel Size) may be wanted.
+- The browser cannot see Downloads: numbers there start again with the page.

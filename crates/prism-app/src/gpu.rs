@@ -23,6 +23,8 @@ pub struct Gpu {
     thumbs: Thumbs,
     /// The Render View's path tracer, while it is open (brief 69).
     live: Option<crate::render_live::Live>,
+    /// The image being rendered (Render Image).
+    image: Option<crate::render_final::Final>,
 }
 
 /// The Components window's pictures (brief 57 part 1): each component
@@ -130,6 +132,7 @@ impl Gpu {
             viewport_texture: None,
             thumbs: Thumbs::default(),
             live: None,
+            image: None,
         }
     }
 
@@ -280,6 +283,7 @@ impl Gpu {
                 style: &style,
                 shadow: false,
                 bounds: scene.bounds,
+                traced: None,
             },
         );
         let src = r.color_texture()?;
@@ -397,14 +401,46 @@ impl Gpu {
     ) -> crate::render_live::Progress {
         self.live
             .get_or_insert_default()
-            .frame(&self.device, &self.queue, &mut self.egui, ctx, job)
+            .frame(&self.device, &self.queue, ctx, job)
+    }
+
+    /// Start Render Image.
+    pub fn start_image(
+        &mut self,
+        ctx: &egui::Context,
+        raw: prism_render::trace::Raw,
+        order: crate::render_final::Order,
+    ) -> Result<(), String> {
+        let f =
+            crate::render_final::Final::start(&self.device, &self.adapter_info, ctx, raw, order)?;
+        self.image = Some(f);
+        Ok(())
+    }
+
+    /// One frame's worth of it, if one is being rendered.
+    pub fn image_frame(&mut self) -> Option<crate::render_final::Step> {
+        let step = self.image.as_mut()?.frame(&self.device, &self.queue);
+        if matches!(step, crate::render_final::Step::Done(_)) {
+            self.image = None;
+        }
+        Some(step)
+    }
+
+    /// End it now: with what it has, or with nothing.
+    pub fn end_image(&mut self, keep: bool) {
+        match &mut self.image {
+            Some(f) if keep => f.finish = true,
+            _ => self.image = None,
+        }
+    }
+
+    pub fn tracing(&self) -> bool {
+        self.live.is_some()
     }
 
     /// The Render View closed: free what it held.
     pub fn end_trace(&mut self) {
-        if let Some(l) = self.live.take() {
-            l.close(&mut self.egui);
-        }
+        self.live = None;
     }
 
     /// The viewport's picture for egui to show (after the first frame).

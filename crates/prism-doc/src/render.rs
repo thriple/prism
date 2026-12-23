@@ -50,6 +50,11 @@ pub struct RenderSettings {
     pub focus: Option<DVec3>,
     /// Everything in plain grey, to see its form.
     pub clay: bool,
+    /// Render Image: the picture's longer side in pixels, its own samples,
+    /// and the most minutes it may take (0: no limit).
+    pub size: u32,
+    pub final_samples: u32,
+    pub limit: f32,
 }
 
 impl Default for RenderSettings {
@@ -64,6 +69,9 @@ impl Default for RenderSettings {
             blur: 0.0,
             focus: None,
             clay: false,
+            size: 1920,
+            final_samples: 1000,
+            limit: 0.0,
         }
     }
 }
@@ -74,10 +82,13 @@ pub const MOST_SAMPLES: u32 = 4000;
 pub const MOST_BOUNCES: u32 = 32;
 pub const MOST_EXPOSURE: f32 = 5.0;
 pub const MOST_BLUR: f32 = 0.25;
+/// The longer side of a rendered image, and its time limit in minutes.
+pub const SIZES: std::ops::RangeInclusive<u32> = 16..=16384;
+pub const MOST_MINUTES: f32 = 10_000.0;
 
 /// Samples and bounces that go together.
 pub const PRESETS: [(&str, u32, u32); 3] =
-    [("Draft", 64, 4), ("Preview", 512, 8), ("Final", 2000, 16)];
+    [("Draft", 64, 4), ("Preview", 512, 8), ("High", 2000, 16)];
 
 impl RenderSettings {
     pub fn sound(&self) -> bool {
@@ -87,6 +98,9 @@ impl RenderSettings {
             && (-MOST_EXPOSURE..=MOST_EXPOSURE).contains(&self.exposure)
             && (-1.0..=1.0).contains(&self.warmth)
             && (0.0..=MOST_BLUR).contains(&self.blur)
+            && SIZES.contains(&self.size)
+            && (1..=MOST_SAMPLES).contains(&self.final_samples)
+            && (0.0..=MOST_MINUTES).contains(&self.limit)
             && self.focus.is_none_or(|p| p.is_finite())
     }
 

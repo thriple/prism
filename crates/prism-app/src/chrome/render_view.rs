@@ -1,216 +1,201 @@
-//! Render > Render View (brief 69 part 1): a window over the viewport with
-//! the path-traced picture of what the viewport shows. It moves by its
-//! title, resizes by its corner, and the program goes on working beside
-//! it.
+//! Render > Render View (brief 69 part 5e): the viewport shows the
+//! path-traced picture, and this bar at its foot says how far it is.
 
-use egui::{Align2, Area, Context, Id, Order, Pos2, Rect, Sense, pos2, vec2};
+use egui::{Align2, Area, Context, Id, Order, RichText, Sense, Ui, vec2};
+use prism_doc::RenderSettings;
+use prism_doc::render::MOST_SAMPLES;
 use prism_ui::emboss;
-use prism_ui::theme::{self, color, depth, radius, size};
-use prism_ui::widgets::SoftButton;
+use prism_ui::theme::{self, color, radius, size};
+use prism_ui::widgets::{SoftButton, SoftToggle, field};
 
-use super::Chrome;
+use crate::render_final::{Standing, clock};
 
-const TITLE: &str = "Render View";
+use super::{Chrome, PanelOp, Source};
 
-/// The window, and how the picture stands.
+/// The Render View, and how its picture stands.
 #[derive(Default)]
 pub struct RenderView {
     pub open: bool,
-    /// Its corner and picture width (None: not placed yet).
-    at: Option<(Pos2, f32)>,
     pub paused: bool,
     /// Save Image was pressed.
     pub save: bool,
-    /// The picture's size in pixels.
-    pub px: [u32; 2],
-    pub texture: Option<egui::TextureId>,
     pub samples: u32,
     pub problem: Option<String>,
+    /// Render Image was asked for; how it stands while it works; and that
+    /// it is to end, with the picture so far or without.
+    pub start: bool,
+    pub image: Option<Standing>,
+    pub end: Option<bool>,
+    /// The file it would make, for a folder and name.
+    pub next: Option<((String, String), String)>,
+    /// The viewport in pixels.
+    pub px: [u32; 2],
 }
 
-pub(super) fn show(chrome: &mut Chrome, ctx: &Context, viewport: Rect) {
-    if !chrome.render.open {
+pub(super) fn show(chrome: &mut Chrome, ctx: &Context, viewport: egui::Rect) {
+    if !chrome.render.open && chrome.render.image.is_none() {
         return;
     }
-    let v = &mut chrome.render;
-    let pad = size::RENDER_PAD;
-    let shape = (viewport.height() / viewport.width().max(1.0)).clamp(0.1, 10.0);
-    // Everything but the picture.
-    let around = vec2(2.0 * pad, size::RENDER_HEAD + size::RENDER_FOOT);
-    let screen = ctx.viewport_rect();
-    let widest = (screen.width() - around.x)
-        .min((screen.height() - around.y) / shape)
-        .max(1.0);
-    let (at, want) = v.at.unwrap_or_else(|| {
-        let w = (viewport.width() * 0.5)
-            .clamp(size::RENDER_LEAST, size::RENDER_WIDTH)
-            .min(widest);
-        (
-            pos2(viewport.right() - w - around.x - pad, viewport.top() + pad),
-            w,
-        )
-    });
-    let w = want.clamp(size::RENDER_LEAST.min(widest), widest);
-    let whole = vec2(w, w * shape) + around;
-    let at = pos2(
-        // Not under a side column that opened since.
-        at.x.min(viewport.right() - whole.x).max(screen.left()),
-        at.y.min(screen.bottom() - whole.y).max(screen.top()),
-    );
-    let mut placed = (at, w);
-    Area::new(Id::unique("render-view"))
-        .order(Order::Middle)
-        .fixed_pos(at)
-        .show(ctx, |ui| {
-            let v = &mut chrome.render;
-            let (r, _) = ui.allocate_exact_size(whole, Sense::click());
-            let mut shapes = Vec::new();
-            emboss::floating(&mut shapes, r, radius::CARD, color::SURFACE, 1.0);
-            ui.painter().extend(shapes);
-
-            let head = Rect::from_min_size(r.min, vec2(whole.x, size::RENDER_HEAD));
-            let grip = ui.interact(head, Id::unique("render-view-head"), Sense::drag());
-            placed.0 += grip.drag_delta();
-            ui.painter().text(
-                pos2(head.left() + pad, head.center().y),
-                Align2::LEFT_CENTER,
-                TITLE,
-                theme::title(),
-                color::INK,
-            );
-            let x = Rect::from_center_size(
-                pos2(
-                    head.right() - pad - size::CLOSE_BUTTON * 0.5,
-                    head.center().y,
-                ),
-                vec2(size::CLOSE_BUTTON, size::CLOSE_BUTTON),
-            );
-            let close = ui.interact(x, Id::unique("render-view-close"), Sense::click());
-            if close.hovered() {
-                let mut s = Vec::new();
-                emboss::inset(&mut s, x, radius::MENU_BUTTON, depth::MENU_INSET);
-                ui.painter().extend(s);
-            }
-            ui.painter().text(
-                x.center(),
-                Align2::CENTER_CENTER,
-                "×",
-                theme::title(),
-                color::INK,
-            );
-            if close.clicked() {
-                v.open = false;
-            }
-            super::frame::soft_switch(
-                chrome,
-                ui,
-                x.left() - size::ROW_GAP,
-                head.center().y,
-                "render.denoise",
-                "Denoise",
-                "Denoise: even out the grain while the picture is still rough. \
-                 It changes less and less as samples add up.",
-            );
-            let v = &mut chrome.render;
-
-            let picture =
-                Rect::from_min_size(pos2(r.left() + pad, head.bottom()), vec2(w, w * shape));
-            let ppp = ctx.pixels_per_point();
-            v.px = [picture.width(), picture.height()].map(|s| (s * ppp).round().max(1.0) as u32);
-            let round = emboss::fit(picture, radius::LIST_WELL);
-            let mut shapes = vec![
-                egui::epaint::RectShape::filled(picture, theme::corner(round), color::VIEWPORT)
-                    .into(),
-            ];
-            if let Some(id) = v.texture.filter(|_| v.problem.is_none()) {
-                let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                shapes.push(
-                    egui::epaint::RectShape::filled(picture, theme::corner(round), color::UNTINTED)
-                        .with_texture(id, uv)
-                        .into(),
-                );
-            }
-            emboss::inset(&mut shapes, picture, round, depth::WELL);
-            ui.painter().extend(shapes);
-            if chrome.panels.focusing {
-                let pick = ui.interact(picture, Id::unique("render-view-focus"), Sense::click());
+    // Pick Focus: the next click in the picture.
+    if chrome.panels.focusing && chrome.render.open {
+        Area::new(Id::unique("render-focus"))
+            .order(Order::Background)
+            .fixed_pos(viewport.min)
+            .show(ctx, |ui| {
+                let (r, pick) = ui.allocate_exact_size(viewport.size(), Sense::click());
                 if pick.hovered() {
                     ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
                 }
                 if let Some(at) = pick.interact_pointer_pos().filter(|_| pick.clicked()) {
-                    let q = (at - picture.min) / picture.size();
-                    chrome.panel_ops.push(super::PanelOp::Focus(
+                    let q = (at - r.min) / r.size();
+                    chrome.panel_ops.push(PanelOp::Focus(
                         [f64::from(q.x), f64::from(q.y)],
-                        f64::from(1.0 / shape),
+                        f64::from(r.width() / r.height()),
                     ));
                     chrome.panels.focusing = false;
                 }
-            }
-            if let Some(why) = &v.problem {
-                let text =
-                    ui.painter()
-                        .layout(why.clone(), theme::body(), color::INK, w - 2.0 * pad);
-                ui.painter()
-                    .galley(picture.center() - text.size() * 0.5, text, color::INK);
-            }
-
-            let foot = Rect::from_min_max(
-                pos2(r.left() + pad, picture.bottom()),
-                pos2(r.right() - pad, r.bottom()),
+            });
+    }
+    Area::new(Id::unique("render-bar"))
+        .order(Order::Middle)
+        .pivot(Align2::CENTER_BOTTOM)
+        .fixed_pos(viewport.center_bottom() - vec2(0.0, size::RENDER_PAD))
+        .show(ctx, |ui| {
+            let back = ui.painter().add(egui::Shape::Noop);
+            let bar = egui::Frame::new()
+                .inner_margin(size::RENDER_PAD * 0.75)
+                .show(ui, |ui| ui.horizontal(|ui| bar(chrome, ui)));
+            let mut shapes = Vec::new();
+            emboss::floating(
+                &mut shapes,
+                bar.response.rect,
+                radius::CARD,
+                color::SURFACE,
+                1.0,
             );
-            ui.scope_builder(
-                egui::UiBuilder::new()
-                    .max_rect(foot)
-                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                |ui| {
-                    let most = chrome.panel_data.render.samples;
-                    let busy = v.samples < most;
-                    let label = if v.paused { "Resume" } else { "Pause" };
-                    if ui
-                        .add_enabled(v.paused || busy, SoftButton::new(label).small())
-                        .clicked()
-                    {
-                        v.paused = !v.paused;
-                    }
-                    if ui
-                        .add_enabled(v.texture.is_some(), SoftButton::new("Save Image…").small())
-                        .clicked()
-                    {
-                        v.save = true;
-                    }
-                    ui.label(
-                        egui::RichText::new(format!("{} of {most} samples", v.samples.min(most)))
-                            .font(theme::mono())
-                            .color(color::MUTED),
-                    );
-                },
-            );
-
-            // The bottom right corner resizes it.
-            let corner = Rect::from_min_max(r.max - vec2(pad, pad) * 1.6, r.max);
-            let c = ui.interact(corner, Id::unique("render-view-size"), Sense::drag());
-            if c.hovered() || c.dragged() {
-                ctx.set_cursor_icon(egui::CursorIcon::ResizeNwSe);
-            }
-            // Two short lines show where.
-            let ink = if c.hovered() || c.dragged() {
-                color::INK
-            } else {
-                color::MUTED
-            };
-            for k in [0.55, 0.85] {
-                let m = r.max - vec2(pad, pad) * 0.6;
-                ui.painter().line_segment(
-                    [m - vec2(pad * k, 0.0), m - vec2(0.0, pad * k)],
-                    egui::Stroke::new(size::HINT_LINE, ink),
-                );
-            }
-            let d = c.drag_delta();
-            placed.1 += if d.x.abs() > d.y.abs() {
-                d.x
-            } else {
-                d.y / shape
-            };
+            ui.painter().set(back, egui::Shape::Vec(shapes));
         });
-    chrome.render.at = Some(placed);
+}
+
+fn bar(chrome: &mut Chrome, ui: &mut Ui) {
+    // All as tall as the box, so that they line up.
+    ui.set_min_height(size::FIELD_HEIGHT);
+    if let Some(s) = chrome.render.image.clone() {
+        return image_bar(chrome, ui, &s);
+    }
+    let now = chrome.panel_data.render;
+    let v = &mut chrome.render;
+    if let Some(why) = &v.problem {
+        ui.label(RichText::new(why).color(color::INK));
+    } else {
+        let label = if v.paused { "Resume" } else { "Pause" };
+        if ui
+            .add_enabled(
+                v.paused || v.samples < now.samples,
+                SoftButton::new(label).small(),
+            )
+            .clicked()
+        {
+            v.paused = !v.paused;
+        }
+        let done = RichText::new(format!("{:>4} of", v.samples.min(now.samples)))
+            .font(theme::mono())
+            .color(color::MUTED);
+        ui.label(done);
+        samples_box(ui, &now, &mut chrome.panel_ops);
+        ui.label(RichText::new("samples").color(color::MUTED));
+        ui.add_space(size::ROW_GAP);
+        let mut on = chrome.prefs.denoise;
+        if ui
+            .add(SoftToggle::new(&mut on, "Denoise").small())
+            .on_hover_text("Even out the grain while the picture is still rough")
+            .changed()
+        {
+            chrome.run("render.denoise", Source::Menu);
+        }
+        if ui.add(SoftButton::new("Settings…").small()).clicked() {
+            chrome.run("render.settings", Source::Menu);
+        }
+        let v = &mut chrome.render;
+        if ui
+            .add_enabled(v.samples > 0, SoftButton::new("Save Image…").small())
+            .clicked()
+        {
+            v.save = true;
+        }
+    }
+    if ui
+        .add(SoftButton::new("×").small())
+        .on_hover_text("Back to the usual view")
+        .clicked()
+    {
+        chrome.run("render.view", Source::Menu);
+    }
+}
+
+/// Render Image at work: how far, and two ways to end it.
+fn image_bar(chrome: &mut Chrome, ui: &mut Ui, s: &Standing) {
+    let muted = |t: String| RichText::new(t).font(theme::mono()).color(color::MUTED);
+    ui.label("Rendering");
+    if s.saving {
+        ui.label(muted("saving…".into()));
+        return;
+    }
+    ui.label(muted(format!("{} of {} samples", s.samples, s.of)));
+    ui.label(muted(match s.limit {
+        Some(l) => format!("{} of {}", clock(s.time), clock(l)),
+        None => clock(s.time),
+    }));
+    if ui
+        .add_enabled(s.samples > 0, SoftButton::new("Finish Now").small())
+        .on_hover_text("Save the picture as it is")
+        .clicked()
+    {
+        chrome.render.end = Some(true);
+    }
+    if ui
+        .add(SoftButton::new("Cancel").small())
+        .on_hover_text("Stop, and save nothing")
+        .clicked()
+    {
+        chrome.render.end = Some(false);
+    }
+}
+
+/// How many samples to go to, typed.
+pub(super) fn samples_box(ui: &mut Ui, now: &RenderSettings, ops: &mut Vec<PanelOp>) {
+    let tip = format!("Samples each pixel gets, 1 to {MOST_SAMPLES}");
+    let shown = now.samples.to_string();
+    if let Some(n) = typed(ui, "samples", &shown, "", size::NUMBER_BOX, &tip)
+        .and_then(|t| t.trim().parse::<u32>().ok())
+    {
+        let samples = n.clamp(1, MOST_SAMPLES);
+        ops.push(PanelOp::Render(RenderSettings { samples, ..*now }, "typed"));
+    }
+}
+
+/// A box to type in: what was typed, once Enter or a click elsewhere ends
+/// it. It keeps the text while it has the keys.
+pub(super) fn typed(
+    ui: &mut Ui,
+    what: &str,
+    shown: &str,
+    hint: &str,
+    width: f32,
+    tip: &str,
+) -> Option<String> {
+    let id = ui.scope_id().with(what);
+    let mut text = ui
+        .data(|d| d.get_temp::<String>(id))
+        .unwrap_or_else(|| shown.to_owned());
+    let f = field(ui, &mut text, hint, width).on_hover_text(tip);
+    // On the frame Enter is pressed it still has the focus, too.
+    if f.lost_focus() {
+        ui.data_mut(|d| d.remove::<String>(id));
+        return (text != shown).then_some(text);
+    }
+    if f.has_focus() {
+        ui.data_mut(|d| d.insert_temp(id, text));
+    }
+    None
 }
