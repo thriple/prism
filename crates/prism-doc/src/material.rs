@@ -267,6 +267,16 @@ pub fn sides_with(m: &Model, from: Option<MaterialId>) -> BTreeSet<(FaceId, Face
     out
 }
 
+/// Every face back to Default.
+pub fn unpaint(m: &mut Model) {
+    let own: BTreeSet<(FaceId, FaceSide)> = m
+        .faces()
+        .filter(|(_, f)| !f.paint.is_default())
+        .flat_map(|(id, _)| [(id, FaceSide::Front), (id, FaceSide::Back)])
+        .collect();
+    paint(m, &own, None);
+}
+
 /// The faces joined to `start` through shared edges whose same side has
 /// the same material as `start`'s (the Paint Bucket's fill connected).
 pub fn connected_same(m: &Model, start: FaceId, side: FaceSide) -> BTreeSet<(FaceId, FaceSide)> {

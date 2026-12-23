@@ -396,3 +396,54 @@ fn a_rounded_edge_takes_its_faces_colour() {
         assert_eq!(blue_faces, 2, "the top and the new face, fillet {fillet}");
     }
 }
+
+/// Painting all of a component leaves its other copies' own colours alone,
+/// unless they are painted too.
+#[test]
+fn painting_all_of_one_copy_leaves_the_others() {
+    let mut d = cube();
+    let red = add(&mut d, "Red", [255, 0, 0]);
+    let blue = add(&mut d, "Blue", [0, 0, 255]);
+    let m = d.model();
+    let top = m.faces().next().expect("a face").0;
+    let selection = Selection {
+        vertices: m.vertices().map(|(id, _)| id).collect(),
+        edges: m.edges().map(|(id, _)| id).collect(),
+        faces: m.faces().map(|(id, _)| id).collect(),
+        guides: Default::default(),
+    };
+    d.run(Command::Paint {
+        sides: [(top, FaceSide::Front)].into(),
+        material: Some(red),
+    });
+    let g = d.assembly().next_instance();
+    d.run(Command::MakeComponent {
+        selection,
+        instances: Default::default(),
+        name: "Box".into(),
+    });
+    let copy = d.assembly().next_instance();
+    d.run(Command::CopyInstances {
+        instances: [g].into(),
+        step: prism_doc::Change::Translate {
+            by: DVec3::new(3.0, 0.0, 0.0),
+        },
+        count: 1,
+    });
+    let own = |d: &prism_doc::Document| {
+        let def = d.assembly().root().instances[&g].def;
+        let model = &d.assembly().def(def).expect("def").model;
+        model.faces().filter(|(_, f)| !f.paint.is_default()).count()
+    };
+    d.run(Command::PaintAll {
+        instances: [g].into(),
+        material: Some(blue),
+    });
+    assert_eq!((own(&d), d.assembly().painted_with(g)), (1, Some(blue)));
+    assert_eq!(d.assembly().painted_with(copy), None);
+    d.run(Command::PaintAll {
+        instances: [g, copy].into(),
+        material: Some(blue),
+    });
+    assert_eq!((own(&d), d.assembly().painted_with(copy)), (0, Some(blue)));
+}

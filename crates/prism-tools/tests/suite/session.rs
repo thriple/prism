@@ -15154,3 +15154,49 @@ fn lamps_grow_with_the_model() {
     });
     assert_eq!(doc.assembly().lights().0.len(), 1);
 }
+
+/// A click on something selected paints all that is selected, in one undo
+/// step: faces, and every face of a group whatever it had of its own.
+#[test]
+fn the_paint_bucket_paints_the_whole_selection() {
+    let mut d = Driver::empty();
+    paint_box(&mut d);
+    let top = DVec3::new(1.0, 1.0, 2.0);
+    let side = DVec3::new(1.0, 0.0, 1.0);
+    d.s.set_brush(Brush::Palette(1));
+    act(&mut d, "edit.selall");
+    d.tool(PAINT);
+    d.hover(top);
+    assert_eq!(d.s.paint_preview().expect("a preview").0.len(), 6);
+    d.click(top);
+    let first = paint_of(&d, top).front.expect("painted");
+    assert!(
+        d.s.model()
+            .faces()
+            .all(|(_, f)| f.paint.front == Some(first))
+    );
+    // One that is not selected is painted alone.
+    act(&mut d, "edit.desel");
+    d.s.set_brush(Brush::Palette(2));
+    d.click(side);
+    let second = paint_of(&d, side).front.expect("painted");
+    assert_ne!(first, second);
+    assert_eq!(paint_of(&d, top).front, Some(first));
+    // Now as a group, with those colours of its own: all of it changes.
+    act(&mut d, "edit.selall");
+    act(&mut d, "edit.group");
+    assert_eq!(d.s.selected_groups().len(), 1);
+    d.s.set_brush(Brush::Palette(3));
+    d.tool(PAINT);
+    d.hover(top);
+    assert_eq!(d.s.paint_preview().expect("a preview").0.len(), 6);
+    d.click(top);
+    let shown = |d: &Driver| -> std::collections::BTreeSet<_> {
+        let s = d.s.scene();
+        s.faces.iter().map(|f| s.material_on(f.id, true)).collect()
+    };
+    let third = shown(&d);
+    assert!(third.len() == 1 && !third.contains(&Some(first)) && !third.contains(&Some(second)));
+    act(&mut d, "edit.undo");
+    assert_eq!(shown(&d), [Some(first), Some(second)].into());
+}

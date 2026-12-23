@@ -4,7 +4,9 @@
 //! everywhere and Ctrl+Shift in the open group only, and Alt (tap, or hold
 //! while clicking) samples the material under the cursor. A group or
 //! component inside the open one is painted as a whole: its Default faces
-//! show the material. Hovering previews the paint.
+//! show the material. A click on something selected paints all that is
+//! selected, and every face of the selected groups. Hovering previews the
+//! paint.
 
 use std::collections::BTreeSet;
 
@@ -84,6 +86,15 @@ impl Session {
             && let Some(m) = self.doc.assembly().material(id)
         {
             self.brush_copy = Some(m.clone());
+        }
+    }
+
+    /// Whether a plain click there paints the whole selection: what is under
+    /// the cursor is part of it.
+    fn paints_selection(&self, at: &PaintAt) -> bool {
+        match at.instance {
+            Some(i) => self.groups.contains(&i),
+            None => self.selection.faces.contains(&at.face),
         }
     }
 
@@ -182,7 +193,19 @@ impl Session {
         }
         let at = self.paint_at?;
         let k = usize::from(!at.front);
+        let whole = !self.shift_held && !self.ctrl_held && self.paints_selection(&at);
         let faces: Vec<FaceId> = match at.instance {
+            _ if whole => self
+                .scene
+                .faces
+                .iter()
+                .map(|x| x.id)
+                .filter(|f| match self.owner(Hit::Face(*f)) {
+                    None => self.selection.faces.contains(f),
+                    Some(Owner::Child(i)) => self.groups.contains(&i),
+                    Some(Owner::Outside) => false,
+                })
+                .collect(),
             Some(_) => {
                 // The group's Default faces show its material.
                 let owner = self.scene.face_owner.get(&at.face)?;
@@ -284,7 +307,23 @@ impl Session {
             return;
         }
         let (add, material) = self.brush_material();
-        let paint = if let Some(i) = at.instance {
+        let paint = if !shift && !ctrl && self.paints_selection(&at) {
+            let mut commands = Vec::new();
+            if !self.selection.faces.is_empty() {
+                let sd = side(at.front);
+                commands.push(Command::Paint {
+                    sides: self.selection.faces.iter().map(|f| (*f, sd)).collect(),
+                    material,
+                });
+            }
+            if !self.groups.is_empty() {
+                commands.push(Command::PaintAll {
+                    instances: self.groups.clone(),
+                    material,
+                });
+            }
+            Command::Batch { commands }
+        } else if let Some(i) = at.instance {
             Command::PaintInstances {
                 instances: [i].into(),
                 material,
@@ -321,8 +360,7 @@ impl Session {
             },
             None => paint,
         };
-        let added = matches!(c, Command::Batch { .. });
-        if self.run(c) && added {
+        if self.run(c) {
             // From now on the brush is the material just added.
             if let Some(m) = material {
                 self.take_brush(Brush::Material(m));
@@ -337,7 +375,7 @@ impl Session {
         if self.samples_now() {
             "SAMPLE: click a face to pick up its material · Alt cancels"
         } else {
-            "Click a face to paint it (a group as a whole) · Ctrl fills connected · Shift replaces everywhere · Ctrl+Shift in this group · Alt samples"
+            "Click a face to paint it (a group as a whole, or all that is selected) · Ctrl fills connected · Shift replaces everywhere · Ctrl+Shift in this group · Alt samples"
         }
     }
 

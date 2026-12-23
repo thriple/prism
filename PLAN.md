@@ -350,7 +350,7 @@ Rules of thumb:
 | Tape Measure | Guide offset; **double-click an edge makes a guide at that offset** | Guide line | Lock inference | Toggle measuring only vs. making guides | — | Axis lock |
 | Protractor | Angle | Guide line | Snap to 45° steps, as in Rotate | — | — | Lock the axis (and so the plane) |
 | Eraser | — | Highlights what will go | Hide | Soften | — | — |
-| Paint Bucket | Current material (inherent) | Material on the hovered face | Replace everywhere | Fill connected faces | Sample a material | — |
+| Paint Bucket | Current material (inherent); on something selected, the whole selection | Material on the hovered face | Replace everywhere | Fill connected faces | Sample a material | — |
 | Dimensions / Text | — | Yes | Lock inference | — | — | Axis lock |
 | Section Plane | — | Yes | Lock plane | — | — | Choose axis |
 | Axes | — | Yes | Lock inference | — | — | Axis lock |

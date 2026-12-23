@@ -771,6 +771,12 @@ pub enum Command {
         instances: BTreeSet<InstanceId>,
         material: Option<prism_topo::MaterialId>,
     },
+    /// Paint groups and components as a whole, and every face inside them
+    /// with a material of its own too (they were selected).
+    PaintAll {
+        instances: BTreeSet<InstanceId>,
+        material: Option<prism_topo::MaterialId>,
+    },
     /// Replace one material by another, in the open group or everywhere.
     ReplaceMaterial {
         from: Option<prism_topo::MaterialId>,
@@ -1114,7 +1120,9 @@ impl Command {
             Command::PurgeMaterials => "Purge Materials",
             Command::SetPrecision { .. } => "Set Precision",
             Command::AddImage { .. } => "Add Image",
-            Command::Paint { .. } | Command::PaintInstances { .. } => "Paint",
+            Command::Paint { .. } | Command::PaintInstances { .. } | Command::PaintAll { .. } => {
+                "Paint"
+            }
             Command::ReplaceMaterial { .. } => "Replace Material",
             Command::PlaceTexture { map: Some(_), .. } => "Position Texture",
             Command::PlaceTexture { .. } => "Reset Texture",
@@ -1756,6 +1764,10 @@ impl Command {
                 instances,
                 material,
             } => asm.paint_instances(instances, *material),
+            Command::PaintAll {
+                instances,
+                material,
+            } => asm.paint_all(instances, *material),
             Command::ReplaceMaterial {
                 from,
                 to,
@@ -1857,6 +1869,7 @@ impl Command {
             | Command::Cut { instances, .. }
             | Command::MakeUnique { instances }
             | Command::PaintInstances { instances, .. }
+            | Command::PaintAll { instances, .. }
             | Command::MakeGroup { instances, .. }
             | Command::MakeComponent { instances, .. } => any(instances),
             Command::Explode { instance }
@@ -2337,6 +2350,7 @@ impl Command {
             | Command::SetPrecision { .. }
             | Command::AddImage { .. }
             | Command::PaintInstances { .. }
+            | Command::PaintAll { .. }
             | Command::ReplaceMaterial { .. } => {}
             Command::Paint { sides, material } => material::paint(m, sides, *material),
             Command::PlaceTexture { faces, map } => {

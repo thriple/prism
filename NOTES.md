@@ -75,7 +75,7 @@ Things noticed while building that are outside the current chunk, defaults that 
 
 ## For the next Claude Code session (written 2026-11-05)
 
-**Now (2026-12-22):** Rendering, brief 69. Parts 1 to 4 and 5a to 5c (Render Settings, Render Image, Render in the viewport) are built; 5d (EXR, see-through background, passes, queue) is next: the slices are listed in the brief. Cage & Subdivision parts 3 to 7 are paused.
+**Now (2026-12-22):** Rendering, brief 69. Parts 1 to 4 and 5a to 5c (Render Settings, Render Image, Render in the viewport) are built; 5d (EXR, see-through background, passes, queue) is next: the slices are listed in the brief. Brief 70 (Paint): part 1, painting the selection, is built; the Paint window waits for the owner's yes. Cage & Subdivision parts 3 to 7 are paused.
 
 **Start here (updated 2026-12-02):** read `docs/HANDOFF.md`, its first section: where the project is, what comes next, and how the owner works.
 
@@ -6238,3 +6238,10 @@ All 7 parts are built.
 - An image being rendered stops while the window is hidden, where the system stops drawing it.
 - On a high-density screen the full picture has every pixel; a coarser full one (Blender's Pixel Size) may be wanted.
 - The browser cannot see Downloads: numbers there start again with the page.
+
+## Paint (brief 70, part 1): painting the selection
+
+Built 2026-12-23. A click on a selected face or group paints all that is
+selected (`Command::PaintAll` for groups; `Session::paints_selection`
+decides). Left over: flat faces selected together but turned opposite ways
+get the paint on the same side (front or back), not each on the side seen.

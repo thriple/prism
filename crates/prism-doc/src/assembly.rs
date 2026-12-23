@@ -3963,6 +3963,44 @@ impl Assembly {
         self.prune();
     }
 
+    /// Paint instances as a whole, and take away what the faces and groups
+    /// inside have of their own, so that all of them show it. A component
+    /// that is also placed outside these, and a locked group, keep theirs.
+    pub fn paint_all(&mut self, instances: &BTreeSet<InstanceId>, m: Option<MaterialId>) {
+        self.paint_instances(instances, m);
+        let mut inside = BTreeSet::new();
+        let mut keep = BTreeSet::new();
+        for p in self.placed() {
+            let Some(k) = p.path.iter().position(|i| instances.contains(i)) else {
+                keep.insert(p.def);
+                continue;
+            };
+            if p.path[k + 1..].iter().any(|i| self.is_locked(*i)) {
+                keep.insert(p.def);
+            } else {
+                inside.insert(p.def);
+            }
+        }
+        for id in inside.difference(&keep) {
+            let Some(d) = self.def_mut_live(*id) else {
+                continue;
+            };
+            crate::material::unpaint(&mut d.model);
+            // The live features' base too, or the next run brings it back.
+            if let Some(s) = &mut d.stack {
+                crate::material::unpaint(&mut s.base);
+            }
+            let within: Vec<InstanceId> = d.instances.keys().copied().collect();
+            for i in within {
+                if !self.is_locked(i) {
+                    self.painted.remove(&i);
+                }
+            }
+        }
+        // One selected inside another keeps what it was just given.
+        self.paint_instances(instances, m);
+    }
+
     /// Replace one material by another on faces (and painted instances),
     /// in `ctx` only or everywhere.
     pub fn replace_material(
