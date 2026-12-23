@@ -1,6 +1,6 @@
 # Brief 69: Rendering
 
-Status: **started** (parts 1 to 3 built 2026-12-22; NOTES). Owner (2026-12-22): "We'll move onto Rendering after those", then "Start Rendering".
+Status: **started** (parts 1 to 3 built 2026-12-22, part 4 2026-12-23; NOTES). Owner (2026-12-22): "We'll move onto Rendering after those", then "Start Rendering".
 
 Read `CLAUDE.md`, PLAN 1.16, 4 (materials, GPU compute), 4.1 and 6.0a, and `docs/research/risks.md` items 1 and 3 first.
 
@@ -62,3 +62,14 @@ Each setting is a slider in the Materials window, shows live in the Render View,
 - **MCP:** `list_lights`, `add_light`, `edit_light`, `set_environment`.
 - **Tests:** a lamp's light on a floor against the sum, for each kind; an even sky image looks like an even sky; the image is the right way round; a bright spot in it lights without specks and as the sum says; the drag, the tool and undo; the file.
 - **Out of this part** (part 5): IES profiles, colour by temperature, exposure, a see-through background and shadow catcher. Lamps in glTF, and lamps inside groups, are not planned yet.
+
+## Part 4: The denoiser
+
+- **What it does:** a picture of a few samples looks nearly finished: the grain is evened out while edges, shadows and images on faces stay sharp. It changes less and less as samples add up, and a finished picture hardly at all.
+- **Our own, on the GPU** (DECISIONS #72), so it works the same on the web, on a Mac and on Windows, with nothing to install.
+- **How:** each pixel is averaged with those around it that show the same surface and whose light differs by no more than their noise, over wider and wider rings. It knows each pixel's surface colour, direction and distance; clear glass and mirrors are looked through.
+- **The switch:** Denoise in the Render View's title bar and in the Render menu. On to start with, remembered in the preferences. Switching never starts the picture again.
+- **Save Image and the assistant's screenshot** give what the window shows.
+- **Off costs nothing:** its memory is freed.
+- **Tests:** pictures of 1, 16 and 512 samples against one of 1000; an image stays sharp, seen straight and through glass; switched off, the samples are back as they were.
+- **Out of this part** (part 5, Render Settings): a strength setting, and choosing it apart for the final picture.

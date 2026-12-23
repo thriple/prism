@@ -34,6 +34,8 @@ pub struct Prefs {
     /// finishes.
     pub effects: bool,
     pub effects_length: f64,
+    /// Render > Denoise (brief 69 part 4).
+    pub denoise: bool,
     /// The view glides after a wheel step (the Feel Panel).
     pub ease_zoom: bool,
     /// Which button moves the view, and how fast (brief 68 part 4).
@@ -49,6 +51,7 @@ impl Default for Prefs {
             smart_budget_ms: prism_tools::session::SMART_BUDGET_MS,
             effects: true,
             effects_length: prism_view::effects::DURATION,
+            denoise: true,
             ease_zoom: true,
             nav: prism_tools::session::Nav::default(),
         }

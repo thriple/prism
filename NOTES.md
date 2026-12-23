@@ -75,7 +75,7 @@ Things noticed while building that are outside the current chunk, defaults that 
 
 ## For the next Claude Code session (written 2026-11-05)
 
-**Now (2026-12-22):** Rendering, brief 69. Parts 1 to 3 are built; part 4 (the denoiser) is next: write its section in the brief first. Cage & Subdivision parts 3 to 7 are paused.
+**Now (2026-12-22):** Rendering, brief 69. Parts 1 to 4 are built; part 5 (the rest of PLAN 1.16) is next: write its section in the brief first. Cage & Subdivision parts 3 to 7 are paused.
 
 **Start here (updated 2026-12-02):** read `docs/HANDOFF.md`, its first section: where the project is, what comes next, and how the owner works.
 
@@ -6190,3 +6190,22 @@ All 7 parts are built.
 - The ground fades out before the horizon, so a sky image's own ground shows as a band behind it; the shadow catcher is part 5.
 - Lamps are not written to glTF, cannot be in a group, and are not copied with one.
 - IES profiles, colour by temperature and exposure are part 5.
+
+## Rendering part 4: The denoiser (brief 69, 2026-12-23)
+
+- **The filter** (`trace/denoise.wgsl`, `denoise.rs`): `prepare` takes the surface's colour out and works out the noise, `spread` runs five times over wider rings, `finish` puts the colour back. How far light may differ and still be averaged (`LOOSE`) shrinks from 5 times the noise at one sample to 1.5 at 256.
+- **What it goes by:** `guide` in `trace.wgsl` sends 16 rays a pixel, one a frame, that stop at the first surface that is not clear glass or a mirror.
+- **When it runs:** each time there is a quarter more samples, and at the end; not every frame.
+- **The sums of light** now also carry how noisy each pixel is, packed in with the count (12 bits, so 4095 samples at most). `tone.wgsl` holds what both shaders share.
+- **Memory:** 48 bytes a pixel while on.
+
+**Measured** (a box, the sun and a lamp, 160 by 120; how far from 1000 samples, of 255): 1 sample 14.1, denoised 5.0; 4 samples 7.2 and 3.3; 16 samples 4.0 and 2.3; 64 samples 2.0 and 1.4; 512 samples 0.6 and 0.6.
+
+**Checked:** in the running app on Linux (software GPU): the menu, the switch, on and off at 6 samples. Chrome's WebGPU compiles every shader.
+
+**Not checked:** how long it takes on a real GPU, above all in a large window on a Mac.
+
+**Left over:**
+- Edges against a very different background stay a little rough until about 16 samples.
+- What shows in a rough or curved mirror is softened at first.
+- A strength setting (part 5).

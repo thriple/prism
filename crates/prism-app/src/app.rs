@@ -758,6 +758,7 @@ impl App {
                 .session
                 .set_effects_length(chrome.prefs.effects_length);
             chrome.set_on("view.effects", chrome.prefs.effects);
+            chrome.set_on("render.denoise", chrome.prefs.denoise);
             chrome.set_on("rec.model", viewport.session.modeling_recording_on());
             chrome.tolerance = crate::prefs::tolerance_text(viewport.session.scene().tol.dist);
             let status = viewport.status();
@@ -894,6 +895,7 @@ impl App {
                     lens: s.lens(),
                     surface: &surface,
                     lighting: crate::render_live::lighting_of(s),
+                    denoise: chrome.prefs.denoise,
                     paused: chrome.render.paused,
                     save: std::mem::take(&mut chrome.render.save),
                 },

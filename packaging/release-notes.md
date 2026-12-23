@@ -1,3 +1,5 @@
+**New: Denoise** (in the Render View). The picture looks clean after a few samples instead of hundreds. It is on to start with; switch it off in the window's title bar or the Render menu.
+
 **More room for the model.** Tool buttons are smaller, and the bar around the menus, Effects and Record is gone, so the top and the left rail take much less space.
 
 **New: lights** (Render > Add Light, seen in the Render View). Add point, spot and area lamps: click what to light, then where the lamp goes. Drag a lamp or its target to move it. Render > Lights mixes the sky, the sun and every lamp, with brightness, colour, size and Solo.

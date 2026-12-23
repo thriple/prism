@@ -30,10 +30,10 @@ pub struct RenderView {
 }
 
 pub(super) fn show(chrome: &mut Chrome, ctx: &Context, viewport: Rect) {
-    let v = &mut chrome.render;
-    if !v.open {
+    if !chrome.render.open {
         return;
     }
+    let v = &mut chrome.render;
     let pad = size::RENDER_PAD;
     let shape = (viewport.height() / viewport.width().max(1.0)).clamp(0.1, 10.0);
     // Everything but the picture.
@@ -63,6 +63,7 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context, viewport: Rect) {
         .order(Order::Middle)
         .fixed_pos(at)
         .show(ctx, |ui| {
+            let v = &mut chrome.render;
             let (r, _) = ui.allocate_exact_size(whole, Sense::click());
             let mut shapes = Vec::new();
             emboss::floating(&mut shapes, r, radius::CARD, color::SURFACE, 1.0);
@@ -101,6 +102,17 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context, viewport: Rect) {
             if close.clicked() {
                 v.open = false;
             }
+            super::frame::soft_switch(
+                chrome,
+                ui,
+                x.left() - size::ROW_GAP,
+                head.center().y,
+                "render.denoise",
+                "Denoise",
+                "Denoise: even out the grain while the picture is still rough. \
+                 It changes less and less as samples add up.",
+            );
+            let v = &mut chrome.render;
 
             let picture =
                 Rect::from_min_size(pos2(r.left() + pad, head.bottom()), vec2(w, w * shape));
@@ -186,5 +198,5 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context, viewport: Rect) {
                 d.y / shape
             };
         });
-    v.at = Some(placed);
+    chrome.render.at = Some(placed);
 }

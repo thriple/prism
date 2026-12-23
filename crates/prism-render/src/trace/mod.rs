@@ -4,6 +4,7 @@
 //! samples give the same picture.
 
 pub mod bvh;
+mod denoise;
 mod light;
 mod scene;
 
@@ -86,7 +87,18 @@ struct Loaded {
 struct Target {
     size: [u32; 2],
     texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    sums: wgpu::Buffer,
     group: wgpu::BindGroup,
+}
+
+/// What the picture's texture shows.
+#[derive(Clone, Copy, PartialEq)]
+enum Shown {
+    /// The samples as they are.
+    Grain,
+    /// Evened out, from so many samples and guides.
+    Even(u32, u32),
 }
 
 pub struct Tracer {
@@ -101,6 +113,15 @@ pub struct Tracer {
     target: Option<Target>,
     /// What the picture so far shows.
     shot: Option<Uniforms>,
+    /// The denoiser, once it is first used, and its buffers for this size
+    /// of picture.
+    denoiser: Option<denoise::Denoiser>,
+    room: Option<denoise::Room>,
+    denoise: bool,
+    /// Guides done for it.
+    guides: u32,
+    shown: Shown,
+    module: wgpu::ShaderModule,
     /// Whole samples done, and the rows of the next.
     sample: u32,
     row: u32,
@@ -123,7 +144,12 @@ impl Tracer {
     }
 
     pub fn new(device: &wgpu::Device) -> Tracer {
-        let module = device.create_shader_module(wgpu::include_wgsl!("trace.wgsl"));
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("trace"),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(include_str!("trace.wgsl"), include_str!("tone.wgsl")).into(),
+            ),
+        });
         let entry = |binding: u32, ty: wgpu::BindingType| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::COMPUTE,
@@ -198,7 +224,8 @@ impl Tracer {
             resolve: pipeline("resolve"),
             uniforms: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("trace uniforms"),
-                size: SLOT * u64::from(SLOTS),
+                // One more for the guides.
+                size: SLOT * u64::from(SLOTS + 1),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
@@ -209,6 +236,12 @@ impl Tracer {
             scene: None,
             target: None,
             shot: None,
+            denoiser: None,
+            room: None,
+            denoise: false,
+            guides: 0,
+            shown: Shown::Grain,
+            module,
             sample: 0,
             row: 0,
             work: LEAST_WORK * 8,
@@ -292,6 +325,7 @@ impl Tracer {
         let fresh = self.target.as_ref().is_none_or(|t| t.size != size);
         if fresh {
             self.target = Some(self.make_target(device, size));
+            self.room = None;
             self.shot = None;
         }
         let Some(scene) = &self.scene else {
@@ -319,6 +353,8 @@ impl Tracer {
             self.shot = Some(shot);
             self.sample = 0;
             self.row = 0;
+            self.guides = 0;
+            self.shown = Shown::Grain;
         }
         fresh
     }
@@ -347,6 +383,7 @@ impl Tracer {
             usage: wgpu::BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
+        let view = texture.create_view(&Default::default());
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("trace picture"),
             layout: &self.target_layout,
@@ -357,16 +394,26 @@ impl Tracer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(
-                        &texture.create_view(&Default::default()),
-                    ),
+                    resource: wgpu::BindingResource::TextureView(&view),
                 },
             ],
         });
         Target {
             size,
             texture,
+            view,
+            sums,
             group,
+        }
+    }
+
+    /// Whether to even out the grain. The samples stay as they are, so it
+    /// can be switched at any time.
+    pub fn set_denoise(&mut self, on: bool) {
+        self.denoise = on;
+        if !on {
+            self.room = None;
+            self.guides = 0;
         }
     }
 
@@ -386,10 +433,11 @@ impl Tracer {
         self.work = self.work.clamp(LEAST_WORK, most);
     }
 
-    /// Trace one frame's worth, up to `samples` in all. Returns whether
-    /// there is more to do.
+    /// Trace one frame's worth, up to `samples` in all, and show it.
+    /// Returns whether there is more to do.
     pub fn step(
         &mut self,
+        device: &wgpu::Device,
         queue: &wgpu::Queue,
         enc: &mut wgpu::CommandEncoder,
         samples: u32,
@@ -399,11 +447,8 @@ impl Tracer {
         else {
             return false;
         };
-        if self.sample >= samples {
-            return false;
-        }
         let [w, h] = target.size;
-        let mut left = self.work;
+        let mut left = if self.sample < samples { self.work } else { 0 };
         let mut slots: Vec<u8> = Vec::new();
         let mut rows = Vec::new();
         while left > 0 && self.sample < samples && (rows.len() as u32) < SLOTS {
@@ -425,7 +470,31 @@ impl Tracer {
                 self.sample += 1;
             }
         }
-        queue.write_buffer(&self.uniforms, 0, &slots);
+        if self.denoise && self.denoiser.is_none() {
+            self.denoiser = Some(denoise::Denoiser::new(
+                device,
+                &self.module,
+                &self.scene_layout,
+                &self.lights_layout,
+            ));
+        }
+        let denoiser = self.denoiser.as_ref().filter(|_| self.denoise);
+        let guide = denoiser.is_some() && self.guides < denoise::GUIDES;
+        if guide {
+            let u = Uniforms {
+                sample: self.guides,
+                ..shot
+            };
+            // In its own slot: the others may still be wanted.
+            queue.write_buffer(
+                &self.uniforms,
+                u64::from(SLOTS) * SLOT,
+                bytemuck::bytes_of(&u),
+            );
+        }
+        if !slots.is_empty() {
+            queue.write_buffer(&self.uniforms, 0, &slots);
+        }
         let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("trace"),
             timestamp_writes: None,
@@ -437,10 +506,56 @@ impl Tracer {
             pass.set_bind_group(0, &scene.group, &[(i as u64 * SLOT) as u32]);
             pass.dispatch_workgroups(w.div_ceil(8), n.div_ceil(8), 1);
         }
+        let more = self.sample < samples;
+        let Some(denoiser) = denoiser.filter(|_| self.sample > 0 || guide) else {
+            if !rows.is_empty() || self.shown != Shown::Grain {
+                self.resolve(&mut pass, target, scene);
+                self.shown = Shown::Grain;
+            }
+            return more;
+        };
+        let room = self
+            .room
+            .get_or_insert_with(|| denoiser.room(device, target.size));
+        if guide {
+            pass.set_bind_group(0, &scene.group, &[(u64::from(SLOTS) * SLOT) as u32]);
+            denoiser.guide(&mut pass, room, target.size);
+            self.guides += 1;
+        }
+        let more = more || self.guides < denoise::GUIDES;
+        if self.sample == 0 {
+            self.resolve(&mut pass, target, scene);
+            return true;
+        }
+        // Not after every sample: each time there is a quarter more to go
+        // by, and at the end.
+        let due = match self.shown {
+            Shown::Grain => true,
+            Shown::Even(s, _) if more => self.sample >= s + s.div_ceil(4),
+            done => done != Shown::Even(self.sample, self.guides),
+        };
+        if due {
+            denoiser.run(
+                device,
+                &mut pass,
+                room,
+                &shot,
+                self.sample,
+                &target.sums,
+                &target.view,
+            );
+            self.shown = Shown::Even(self.sample, self.guides);
+        }
+        more
+    }
+
+    /// The samples as they are, into the picture.
+    fn resolve(&self, pass: &mut wgpu::ComputePass, target: &Target, scene: &Loaded) {
+        let [w, h] = target.size;
+        pass.set_bind_group(0, &scene.group, &[0]);
+        pass.set_bind_group(1, &target.group, &[]);
         pass.set_pipeline(&self.resolve);
         pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
-        drop(pass);
-        self.sample < samples
     }
 
     /// The picture: see-through where nothing is traced yet.

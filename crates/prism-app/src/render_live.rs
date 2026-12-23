@@ -34,6 +34,8 @@ pub struct Job<'a> {
     pub lens: prism_render::camera::Lens,
     pub surface: &'a dyn Fn(prism_topo::MaterialId) -> Option<Surface>,
     pub lighting: Lighting,
+    /// Even out the grain.
+    pub denoise: bool,
     pub paused: bool,
     /// Read the picture back.
     pub save: bool,
@@ -241,10 +243,11 @@ impl Live {
         if let Some(last) = self.last.take() {
             tracer.pace(now.duration_since(last).as_secs_f64());
         }
+        tracer.set_denoise(job.denoise);
         let mut enc = device.create_command_encoder(&Default::default());
         // One sample at least, so a pause still shows where you look.
         let most = if job.paused { 1 } else { SAMPLES };
-        if tracer.step(queue, &mut enc, most) {
+        if tracer.step(device, queue, &mut enc, most) {
             self.last = Some(now);
             sooner(0.0);
         }

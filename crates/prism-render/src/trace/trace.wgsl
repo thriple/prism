@@ -57,8 +57,10 @@ struct Light {
 @group(0) @binding(4) var<storage, read> mats: array<Mat>;
 @group(0) @binding(5) var<storage, read> texels: array<u32>;
 @group(0) @binding(6) var<storage, read> lamps: array<Lamp>;
-@group(1) @binding(0) var<storage, read_write> sums: array<vec4f>;
+@group(1) @binding(0) var<storage, read_write> sums: array<vec4u>;
 @group(1) @binding(1) var picture: texture_storage_2d<rgba8unorm, write>;
+// What the denoiser goes by (see `guide`).
+@group(1) @binding(2) var<storage, read_write> guides: array<vec4u>;
 @group(2) @binding(0) var<storage, read> lights: array<Light>;
 // The sky image, with the share of its row's light up to each pixel in the
 // spare number; one more column has each row's share of it all.
@@ -348,8 +350,6 @@ fn fresnel(k: Look, c: f32) -> vec3f {
 fn g1(c: f32, a: f32) -> f32 {
     return 2.0 * c / (c + sqrt(a * a + (1.0 - a * a) * c * c));
 }
-
-fn brightness(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
 
 fn coat_share(k: Look, c: f32) -> f32 {
     return k.coat * (0.04 + 0.96 * pow(clamp(1.0 - c, 0.0, 1.0), 5.0));
@@ -947,17 +947,13 @@ fn nudge(p: vec3f) -> f32 {
     return u.eps + 1e-6 * max(a.x, max(a.y, a.z));
 }
 
-@compute @workgroup_size(8, 8)
-fn trace(@builtin(global_invocation_id) id: vec3u) {
-    let w = u32(u.width);
-    let y = id.y + u.row0;
-    if id.x >= w || y >= u.row1 { return; }
-    let i = y * w + id.x;
-    state = hash(i ^ hash(u.sample));
+struct Line { o: vec3f, d: vec3f }
+
+fn pixel_ray(px: u32, y: u32) -> Line {
     // A point in the pixel, weighted toward its middle (a tent).
     let r = rand2() * 2.0;
     let tent = select(1.0 - sqrt(2.0 - r), sqrt(r) - 1.0, r < vec2f(1.0));
-    let s = vec2f(f32(id.x), f32(y)) + 0.5 + tent;
+    let s = vec2f(f32(px), f32(y)) + 0.5 + tent;
     let x = s.x - u.width * 0.5;
     let z = u.height * 0.5 - s.y;
     var o = u.eye;
@@ -967,43 +963,158 @@ fn trace(@builtin(global_invocation_id) id: vec3u) {
     } else {
         d = normalize(u.forward + (u.right * x + u.up * z) / u.foc);
     }
-    let c = path(o, d);
-    let old = select(sums[i], vec4f(0.0), u.sample == 0u);
+    return Line(o, d);
+}
+
+@compute @workgroup_size(8, 8)
+fn trace(@builtin(global_invocation_id) id: vec3u) {
+    let w = u32(u.width);
+    let y = id.y + u.row0;
+    if id.x >= w || y >= u.row1 { return; }
+    let i = y * w + id.x;
+    state = hash(i ^ hash(u.sample));
+    let r = pixel_ray(id.x, y);
+    let c = path(r.o, r.d);
+    var sum = unpack_sum(select(sums[i], vec4u(0u), u.sample == 0u));
     // A sample that is not a number is left out (NaN is not itself).
     if all(c == c) && all(c < vec3f(1e6)) {
-        sums[i] = old + vec4f(c, 1.0);
-    } else {
-        sums[i] = old;
+        let b = brightness(c);
+        sum.count += 1.0;
+        sum.light += c;
+        sum.square += (b * b - sum.square) / sum.count;
     }
-}
-
-// Keeps colours as they are up to bright, then rolls them off to white
-// (after Khronos' PBR Neutral).
-fn neutral(c0: vec3f) -> vec3f {
-    let start = 0.8 - 0.04;
-    let m = min(c0.r, min(c0.g, c0.b));
-    let off = select(0.04, m - 6.25 * m * m, m < 0.08);
-    var c = c0 - off;
-    let peak = max(c.r, max(c.g, c.b));
-    if peak < start { return c; }
-    let d = 1.0 - start;
-    let top = 1.0 - d * d / (peak + d - start);
-    c *= top / peak;
-    let g = 1.0 - 1.0 / (0.15 * (peak - top) + 1.0);
-    return mix(c, vec3f(top), g);
-}
-
-fn to_screen(c: vec3f) -> vec3f {
-    let x = clamp(c, vec3f(0.0), vec3f(1.0));
-    return select(1.055 * pow(x, vec3f(1.0 / 2.4)) - 0.055, x * 12.92, x <= vec3f(0.0031308));
+    sums[i] = pack_sum(sum);
 }
 
 @compute @workgroup_size(8, 8)
 fn resolve(@builtin(global_invocation_id) id: vec3u) {
     let w = u32(u.width);
     if id.x >= w || id.y >= u32(u.height) { return; }
-    let s = sums[id.y * w + id.x];
+    let s = unpack_sum(sums[id.y * w + id.x]);
     var c = vec4f(0.0);
-    if s.w > 0.0 { c = vec4f(to_screen(neutral(s.rgb / s.w)), 1.0); }
+    if s.count > 0.0 { c = vec4f(to_screen(neutral(s.light / s.count)), 1.0); }
     textureStore(picture, vec2i(id.xy), c);
+}
+
+// ---- What the denoiser goes by ----
+
+// The colour, normal and distance of what a pixel shows. Clear glass and
+// mirrors are looked through, so what is seen in them keeps its edges.
+struct Guide { colour: vec3f, n: vec3f, near: f32 }
+
+// Rougher than this (squared), a mirror shows itself, not what is in it.
+const CLEAR = 0.02;
+
+fn look_through(o0: vec3f, d0: vec3f) -> Guide {
+    var o = o0;
+    var d = d0;
+    var g = Guide(vec3f(1.0), vec3f(0.0), 0.0);
+    var far = 0.0;
+    // Turns what a mirror shows back to where it seems to be.
+    var turn = mat3x3f(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
+    for (var i = 0; i < 12; i++) {
+        let h = walk(o, d, FAR, false);
+        if u.ground == 1u && d.z < 0.0 && o.z > u.ground_z {
+            let t = (u.ground_z - o.z) / d.z;
+            if t < h.t - u.eps * 4.0 - t * 1e-5 {
+                let p = o + d * t;
+                let gone = smoothstep(0.15, 1.0, length(p.xy) / u.fade);
+                g.colour *= mix(u.ground_bottom.rgb, backdrop(d), gone);
+                g.n = turn * vec3f(0.0, 0.0, 1.0 - gone);
+                g.near = 1.0 / (far + t);
+                return g;
+            }
+        }
+        if h.tri == 0xffffffffu {
+            if u.map_width > 0u && u.map_seen == 1u {
+                g.colour *= sky_picture(d) * u.sky_light;
+            } else {
+                g.colour *= backdrop(d);
+            }
+            return g;
+        }
+        let front = side(h, d);
+        let tri = tris[h.tri];
+        let m = mats[select(tri.back, tri.front, front)];
+        let c = colour(m, h, front);
+        let p = tri.v0 + tri.e1 * h.u + tri.e2 * h.v;
+        let flat_n = normalize(cross(tri.e1, tri.e2)) * select(-1.0, 1.0, front);
+        far += h.t;
+        if rand() >= c.a {
+            o = p - flat_n * nudge(p);
+            continue;
+        }
+        let s = shades[h.tri];
+        var n = normalize((s.n[0].xyz * (1.0 - h.u - h.v) + s.n[1].xyz * h.u + s.n[2].xyz * h.v)
+            * select(-1.0, 1.0, front));
+        if m.bump > 0.0 { n = normalize(n - slope(m, h, front)); }
+        let k = look(m, c, front, tri.solid == 1u);
+        if k.alpha < CLEAR && k.glass > 0.5 {
+            var l = d;
+            if !k.thin { l = refract(d, n, k.eta); }
+            g.colour *= k.tint;
+            if dot(l, flat_n) < 0.0 {
+                d = normalize(l);
+                o = p - flat_n * nudge(p);
+            } else {
+                // It cannot get out: the glass is a mirror here.
+                d = reflect(d, flat_n);
+                o = p + flat_n * nudge(p);
+            }
+            continue;
+        }
+        if k.alpha < CLEAR && k.metal > 0.5 {
+            let l = reflect(d, n);
+            if dot(l, flat_n) > 0.0 {
+                g.colour *= k.base;
+                turn = turn * mat3x3f(
+                    vec3f(1.0, 0.0, 0.0) - 2.0 * n * n.x,
+                    vec3f(0.0, 1.0, 0.0) - 2.0 * n * n.y,
+                    vec3f(0.0, 0.0, 1.0) - 2.0 * n * n.z,
+                );
+                d = l;
+                o = p + flat_n * nudge(p);
+                continue;
+            }
+        }
+        // What it reflects has no colour of its own: never quite black.
+        g.colour *= k.base + 0.04;
+        g.n = turn * n;
+        g.near = 1.0 / far;
+        return g;
+    }
+    return g;
+}
+
+fn unpack_guide(g: vec4u) -> Guide {
+    let a = unpack2x16float(g.x);
+    let b = unpack2x16float(g.y);
+    let c = unpack2x16float(g.z);
+    return Guide(vec3f(a, b.x), vec3f(b.y, c), bitcast<f32>(g.w));
+}
+
+// Adds what one more ray sees to the pixel's mean.
+@compute @workgroup_size(8, 8)
+fn guide(@builtin(global_invocation_id) id: vec3u) {
+    let w = u32(u.width);
+    if id.x >= w || id.y >= u32(u.height) { return; }
+    let i = id.y * w + id.x;
+    // The same place in the pixel as the light's sample.
+    state = hash(i ^ hash(u.sample));
+    let r = pixel_ray(id.x, id.y);
+    var g = look_through(r.o, r.d);
+    g.colour = min(g.colour, vec3f(1e4));
+    if u.sample > 0u {
+        let old = unpack_guide(guides[i]);
+        let k = 1.0 / (f32(u.sample) + 1.0);
+        g.colour = mix(old.colour, g.colour, k);
+        g.n = mix(old.n, g.n, k);
+        g.near = mix(old.near, g.near, k);
+    }
+    guides[i] = vec4u(
+        pack2x16float(g.colour.rg),
+        pack2x16float(vec2f(g.colour.b, g.n.x)),
+        pack2x16float(g.n.yz),
+        bitcast<u32>(g.near),
+    );
 }

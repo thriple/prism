@@ -594,7 +594,7 @@ fn corner_left(ui: &egui::Ui, bar: Rect, labels: bool) -> f32 {
 
 /// The kit's switch for action `id`, its right end at `right`: returns
 /// where it went.
-fn soft_switch(
+pub(super) fn soft_switch(
     chrome: &mut Chrome,
     ui: &mut egui::Ui,
     right: f32,

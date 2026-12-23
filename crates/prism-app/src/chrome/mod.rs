@@ -666,6 +666,12 @@ impl Chrome {
                         prefs::set(self, p);
                         self.set_on(id, p.effects);
                     }
+                    "render.denoise" => {
+                        let mut p = self.prefs;
+                        p.denoise = !p.denoise;
+                        prefs::set(self, p);
+                        self.set_on(id, p.denoise);
+                    }
                     "help.update" => {
                         self.updates_open = true;
                         self.updater.check();
@@ -1028,6 +1034,12 @@ mod tests {
         assert!(c.render.open && !c.ui_open());
         c.run("render.view", Source::Menu);
         assert!(!c.render.open);
+        // The denoiser is on until switched off.
+        assert!(c.prefs.denoise);
+        c.run("render.denoise", Source::Menu);
+        assert!(!c.prefs.denoise && !c.is_on("render.denoise"));
+        c.run("render.denoise", Source::Menu);
+        assert!(c.prefs.denoise && c.is_on("render.denoise"));
         // Its materials are the Materials window's.
         c.panels.materials = false;
         c.run("render.materials", Source::Menu);

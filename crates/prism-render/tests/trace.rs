@@ -79,7 +79,20 @@ fn lit_shot(
     lighting: &Lighting,
     samples: u32,
 ) -> Vec<[u8; 4]> {
+    finished(g, made, camera, style, lighting, samples, false)
+}
+
+fn finished(
+    g: &Gpu,
+    made: &TraceScene,
+    camera: Camera,
+    style: &Style,
+    lighting: &Lighting,
+    samples: u32,
+    denoise: bool,
+) -> Vec<[u8; 4]> {
     let mut t = Tracer::new(&g.device);
+    t.set_denoise(denoise);
     t.set_scene(&g.device, made).expect("fits");
     t.aim(
         &g.device,
@@ -92,13 +105,17 @@ fn lit_shot(
     );
     loop {
         let mut enc = g.device.create_command_encoder(&Default::default());
-        let more = t.step(&g.queue, &mut enc, samples);
+        let more = t.step(&g.device, &g.queue, &mut enc, samples);
         g.queue.submit([enc.finish()]);
         if !more {
             break;
         }
     }
     assert_eq!(t.samples(), samples);
+    read(g, &t)
+}
+
+fn read(g: &Gpu, t: &Tracer) -> Vec<[u8; 4]> {
     let row = (W * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
     let buf = g.device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
@@ -761,5 +778,131 @@ fn a_bright_spot_in_the_image_casts_a_shadow() {
         assert!((light - on_screen(0.5)).abs() < 8.0, "{light}");
         assert!(noise < 5.0, "{noise}");
         assert!(dark < light * 0.3, "turn {turn}: {dark} {light}");
+    }
+}
+
+/// How far a picture is from another, root mean square.
+fn apart(a: &[[u8; 4]], b: &[[u8; 4]]) -> f64 {
+    let sum: f64 = a
+        .iter()
+        .zip(b)
+        .flat_map(|(p, q)| (0..3).map(|k| (f64::from(p[k]) - f64::from(q[k])).powi(2)))
+        .sum();
+    (sum / (a.len() * 3) as f64).sqrt()
+}
+
+/// The denoiser brings a picture of few samples much nearer the finished
+/// one, and leaves a finished one be.
+#[test]
+fn the_denoiser_evens_out_the_grain() {
+    let Some(g) = gpu() else { return };
+    let style = Style::default();
+    let s = Scene::build(&cube());
+    let made = Raw::of(&s, &style, |_| None).finish();
+    let lamp = TraceLight {
+        shape: LightShape::Ball { radius: 0.3 },
+        at: DVec3::new(-3.0, -3.0, 4.0),
+        aim: DVec3::new(3.0, 3.0, -4.0).normalize(),
+        across: DVec3::X,
+        power: [30.0, 18.0, 8.0],
+    };
+    let lighting = Lighting {
+        lights: vec![lamp],
+        ..Default::default()
+    };
+    let c = looking_at(DVec3::new(0.5, 0.5, 0.4), DVec3::new(-3.0, -4.0, 2.5));
+    let of = |samples, denoise| finished(&g, &made, c, &style, &lighting, samples, denoise);
+    let truth = of(1000, false);
+    for (n, least) in [(1, 0.45), (16, 0.7), (512, 1.1)] {
+        let grain = apart(&of(n, false), &truth);
+        let even = apart(&of(n, true), &truth);
+        assert!(even < grain * least, "{n} samples: {even} of {grain}");
+    }
+}
+
+/// An image on a face keeps its edges under the denoiser, seen straight
+/// and through clear glass; switching it off gives the samples
+/// back as they were.
+#[test]
+fn the_denoiser_keeps_images_sharp() {
+    let Some(g) = gpu() else { return };
+    let white = Rgba::rgb(255, 255, 255);
+    let style = Style {
+        show_ground: false,
+        ..Style::default()
+    };
+    let c = looking_at(DVec3::ZERO, DVec3::new(0.0, -0.01, 8.0));
+    for (name, lid) in [("straight", false), ("through glass", true)] {
+        let mut list = vec![(DVec3::ZERO, 2.0, 1.0, white)];
+        if lid {
+            list.push((DVec3::Z, 2.0, 1.0, white));
+        }
+        let mut s = squares(&list);
+        // Black and white squares, 16 across.
+        let px: Vec<u8> = (0..16 * 16)
+            .flat_map(|i| {
+                let v = if (i % 16 + i / 16) % 2 == 0 { 30 } else { 230 };
+                [v, v, v, 255]
+            })
+            .collect();
+        s.textures.insert(
+            MaterialId(0),
+            prism_view::scene::SceneTexture {
+                key: "squares".into(),
+                size: [4.0, 4.0],
+                width: 16,
+                height: 16,
+                rgba: std::sync::Arc::new(px),
+                average: Rgba::rgb(128, 128, 128),
+                clear: false,
+            },
+        );
+        let made = Raw::of(&s, &style, |m| {
+            Some(Surface {
+                roughness: if m.0 == 1 { 0.0 } else { 1.0 },
+                glass: if m.0 == 1 { 1.0 } else { 0.0 },
+                ..Default::default()
+            })
+        })
+        .finish();
+        let mut t = Tracer::new(&g.device);
+        t.set_scene(&g.device, &made).expect("fits");
+        let lens = Lens::default();
+        t.aim(
+            &g.device,
+            &g.queue,
+            [W, H],
+            &c,
+            lens,
+            &style,
+            &Lighting::default(),
+        );
+        let mut show = |denoise: bool| {
+            t.set_denoise(denoise);
+            loop {
+                let mut enc = g.device.create_command_encoder(&Default::default());
+                let more = t.step(&g.device, &g.queue, &mut enc, 4);
+                g.queue.submit([enc.finish()]);
+                if !more {
+                    break read(&g, &t);
+                }
+            }
+        };
+        let (grain, even, again) = (show(false), show(true), show(false));
+        assert!(grain == again && grain != even, "{name}");
+        // How much the middle's pixels differ from those beside them: the
+        // squares' edges.
+        let edges = |px: &[[u8; 4]]| {
+            let mut sum = 0.0;
+            for y in 40..80 {
+                for x in 60..100 {
+                    let at = |x: u32| f64::from(px[(y * W + x) as usize][1]);
+                    sum += (at(x + 4) - at(x)).abs();
+                }
+            }
+            sum
+        };
+        let kept = edges(&even) / edges(&grain);
+        assert!(kept > 0.9, "{name}: {kept}");
     }
 }
