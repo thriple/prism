@@ -4,7 +4,6 @@
 //! it.
 
 use egui::{Align2, Area, Context, Id, Order, Pos2, Rect, Sense, pos2, vec2};
-use prism_render::trace::SAMPLES;
 use prism_ui::emboss;
 use prism_ui::theme::{self, color, depth, radius, size};
 use prism_ui::widgets::SoftButton;
@@ -133,6 +132,20 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context, viewport: Rect) {
             }
             emboss::inset(&mut shapes, picture, round, depth::WELL);
             ui.painter().extend(shapes);
+            if chrome.panels.focusing {
+                let pick = ui.interact(picture, Id::unique("render-view-focus"), Sense::click());
+                if pick.hovered() {
+                    ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+                }
+                if let Some(at) = pick.interact_pointer_pos().filter(|_| pick.clicked()) {
+                    let q = (at - picture.min) / picture.size();
+                    chrome.panel_ops.push(super::PanelOp::Focus(
+                        [f64::from(q.x), f64::from(q.y)],
+                        f64::from(1.0 / shape),
+                    ));
+                    chrome.panels.focusing = false;
+                }
+            }
             if let Some(why) = &v.problem {
                 let text =
                     ui.painter()
@@ -150,7 +163,8 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context, viewport: Rect) {
                     .max_rect(foot)
                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
                 |ui| {
-                    let busy = v.samples < SAMPLES;
+                    let most = chrome.panel_data.render.samples;
+                    let busy = v.samples < most;
                     let label = if v.paused { "Resume" } else { "Pause" };
                     if ui
                         .add_enabled(v.paused || busy, SoftButton::new(label).small())
@@ -165,7 +179,7 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context, viewport: Rect) {
                         v.save = true;
                     }
                     ui.label(
-                        egui::RichText::new(format!("{} of {SAMPLES} samples", v.samples))
+                        egui::RichText::new(format!("{} of {most} samples", v.samples.min(most)))
                             .font(theme::mono())
                             .color(color::MUTED),
                     );

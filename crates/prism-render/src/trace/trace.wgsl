@@ -22,6 +22,9 @@ struct Uniforms {
     // The backdrop's brightness to the eye (0: the image shows instead),
     // the lights, whether glowing faces glow.
     seen_sky: f32, map_seen: u32, lights: u32, glows: u32,
+    // How the light is shown; the lens (0: none) and how far off is sharp.
+    gain: vec3f, look: u32,
+    lens: f32, focus: f32, bounces: u32,
 }
 
 struct Node { lo: vec3f, first: u32, hi: vec3f, count: u32 }
@@ -68,7 +71,6 @@ struct Light {
 
 const PI = 3.14159265;
 const FAR = 1e30;
-const BOUNCES = 8;
 // The sun is a little warm, to balance the blue sky: a white face in both
 // looks white.
 const SUN_COLOUR = vec3f(1.1, 1.0, 0.88);
@@ -916,7 +918,7 @@ fn path(o0: vec3f, d0: vec3f) -> vec3f {
             if passes > PASSES { break; }
         } else {
             bounce++;
-            if bounce > BOUNCES { break; }
+            if bounce > i32(u.bounces) { break; }
             seen = false;
             last = start;
             last_p = way.p;
@@ -961,7 +963,17 @@ fn pixel_ray(px: u32, y: u32) -> Line {
     if u.parallel > 0.0 {
         o += (u.right * x + u.up * z) * u.parallel;
     } else {
-        d = normalize(u.forward + (u.right * x + u.up * z) / u.foc);
+        d = u.forward + (u.right * x + u.up * z) / u.foc;
+        if u.lens > 0.0 {
+            // Through a place on the lens, to where the middle's line meets
+            // what is sharp.
+            let r = rand2();
+            let a = 2.0 * PI * r.y;
+            let off = sqrt(r.x) * u.lens * (u.right * cos(a) + u.up * sin(a));
+            o += off;
+            d = d * u.focus - off;
+        }
+        d = normalize(d);
     }
     return Line(o, d);
 }
@@ -992,7 +1004,7 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
     if id.x >= w || id.y >= u32(u.height) { return; }
     let s = unpack_sum(sums[id.y * w + id.x]);
     var c = vec4f(0.0);
-    if s.count > 0.0 { c = vec4f(to_screen(neutral(s.light / s.count)), 1.0); }
+    if s.count > 0.0 { c = vec4f(develop(s.light / s.count, u.gain, u.look), 1.0); }
     textureStore(picture, vec2i(id.xy), c);
 }
 

@@ -160,6 +160,7 @@ impl Host for AppHost<'_> {
             "add_light" => self.add_light(args)?,
             "edit_light" => self.edit_light(args)?,
             "set_environment" => self.set_environment(args)?,
+            "set_render" => self.set_render(args)?,
             "list_joints" => self.joints(),
             "add_joint" => {
                 let kind = match args.get("kind").and_then(Value::as_str) {
@@ -784,6 +785,63 @@ impl AppHost<'_> {
             s.light_input(prism_tools::session::LightOp::Environment(e, "assistant"));
         }
         Ok(self.lights()["environment"].clone())
+    }
+
+    /// Change the render settings given, and return them all.
+    fn set_render(&mut self, args: &Value) -> Result<Value, String> {
+        use prism_doc::{Look, render};
+        let s = &mut self.viewport.session;
+        let mut r = *s.render();
+        let whole = |k: &str, most: u32| -> Result<Option<u32>, String> {
+            Ok(number_in(args, k, 1.0, f64::from(most))?.map(|x| x.round() as u32))
+        };
+        if let Some(x) = whole("samples", render::MOST_SAMPLES)? {
+            r.samples = x;
+        }
+        if let Some(x) = whole("bounces", render::MOST_BOUNCES)? {
+            r.bounces = x;
+        }
+        let stops = f64::from(render::MOST_EXPOSURE);
+        for (k, lo, hi, to) in [
+            ("denoise", 0.0, 1.0, &mut r.smooth),
+            ("exposure", -stops, stops, &mut r.exposure),
+            ("warmth", -1.0, 1.0, &mut r.warmth),
+            ("blur", 0.0, f64::from(render::MOST_BLUR), &mut r.blur),
+        ] {
+            if let Some(x) = number_in(args, k, lo, hi)? {
+                *to = x as f32;
+            }
+        }
+        match args.get("focus") {
+            None => {}
+            Some(Value::Null) => r.focus = None,
+            Some(p) => r.focus = Some(parse_point(p).ok_or("focus is [x, y, z] or null")?),
+        }
+        if let Some(x) = args.get("clay").and_then(Value::as_bool) {
+            r.clay = x;
+        }
+        if let Some(name) = args.get("look").and_then(Value::as_str) {
+            r.look = Look::ALL
+                .into_iter()
+                .find(|l| l.name().eq_ignore_ascii_case(name))
+                .ok_or("look is \"neutral\", \"film\" or \"plain\"")?;
+        }
+        if !r.sound() {
+            return Err("a setting is out of range".into());
+        }
+        s.set_render(r, "assistant");
+        let r = s.render();
+        Ok(json!({
+            "samples": r.samples,
+            "bounces": r.bounces,
+            "denoise": r.smooth,
+            "exposure": r.exposure,
+            "warmth": r.warmth,
+            "look": r.look.name().to_lowercase(),
+            "blur": r.blur,
+            "focus": r.focus.map(point),
+            "clay": r.clay,
+        }))
     }
 
     fn joints(&self) -> Value {
@@ -1699,6 +1757,19 @@ mod tests {
             h.call("set_environment", &json!({"sky_image": "/no/such.hdr"}))
                 .is_err()
         );
+        let r = value(h.call(
+            "set_render",
+            &json!({"samples": 64, "look": "film", "focus": [1, 2, 3], "blur": 0.1}),
+        ));
+        assert_eq!((&r["samples"], &r["look"]), (&json!(64), &json!("film")));
+        for bad in [
+            json!({"look": "odd"}),
+            json!({"samples": 0}),
+            json!({"focus": 1}),
+        ] {
+            assert!(h.call("set_render", &bad).is_err(), "{bad}");
+        }
+        assert_eq!(value(h.call("set_render", &json!({}))), r);
         let l = crate::render_live::lighting_of(&viewport.session);
         assert_eq!((l.sky, l.sun, l.lights.len()), (0.2, 0.0, 1));
         // Twice the sun, two metres away.

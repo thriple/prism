@@ -283,6 +283,14 @@ fn lamps(tris: &[Tri], mats: &[Mat]) -> (Vec<Lamp>, f32) {
 }
 
 impl Raw {
+    /// Everything in plain light grey, to see its form.
+    pub fn clay(mut self) -> Raw {
+        let clay = Mat::of([0.6, 0.6, 0.6, 1.0], &Surface::default(), None);
+        self.mats.fill(clay);
+        self.texels.clear();
+        self
+    }
+
     /// Everything the scene shows. `surface` says how a material takes
     /// light (`None`: one the document no longer has).
     pub fn of(

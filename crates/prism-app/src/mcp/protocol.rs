@@ -406,6 +406,25 @@ pub fn tools() -> Value {
             },
         },
         {
+            "name": "set_render",
+            "title": "Render settings",
+            "description": "How the Render View makes its picture; what is not given stays. Returns them all, so call it with nothing to read them. Take the picture with screenshot and render: true.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "samples": {"type": "integer", "description": "1 to 4000; more is cleaner and slower."},
+                    "bounces": {"type": "integer", "description": "How often light bounces between faces, 1 to 32."},
+                    "denoise": {"type": "number", "description": "How strongly grain is evened out, 0 to 1."},
+                    "exposure": {"type": "number", "description": "In stops, -5 to 5: 1 more is twice as bright."},
+                    "warmth": {"type": "number", "description": "-1 (cool) to 1 (warm)."},
+                    "look": {"type": "string", "enum": ["neutral", "film", "plain"]},
+                    "blur": {"type": "number", "description": "How far things far behind the focus are smeared, as a part of the picture's height, 0 to 0.25."},
+                    "focus": {"type": ["array", "null"], "items": {"type": "number"}, "description": "The point that is sharp, [x, y, z] in metres; null for what the camera turns about."},
+                    "clay": {"type": "boolean", "description": "Everything in plain grey."},
+                },
+            },
+        },
+        {
             "name": "list_joints",
             "title": "List joints",
             "description": "The document's joints (hinge, slide, ball, fixed): id, kind, the two parts' instance ids (a, b), axis origin and dir ([x, y, z]; a ball's centre and its stem, a fixed joint's gizmo point), min and max (radians for a Hinge, metres for a Slide, max only for a Ball: its cone, radians; null where unset), and whether it is stopped (held at its current pose).",
@@ -763,6 +782,7 @@ mod tests {
                 "add_light",
                 "edit_light",
                 "set_environment",
+                "set_render",
                 "list_joints",
                 "add_joint",
                 "remove_joint",

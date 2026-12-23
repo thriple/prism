@@ -72,6 +72,9 @@ pub const EXTENSION: &str = "prism";
 const MANIFEST: &str = "manifest.json";
 const DOCUMENT: &str = "document.json";
 const LIGHTS: &str = "lights.json";
+/// The render settings (brief 69 part 5), if they are not the usual ones.
+/// Older versions leave them out, like the lamps.
+const RENDER: &str = "render.json";
 const MODEL: &str = "geometry/model.bin";
 const GROUPS: &str = "groups.json";
 const MATERIALS: &str = "materials.json";
@@ -509,6 +512,14 @@ pub fn write(c: &Contents, app: &str) -> Vec<u8> {
         };
         files.push((LIGHTS.to_owned(), pretty(&m)));
     }
+    if *asm.render() != Default::default() {
+        manifest.entries.push(Entry {
+            path: RENDER.to_owned(),
+            kind: "render".to_owned(),
+            version: 1,
+        });
+        files.push((RENDER.to_owned(), pretty(asm.render())));
+    }
     let (dims, next_dim) = asm.dimensions();
     if !dims.is_empty() {
         manifest.entries.push(Entry {
@@ -809,6 +820,12 @@ pub fn read(bytes: &[u8]) -> Result<Contents, FileError> {
                 .collect(),
             m.next,
             m.environment,
+        );
+    }
+    if let Some(json) = raw.files.get(RENDER) {
+        assembly.set_render(
+            serde_json::from_slice(json)
+                .map_err(|e| FileError::Damaged(format!("{RENDER}: {e}")))?,
         );
     }
     if let Some(json) = raw.files.get(DIMENSIONS) {

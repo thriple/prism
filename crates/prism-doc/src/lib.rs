@@ -14,6 +14,7 @@ pub mod image;
 pub mod light;
 pub mod material;
 pub mod recorder;
+pub mod render;
 pub mod stack;
 pub mod timeline;
 
@@ -30,6 +31,7 @@ use prism_math::{DAffine3, DQuat, DVec3, Plane};
 use prism_ops::select::Selection;
 use prism_ops::{pushpull, transform};
 use prism_topo::{FaceId, Guide, Model, VertexId};
+pub use render::{Look, RenderSettings};
 use serde::{Deserialize, Serialize};
 pub use stack::{
     BoolKind, EdgeRef, FaceRef, Feature, GuideSide, RimBoundary, RimChoice, RimReport, SizeGuide,
@@ -454,6 +456,10 @@ pub enum Command {
     /// The sky image, and how bright the sky and sun are.
     SetEnvironment {
         environment: Environment,
+    },
+    /// How the Render View makes its picture.
+    SetRender {
+        settings: RenderSettings,
     },
     /// Cut away the other side.
     FlipSection {
@@ -1046,6 +1052,7 @@ impl Command {
             Command::EditLight { .. } => "Change Light",
             Command::DeleteLight { .. } => "Delete Light",
             Command::SetEnvironment { .. } => "Change Environment",
+            Command::SetRender { .. } => "Change Render Settings",
             Command::FlipSection { .. } => "Flip Section Plane",
             Command::SetSectionActive { active: true, .. } => "Activate Section Plane",
             Command::SetSectionActive { .. } => "Deactivate Section Plane",
@@ -1567,6 +1574,7 @@ impl Command {
             Command::EditLight { id, light } => asm.edit_light(*id, light.clone()),
             Command::DeleteLight { id } => asm.delete_light(*id),
             Command::SetEnvironment { environment } => asm.set_environment(environment.clone()),
+            Command::SetRender { settings } => asm.set_render(*settings),
             Command::FlipSection { id } => asm.flip_section(*id),
             Command::SetSectionActive { id, active } => asm.set_active_section(*id, *active),
             Command::RenameSection { id, name } => asm.rename_section(*id, name),
@@ -2317,6 +2325,7 @@ impl Command {
             | Command::EditLight { .. }
             | Command::DeleteLight { .. }
             | Command::SetEnvironment { .. }
+            | Command::SetRender { .. }
             | Command::FlipSection { .. }
             | Command::SetSectionActive { .. }
             | Command::RenameSection { .. }

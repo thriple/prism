@@ -4,8 +4,13 @@
 use wgpu::util::DeviceExt;
 
 /// Rays a pixel's colour, normal and distance are averaged from: enough
-/// for smooth edges.
-pub const GUIDES: u32 = 16;
+/// for smooth edges, and more where a lens blurs what they see.
+const GUIDES: [u32; 2] = [16, 256];
+
+pub fn guides(blurred: bool) -> u32 {
+    GUIDES[usize::from(blurred)]
+}
+
 /// How far each round looks, in pixels.
 const STEPS: [i32; 5] = [1, 2, 4, 8, 16];
 
@@ -21,7 +26,9 @@ struct Uniforms {
     parallel: f32,
     step: i32,
     loose: f32,
-    pad: i32,
+    look: u32,
+    gain: [f32; 3],
+    pad: u32,
 }
 
 pub struct Denoiser {
@@ -167,13 +174,14 @@ impl Denoiser {
         pass: &mut wgpu::ComputePass,
         room: &Room,
         shot: &super::Uniforms,
+        set: &super::Settings,
         samples: u32,
         sums: &wgpu::Buffer,
         picture: &wgpu::TextureView,
     ) {
         // How different neighbours' light may be, in their noise: a lot at
         // first, when the noise itself is a guess, and little at the end.
-        let loose = mix(LOOSE, (samples as f32).log2() / 8.0);
+        let loose = mix(LOOSE, (samples as f32).log2() / 8.0) * set.smooth.max(1e-3);
         let group = |step: i32, from: usize| {
             let uniforms = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("denoise"),
@@ -187,6 +195,8 @@ impl Denoiser {
                     parallel: shot.parallel,
                     step,
                     loose,
+                    look: set.look,
+                    gain: set.gain,
                     pad: 0,
                 }),
                 usage: wgpu::BufferUsages::UNIFORM,

@@ -19,6 +19,7 @@ use prism_topo::{EdgeId, FaceId, MaterialId, Model, VertexId};
 
 use crate::light::{Environment, Light, LightId};
 use crate::material::Material;
+use crate::render::RenderSettings;
 use crate::stack::{BoolKind, EdgeRef, FaceRef, Feature, Stack};
 use serde::{Deserialize, Serialize};
 
@@ -382,6 +383,8 @@ pub struct Assembly {
     next_light: u32,
     #[serde(default)]
     environment: Environment,
+    #[serde(default)]
+    render: RenderSettings,
     /// Hinge and Slide joints (Fit & Mechanisms part 1).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     joints: BTreeMap<JointId, Joint>,
@@ -466,6 +469,7 @@ impl Assembly {
             lights: BTreeMap::new(),
             next_light: 0,
             environment: Default::default(),
+            render: Default::default(),
             dimensions: BTreeMap::new(),
             next_dim: 0,
             dim_anchors: BTreeMap::new(),
@@ -607,6 +611,7 @@ impl Assembly {
             lights: BTreeMap::new(),
             next_light: 0,
             environment: Default::default(),
+            render: Default::default(),
             dimensions: BTreeMap::new(),
             next_dim: 0,
             dim_anchors: BTreeMap::new(),
@@ -1111,6 +1116,16 @@ impl Assembly {
 
     pub fn environment(&self) -> &Environment {
         &self.environment
+    }
+
+    pub fn render(&self) -> &RenderSettings {
+        &self.render
+    }
+
+    pub fn set_render(&mut self, r: RenderSettings) {
+        if r.sound() {
+            self.render = r;
+        }
     }
 
     /// Set them from a file. A lamp with an unusable number is dropped, as
@@ -3040,6 +3055,7 @@ impl Assembly {
         // Lamps and the sky are the document's, not the clip's.
         out.lights.clear();
         out.environment = Default::default();
+        out.render = Default::default();
         out.prune();
         out.purge_materials();
         let used: BTreeSet<TagId> = out.on_tag.values().flatten().copied().collect();
@@ -3369,6 +3385,9 @@ impl Assembly {
         }
         for l in self.lights.values_mut() {
             l.resize(k);
+        }
+        if let Some(p) = &mut self.render.focus {
+            *p *= k;
         }
         for d in self.dimensions.values_mut() {
             d.a *= k;

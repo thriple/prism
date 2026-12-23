@@ -15108,6 +15108,32 @@ fn the_lights_window_makes_steps() {
     assert_eq!(*d.s.environment(), Default::default());
 }
 
+/// Render settings: a slider's drag is one undo step, a click in the
+/// picture focuses there, and an unusable number is refused.
+#[test]
+fn render_settings_undo_and_focus() {
+    let mut d = Driver::new(prism_tools::scenes::cube());
+    let usual = *d.s.render();
+    for k in 1..5 {
+        let exposure = k as f32 * 0.5;
+        d.s.set_render(prism_doc::RenderSettings { exposure, ..usual }, "exposure");
+    }
+    assert_eq!(d.s.render().exposure, 2.0);
+    act(&mut d, "edit.undo");
+    assert_eq!(*d.s.render(), usual);
+    let samples = 0;
+    d.s.set_render(prism_doc::RenderSettings { samples, ..usual }, "samples");
+    assert_eq!(*d.s.render(), usual);
+    // The middle of the picture is on the model, the top is sky.
+    assert!(!d.s.focus_at(0.5, 0.0, 1.5) && d.s.render().focus.is_none());
+    assert!(d.s.focus_at(0.5, 0.5, 1.5));
+    let r = *d.s.render();
+    let (lo, hi) = d.s.scene().bounds.expect("a cube");
+    let p = r.focus.expect("set");
+    let off = (p - p.clamp(lo, hi)).length();
+    assert!(off < 1e-6 && r.blur > 0.0, "{p}");
+}
+
 /// Lamps keep lighting the same when the whole model is resized.
 #[test]
 fn lamps_grow_with_the_model() {

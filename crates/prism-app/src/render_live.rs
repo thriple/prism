@@ -9,7 +9,7 @@ use std::sync::mpsc::Receiver;
 
 use prism_doc::LightKind;
 use prism_render::trace::{
-    Bump, LightShape, Lighting, Raw, SAMPLES, SkyImage, Surface, TraceLight, TraceScene, Tracer,
+    Bump, LightShape, Lighting, Raw, Settings, SkyImage, Surface, TraceLight, TraceScene, Tracer,
 };
 use web_time::Instant;
 
@@ -19,9 +19,9 @@ use crate::mcp::image::Rgba;
 /// a drag changes it every frame.
 const SETTLE: f64 = 0.15;
 
-/// What the scene was made from: tab, model version, and the colours of
-/// Default faces.
-pub type SceneKey = (usize, u64, [prism_view::style::Rgba; 2]);
+/// What the scene was made from: tab, model version, the colours of
+/// Default faces, and whether all is clay.
+pub type SceneKey = (usize, u64, [prism_view::style::Rgba; 2], bool);
 
 /// What to render this frame.
 pub struct Job<'a> {
@@ -34,8 +34,9 @@ pub struct Job<'a> {
     pub lens: prism_render::camera::Lens,
     pub surface: &'a dyn Fn(prism_topo::MaterialId) -> Option<Surface>,
     pub lighting: Lighting,
-    /// Even out the grain.
-    pub denoise: bool,
+    pub settings: Settings,
+    /// Samples each pixel gets before the picture is done.
+    pub samples: u32,
     pub paused: bool,
     /// Read the picture back.
     pub save: bool,
@@ -81,6 +82,24 @@ pub fn surface_of(s: &prism_tools::Session, id: prism_topo::MaterialId) -> Optio
         coat_roughness: p.coat_roughness,
         bump,
     })
+}
+
+/// The document's render settings as the tracer reads them.
+pub fn settings_of(r: &prism_doc::RenderSettings, denoise: bool) -> Settings {
+    use prism_doc::Look;
+    Settings {
+        bounces: r.bounces,
+        blur: r.blur,
+        focus: r.focus,
+        gain: r.gain(),
+        look: match r.look {
+            Look::Neutral => 0,
+            Look::Film => 1,
+            Look::Plain => 2,
+        },
+        denoise,
+        smooth: r.smooth,
+    }
 }
 
 /// The document's lamps, sky image and levels as the tracer reads them. A
@@ -210,7 +229,8 @@ impl Live {
                 .map_or(0.0, |(_, t)| now.duration_since(*t).as_secs_f64());
             if self.loaded.is_none() || still >= SETTLE {
                 self.loaded = Some(job.key);
-                self.building = Some(build(Raw::of(job.scene, job.style, job.surface), ctx));
+                let raw = Raw::of(job.scene, job.style, job.surface);
+                self.building = Some(build(if job.key.3 { raw.clay() } else { raw }, ctx));
             } else {
                 sooner(SETTLE - still);
             }
@@ -221,6 +241,7 @@ impl Live {
             self.problem = tracer.set_scene(device, &s).err();
             sooner(0.0);
         }
+        tracer.set(&job.settings);
         if tracer.aim(
             device,
             queue,
@@ -243,10 +264,9 @@ impl Live {
         if let Some(last) = self.last.take() {
             tracer.pace(now.duration_since(last).as_secs_f64());
         }
-        tracer.set_denoise(job.denoise);
         let mut enc = device.create_command_encoder(&Default::default());
         // One sample at least, so a pause still shows where you look.
-        let most = if job.paused { 1 } else { SAMPLES };
+        let most = if job.paused { 1 } else { job.samples };
         if tracer.step(device, queue, &mut enc, most) {
             self.last = Some(now);
             sooner(0.0);

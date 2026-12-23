@@ -75,7 +75,7 @@ Things noticed while building that are outside the current chunk, defaults that 
 
 ## For the next Claude Code session (written 2026-11-05)
 
-**Now (2026-12-22):** Rendering, brief 69. Parts 1 to 4 are built; part 5 (the rest of PLAN 1.16) is next: write its section in the brief first. Cage & Subdivision parts 3 to 7 are paused.
+**Now (2026-12-22):** Rendering, brief 69. Parts 1 to 4 and 5a (Render Settings) are built; 5b (the final picture) is next: the slices are listed in the brief. Cage & Subdivision parts 3 to 7 are paused.
 
 **Start here (updated 2026-12-02):** read `docs/HANDOFF.md`, its first section: where the project is, what comes next, and how the owner works.
 
@@ -6210,3 +6210,16 @@ All 7 parts are built.
 - Edges against a very different background stay a little rough until about 16 samples.
 - What shows in a rough or curved mirror is softened at first.
 - A strength setting (part 5).
+
+## Rendering part 5a: Render Settings (brief 69, 2026-12-23)
+
+- **The document** (`prism-doc/src/render.rs`): `RenderSettings`, with `SetRender`; in the file as `render.json` when not the usual ones. An older Prism drops it on saving.
+- **The tracer:** `trace::Settings`, given with `Tracer::set` before `aim`. Bounces, blur and focus are part of the shot and start it again; gain, look and denoiser only show it again (`Shown::Stale`). `develop` in `tone.wgsl` is the one place light becomes colour.
+- **The lens:** rays start on a disc and meet at the focus. With blur on, the denoiser's guide takes 256 rays, not 16, or its own grain would show.
+- **The session:** `set_render`, `focus_at`. **The window:** `chrome/render_settings.rs`. **MCP:** `set_render`.
+
+**Checked:** in the running app on Linux (software GPU): the window, Pick Focus, the blur, Film, exposure, Clay. Tests: one stop is twice the light; none of the looks traces again; the blur is as wide as asked; undo; the file.
+
+**Left over:**
+- A parallel view has no blur.
+- The ground keeps its colour in Clay.

@@ -16,8 +16,39 @@ use prism_view::Style;
 use prism_view::camera::{Camera, Lens, View};
 use wgpu::util::DeviceExt;
 
-/// Samples each pixel gets before the picture is done.
-pub const SAMPLES: u32 = 512;
+/// How to make the picture, besides what is in it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Settings {
+    /// How often light may bounce between faces.
+    pub bounces: u32,
+    /// How wide a point far behind the focus is smeared, as a part of the
+    /// picture's height (0: all is sharp), and what is sharp (`None`: what
+    /// the camera turns about).
+    pub blur: f32,
+    pub focus: Option<DVec3>,
+    /// What light is multiplied by before it is shown.
+    pub gain: [f32; 3],
+    /// Colours as they are until nearly white (0), like film (1), or as
+    /// they are throughout (2).
+    pub look: u32,
+    /// Even out the grain, and how strongly (0 to 1).
+    pub denoise: bool,
+    pub smooth: f32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            bounces: 8,
+            blur: 0.0,
+            focus: None,
+            gain: [1.0; 3],
+            look: 0,
+            denoise: false,
+            smooth: 1.0,
+        }
+    }
+}
 
 /// How much light a white face gets from an open sky, and from the sun
 /// square to it, at View Settings' usual light and shade.
@@ -73,6 +104,12 @@ struct Uniforms {
     map_seen: u32,
     lights: u32,
     glows: u32,
+    gain: [f32; 3],
+    look: u32,
+    lens: f32,
+    focus: f32,
+    bounces: u32,
+    pad: u32,
 }
 
 struct Loaded {
@@ -99,6 +136,8 @@ enum Shown {
     Grain,
     /// Evened out, from so many samples and guides.
     Even(u32, u32),
+    /// Something older: other settings.
+    Stale,
 }
 
 pub struct Tracer {
@@ -117,7 +156,7 @@ pub struct Tracer {
     /// of picture.
     denoiser: Option<denoise::Denoiser>,
     room: Option<denoise::Room>,
-    denoise: bool,
+    settings: Settings,
     /// Guides done for it.
     guides: u32,
     shown: Shown,
@@ -224,8 +263,8 @@ impl Tracer {
             resolve: pipeline("resolve"),
             uniforms: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("trace uniforms"),
-                // One more for the guides.
-                size: SLOT * u64::from(SLOTS + 1),
+                // One more for the guides, and one to show the picture.
+                size: SLOT * u64::from(SLOTS + 2),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
@@ -238,7 +277,7 @@ impl Tracer {
             shot: None,
             denoiser: None,
             room: None,
-            denoise: false,
+            settings: Settings::default(),
             guides: 0,
             shown: Shown::Grain,
             module,
@@ -348,7 +387,16 @@ impl Tracer {
             self.shot = None;
         }
         let map = self.lights.as_ref().and_then(|l| l.map());
-        let shot = uniforms(scene, size, camera, lens, style, lighting, map);
+        let shot = uniforms(
+            scene,
+            size,
+            camera,
+            lens,
+            style,
+            lighting,
+            map,
+            &self.settings,
+        );
         if self.shot != Some(shot) {
             self.shot = Some(shot);
             self.sample = 0;
@@ -407,11 +455,14 @@ impl Tracer {
         }
     }
 
-    /// Whether to even out the grain. The samples stay as they are, so it
-    /// can be switched at any time.
-    pub fn set_denoise(&mut self, on: bool) {
-        self.denoise = on;
-        if !on {
+    /// How to make the picture; before [`Tracer::aim`]. What only shows the
+    /// light otherwise (gain, look, denoiser) keeps the samples so far.
+    pub fn set(&mut self, settings: &Settings) {
+        if self.settings != *settings {
+            self.settings = *settings;
+            self.shown = Shown::Stale;
+        }
+        if !settings.denoise {
             self.room = None;
             self.guides = 0;
         }
@@ -470,7 +521,7 @@ impl Tracer {
                 self.sample += 1;
             }
         }
-        if self.denoise && self.denoiser.is_none() {
+        if self.settings.denoise && self.denoiser.is_none() {
             self.denoiser = Some(denoise::Denoiser::new(
                 device,
                 &self.module,
@@ -478,8 +529,9 @@ impl Tracer {
                 &self.lights_layout,
             ));
         }
-        let denoiser = self.denoiser.as_ref().filter(|_| self.denoise);
-        let guide = denoiser.is_some() && self.guides < denoise::GUIDES;
+        let denoiser = self.denoiser.as_ref().filter(|_| self.settings.denoise);
+        let guides = denoise::guides(shot.lens > 0.0);
+        let guide = denoiser.is_some() && self.guides < guides;
         if guide {
             let u = Uniforms {
                 sample: self.guides,
@@ -495,6 +547,16 @@ impl Tracer {
         if !slots.is_empty() {
             queue.write_buffer(&self.uniforms, 0, &slots);
         }
+        let show = Uniforms {
+            gain: self.settings.gain,
+            look: self.settings.look,
+            ..shot
+        };
+        queue.write_buffer(
+            &self.uniforms,
+            u64::from(SLOTS + 1) * SLOT,
+            bytemuck::bytes_of(&show),
+        );
         let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("trace"),
             timestamp_writes: None,
@@ -522,7 +584,7 @@ impl Tracer {
             denoiser.guide(&mut pass, room, target.size);
             self.guides += 1;
         }
-        let more = more || self.guides < denoise::GUIDES;
+        let more = more || self.guides < guides;
         if self.sample == 0 {
             self.resolve(&mut pass, target, scene);
             return true;
@@ -530,7 +592,7 @@ impl Tracer {
         // Not after every sample: each time there is a quarter more to go
         // by, and at the end.
         let due = match self.shown {
-            Shown::Grain => true,
+            Shown::Grain | Shown::Stale => true,
             Shown::Even(s, _) if more => self.sample >= s + s.div_ceil(4),
             done => done != Shown::Even(self.sample, self.guides),
         };
@@ -540,6 +602,7 @@ impl Tracer {
                 &mut pass,
                 room,
                 &shot,
+                &self.settings,
                 self.sample,
                 &target.sums,
                 &target.view,
@@ -552,7 +615,7 @@ impl Tracer {
     /// The samples as they are, into the picture.
     fn resolve(&self, pass: &mut wgpu::ComputePass, target: &Target, scene: &Loaded) {
         let [w, h] = target.size;
-        pass.set_bind_group(0, &scene.group, &[0]);
+        pass.set_bind_group(0, &scene.group, &[(u64::from(SLOTS + 1) * SLOT) as u32]);
         pass.set_bind_group(1, &target.group, &[]);
         pass.set_pipeline(&self.resolve);
         pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
@@ -573,6 +636,7 @@ impl Tracer {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn uniforms(
     scene: &Loaded,
     [w, h]: [u32; 2],
@@ -581,6 +645,7 @@ fn uniforms(
     style: &Style,
     lighting: &Lighting,
     map: Option<light::Map>,
+    set: &Settings,
 ) -> Uniforms {
     let view = View::with_lens(camera, f64::from(w), f64::from(h), lens);
     let linear = scene::linear;
@@ -589,6 +654,16 @@ fn uniforms(
     // Near faces of a small model must not be stepped over, nor far ones
     // met twice.
     let far = (view.eye - scene.origin).length() as f32;
+    // How far off what is sharp is, along the way the camera looks. A flat
+    // (parallel) view has no lens.
+    let focus = (set.focus.unwrap_or(camera.target) - view.eye)
+        .dot(view.f)
+        .max(1e-3 * f64::from(scene.radius.max(1e-6))) as f32;
+    let blur = if view.parallel.is_none() {
+        set.blur
+    } else {
+        0.0
+    };
     Uniforms {
         eye: (view.eye - scene.origin).as_vec3().to_array(),
         foc: view.foc as f32,
@@ -631,5 +706,13 @@ fn uniforms(
         map_seen: u32::from(lighting.shown),
         lights: lighting.lights.len() as u32,
         glows: u32::from(lighting.glows),
+        // How it is shown is not part of the shot: see `step`.
+        gain: [1.0; 3],
+        look: 0,
+        // A far point is smeared over the lens as seen from the focus.
+        lens: 0.5 * blur * focus * h as f32 / view.foc as f32,
+        focus: if blur > 0.0 { focus } else { 0.0 },
+        bounces: set.bounces,
+        pad: 0,
     }
 }

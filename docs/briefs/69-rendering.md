@@ -1,6 +1,6 @@
 # Brief 69: Rendering
 
-Status: **started** (parts 1 to 3 built 2026-12-22, part 4 2026-12-23; NOTES). Owner (2026-12-22): "We'll move onto Rendering after those", then "Start Rendering".
+Status: **started** (parts 1 to 3 built 2026-12-22, parts 4 and 5a 2026-12-23; NOTES). Owner (2026-12-22): "We'll move onto Rendering after those", then "Start Rendering".
 
 Read `CLAUDE.md`, PLAN 1.16, 4 (materials, GPU compute), 4.1 and 6.0a, and `docs/research/risks.md` items 1 and 3 first.
 
@@ -73,3 +73,24 @@ Each setting is a slider in the Materials window, shows live in the Render View,
 - **Off costs nothing:** its memory is freed.
 - **Tests:** pictures of 1, 16 and 512 samples against one of 1000; an image stays sharp, seen straight and through glass; switched off, the samples are back as they were.
 - **Out of this part** (part 5, Render Settings): a strength setting, and choosing it apart for the final picture.
+
+## Part 5: The rest of 1.16
+
+In four slices, each usable by itself:
+
+- **5a. Render Settings.** Below.
+- **5b. The final picture.** Its own size (typed, or a multiple of the view), rendered in the background with progress and Cancel; PNG, JPEG and EXR; a see-through background and a shadow catcher; the passes (depth, normal, colour, and so on).
+- **5c. The queue.** Several renders one after another, a history to compare, a turntable.
+- **5d. Viewport shadows.** Cascades and edge shadows. Last: the owner said shadows are not important now (2026-12-08).
+
+### 5a: Render Settings
+
+A window at the side (Render > Render Settings…). Kept in the file, each change one undo step.
+
+- **Quality:** Draft, Preview and Final, or samples (up to 4000) and bounces by hand. More samples carry on from the picture so far.
+- **Denoise strength,** 0 to 100 %.
+- **Exposure** in stops, **Warmth,** and the **Look:** Neutral (as in the viewport), Film (AgX) or Plain. They show the same light otherwise, so the picture does not start again.
+- **Focus blur,** as a part of the picture's height, so it looks the same on a watch and on a house. **Pick Focus,** then a click in the Render View, says what is sharp; it stays sharp as you turn about the model.
+- **Clay:** everything in plain grey.
+- **MCP:** `set_render`.
+- **Out of 5a:** a time limit and a noise limit, separate limits for each kind of bounce, f-stops and sensor sizes, ISO and shutter, glare and vignette.

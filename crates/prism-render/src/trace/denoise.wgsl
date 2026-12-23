@@ -9,7 +9,8 @@ struct Uniforms {
     right: vec3f, foc: f32,
     up: vec3f, width: f32,
     forward: vec3f, height: f32,
-    parallel: f32, step: i32, loose: f32,
+    parallel: f32, step: i32, loose: f32, look: u32,
+    gain: vec3f,
 }
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -159,5 +160,5 @@ fn finish(@builtin(global_invocation_id) id: vec3u) {
     if !inside(p) { return; }
     let i = index(p);
     let c = from_[i].rgb * guide_at(i).colour;
-    textureStore(picture, p, vec4f(to_screen(neutral(c)), 1.0));
+    textureStore(picture, p, vec4f(develop(c, u.gain, u.look), 1.0));
 }

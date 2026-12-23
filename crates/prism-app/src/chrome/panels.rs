@@ -68,6 +68,11 @@ pub enum PanelOp {
     Tool(&'static str),
     /// The Lights window.
     Light(prism_tools::session::LightOp),
+    /// Changed render settings, and which.
+    Render(prism_doc::RenderSettings, &'static str),
+    /// Focus the Render View on a place in the picture (0 to 1 across and
+    /// down; its width over its height).
+    Focus([f64; 2], f64),
     /// The Fillet window: its kind, or its size as typed.
     Round(prism_tools::session::RoundOp),
     RoundSize(String),
@@ -146,6 +151,7 @@ pub struct PanelData {
     pub style_changed: bool,
     pub style_overridden: bool,
     pub lights: prism_tools::session::LightsPanel,
+    pub render: prism_doc::RenderSettings,
     /// The Materials window: the document's materials, the Paint Bucket's
     /// brush, and Default's colour (the style's front colour).
     pub materials: Vec<prism_tools::session::MaterialRow>,
@@ -222,6 +228,10 @@ pub struct Panels {
     pub material_name: Option<(prism_topo::MaterialId, String)>,
     /// The Lights window, and the picked lamp's name and sizes being typed.
     pub lights: bool,
+    /// Render Settings.
+    pub render: bool,
+    /// Pick Focus was pressed: a click in the Render View sets it.
+    pub focusing: bool,
     pub light_name: Option<(prism_doc::LightId, String)>,
     pub light_size: Option<(prism_tools::session::LightField, String)>,
     /// View Settings: the shown document style's name being typed.
@@ -323,6 +333,7 @@ impl Panels {
             || self.view
             || self.materials
             || self.lights
+            || self.render
             || self.align
             || self.distribute
             || self.wheel
@@ -400,6 +411,7 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
                     info(ui, &mut p, &data, &mut ops);
                     super::materials::card(ui, &mut p, &data, &image_pictures, &mut ops);
                     super::lights::card(ui, &mut p, &data, &mut ops);
+                    super::render_settings::card(ui, &mut p, &data, &mut ops);
                     outliner(ui, &mut p, &data, &mut ops);
                     super::components::card(chrome, ui, &mut p.folded);
                     tags(ui, &mut p, &data, &mut ops);

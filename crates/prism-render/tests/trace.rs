@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use prism_math::DVec3;
 use prism_render::camera::{Camera, Lens};
 use prism_render::trace::{
-    LightShape, Lighting, Raw, SkyImage, Surface, TraceLight, TraceScene, Tracer,
+    LightShape, Lighting, Raw, Settings, SkyImage, Surface, TraceLight, TraceScene, Tracer,
 };
 use prism_render::{Scene, Style};
 use prism_topo::MaterialId;
@@ -92,7 +92,10 @@ fn finished(
     denoise: bool,
 ) -> Vec<[u8; 4]> {
     let mut t = Tracer::new(&g.device);
-    t.set_denoise(denoise);
+    t.set(&Settings {
+        denoise,
+        ..Default::default()
+    });
     t.set_scene(&g.device, made).expect("fits");
     t.aim(
         &g.device,
@@ -878,7 +881,10 @@ fn the_denoiser_keeps_images_sharp() {
             &Lighting::default(),
         );
         let mut show = |denoise: bool| {
-            t.set_denoise(denoise);
+            t.set(&Settings {
+                denoise,
+                ..Default::default()
+            });
             loop {
                 let mut enc = g.device.create_command_encoder(&Default::default());
                 let more = t.step(&g.device, &g.queue, &mut enc, 4);
@@ -905,4 +911,155 @@ fn the_denoiser_keeps_images_sharp() {
         let kept = edges(&even) / edges(&grain);
         assert!(kept > 0.9, "{name}: {kept}");
     }
+}
+
+/// The picture of `made` with these settings.
+fn set_shot(g: &Gpu, made: &TraceScene, c: Camera, style: &Style, set: &Settings) -> Vec<[u8; 4]> {
+    let mut t = Tracer::new(&g.device);
+    t.set(set);
+    t.set_scene(&g.device, made).expect("fits");
+    let lens = Lens::default();
+    t.aim(
+        &g.device,
+        &g.queue,
+        [W, H],
+        &c,
+        lens,
+        style,
+        &Lighting::default(),
+    );
+    let mut enc = g.device.create_command_encoder(&Default::default());
+    while t.step(&g.device, &g.queue, &mut enc, 64) {
+        g.queue.submit([enc.finish()]);
+        enc = g.device.create_command_encoder(&Default::default());
+    }
+    g.queue.submit([enc.finish()]);
+    read(g, &t)
+}
+
+/// Exposure, warmth and looks: one stop doubles the light, the film look
+/// keeps grey grey, and none of them traces again.
+#[test]
+fn exposure_and_looks_only_show_the_light_otherwise() {
+    let Some(g) = gpu() else { return };
+    let grey = Rgba::rgb(120, 120, 120);
+    let style = Style {
+        sky_top: grey,
+        sky_horizon: grey,
+        show_ground: false,
+        ..Style::default()
+    };
+    let s = ball(1.0, DVec3::ZERO, MaterialId(1));
+    let made = Raw::of(&s, &style, |_| None).finish();
+    let c = looking_at(DVec3::ZERO, DVec3::new(0.0, -5.0, 0.0));
+    let mut t = Tracer::new(&g.device);
+    t.set_scene(&g.device, &made).expect("fits");
+    let lens = Lens::default();
+    let mut sky = |set: Settings| {
+        t.set(&set);
+        t.aim(
+            &g.device,
+            &g.queue,
+            [W, H],
+            &c,
+            lens,
+            &style,
+            &Lighting::default(),
+        );
+        let before = t.samples();
+        loop {
+            let mut enc = g.device.create_command_encoder(&Default::default());
+            let more = t.step(&g.device, &g.queue, &mut enc, 2);
+            g.queue.submit([enc.finish()]);
+            if !more {
+                break;
+            }
+        }
+        (before, read(&g, &t)[(10 * W + 10) as usize])
+    };
+    let usual = Settings::default();
+    let (_, [r, ..]) = sky(Settings { look: 2, ..usual });
+    assert!((119..=121).contains(&r), "{r}");
+    let (kept, [r, ..]) = sky(Settings {
+        look: 2,
+        gain: [2.0; 3],
+        ..usual
+    });
+    // Twice the light of 120, as the screen shows it.
+    let light = ((120.0 / 255.0 + 0.055) / 1.055f64).powf(2.4) * 2.0;
+    let want = (1.055 * light.powf(1.0 / 2.4) - 0.055) * 255.0;
+    assert_eq!(kept, 2, "it traced again");
+    assert!((f64::from(r) - want).abs() < 1.5, "{r} {want}");
+    let mut last = 0;
+    for gain in [0.1, 0.5, 1.0, 4.0, 30.0] {
+        let (_, [r, g, b, _]) = sky(Settings {
+            look: 1,
+            gain: [gain; 3],
+            ..usual
+        });
+        assert!(r.abs_diff(g) < 3 && g.abs_diff(b) < 3, "{r} {g} {b}");
+        assert!(g > last, "{g} after {last}");
+        last = g;
+    }
+    assert!(last > 230, "{last}");
+}
+
+/// Focus blur: the edge of a square in focus is sharp, and one behind it
+/// is smeared as far as asked.
+#[test]
+fn the_lens_blurs_what_is_out_of_focus() {
+    let Some(g) = gpu() else { return };
+    let (black, white) = (Rgba::rgb(0, 0, 0), Rgba::rgb(255, 255, 255));
+    let style = Style {
+        sky_top: white,
+        sky_horizon: white,
+        show_ground: false,
+        ..Style::default()
+    };
+    let s = squares(&[(DVec3::ZERO, 1.0, 1.0, black)]);
+    let made = Raw::of(&s, &style, |_| None).finish();
+    let c = looking_at(DVec3::ZERO, DVec3::new(0.0, -0.01, 8.0));
+    // How many pixels of the middle row are neither dark nor light.
+    let edge = |focus: DVec3, blur: f32| {
+        let set = Settings {
+            focus: Some(focus),
+            blur,
+            ..Default::default()
+        };
+        let px = set_shot(&g, &made, c, &style, &set);
+        (0..W)
+            .filter(|x| (90..215).contains(&px[(H / 2 * W + x) as usize][1]))
+            .count()
+    };
+    let sharp = edge(DVec3::ZERO, 0.1);
+    // Focused half way to it, it is smeared by half of what a far point
+    // is: 15 pixels at each side, about half of them neither.
+    let soft = edge(DVec3::Z * 4.0, 0.25);
+    assert!(sharp <= 4, "{sharp}");
+    assert!((11..=18).contains(&soft), "{soft}");
+}
+
+/// Clay hides colour, image and glow, but not form.
+#[test]
+fn clay_is_plain_grey() {
+    let Some(g) = gpu() else { return };
+    let style = Style {
+        show_ground: false,
+        ..Style::default()
+    };
+    let s = squares(&[(DVec3::ZERO, 1.0, 1.0, Rgba::rgb(255, 0, 0))]);
+    let glows = |_| {
+        Some(Surface {
+            glow: 3.0,
+            ..Default::default()
+        })
+    };
+    let made = Raw::of(&s, &style, glows).clay().finish();
+    let c = looking_at(DVec3::ZERO, DVec3::new(0.0, -0.01, 8.0));
+    let px = set_shot(&g, &made, c, &style, &Settings::default());
+    let [r, gr, b, _] = px[(H / 2 * W + W / 2) as usize].map(i32::from);
+    assert!(
+        gr > 120 && (r - gr).abs() < 25 && (b - gr).abs() < 25,
+        "{r} {gr} {b}"
+    );
 }

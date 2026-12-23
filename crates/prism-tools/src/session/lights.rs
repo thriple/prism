@@ -9,7 +9,7 @@
 //! - Lamps are in the world, whichever group is open, and change no
 //!   geometry: only the Render View shows their light.
 
-use prism_doc::{Command, Environment, Image, Light, LightId, LightKind};
+use prism_doc::{Command, Environment, Image, Light, LightId, LightKind, RenderSettings};
 use prism_infer::Kind;
 use prism_math::{DVec2, DVec3};
 use prism_view::View;
@@ -125,6 +125,40 @@ impl Session {
 
     pub fn environment(&self) -> &Environment {
         self.doc.assembly().environment()
+    }
+
+    pub fn render(&self) -> &RenderSettings {
+        self.doc.assembly().render()
+    }
+
+    /// Change the render settings; changes with the same name one after
+    /// another (a slider's drag) are one undo step.
+    pub fn set_render(&mut self, settings: RenderSettings, what: &str) {
+        if settings.sound() && settings != *self.render() {
+            self.light_slide(format!("render {what}"), Command::SetRender { settings });
+        }
+    }
+
+    /// Focus the Render View on what is at a place in the picture (0 to 1
+    /// across and down). False if nothing is there.
+    pub fn focus_at(&mut self, across: f64, down: f64, shape: f64) -> bool {
+        // The picture has the viewport's shape: any size will do.
+        let (w, h) = (1000.0 * shape, 1000.0);
+        let view = View::with_lens(&self.camera(), w, h, self.lens());
+        let (o, d) = view.ray(DVec2::new(across * w, down * h));
+        let ground = (d.z < 0.0 && o.z > 0.0).then(|| -o.z / d.z);
+        let Some(t) = self.scene().ray_face(o, d).map(|(_, t)| t).or(ground) else {
+            return false;
+        };
+        let now = *self.render();
+        let settings = RenderSettings {
+            focus: Some(o + d * t),
+            // With all sharp, focusing would show nothing.
+            blur: if now.blur > 0.0 { now.blur } else { 0.03 },
+            ..now
+        };
+        self.set_render(settings, "focus");
+        true
     }
 
     pub fn has_lights(&self) -> bool {

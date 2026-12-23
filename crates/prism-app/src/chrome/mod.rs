@@ -36,6 +36,7 @@ mod mcp_window;
 mod menus;
 mod palette;
 mod prefs;
+pub mod render_settings;
 pub mod render_view;
 mod softening;
 mod toolbar_list;
@@ -611,6 +612,10 @@ impl Chrome {
                         self.panels.folded.remove("Solids");
                     }
                     "win.materials" | "render.materials" => self.panels.materials = true,
+                    "render.settings" => {
+                        self.panels.render = true;
+                        self.panels.folded.remove(render_settings::TITLE);
+                    }
                     "render.lights" | "render.env" => {
                         self.panels.lights = true;
                         self.panels.folded.remove(lights::TITLE);
@@ -1044,6 +1049,8 @@ mod tests {
         c.panels.materials = false;
         c.run("render.materials", Source::Menu);
         assert!(c.panels.materials);
+        c.run("render.settings", Source::Menu);
+        assert!(c.panels.render && c.side_open());
         for id in ["render.lights", "render.env", "tool.spotlight"] {
             c.panels.lights = false;
             c.run(id, Source::Menu);

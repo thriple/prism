@@ -599,6 +599,7 @@ impl App {
                     style_changed: s.style_changed(),
                     style_overridden: s.styles().overridden(&s.view_style().name),
                     lights: s.lights_panel(),
+                    render: *s.render(),
                     materials: s.material_rows(),
                     purge: s.purge_counts(),
                     brush: s.brush(),
@@ -713,6 +714,12 @@ impl App {
                         }
                     }
                     crate::chrome::PanelOp::Tool(tool) => chrome.active_tool = tool,
+                    crate::chrome::PanelOp::Render(r, what) => s.set_render(r, what),
+                    crate::chrome::PanelOp::Focus(at, shape) => {
+                        if !s.focus_at(at[0], at[1], shape) {
+                            chrome.status_note("Nothing there to focus on.".into());
+                        }
+                    }
                     crate::chrome::PanelOp::Light(op) => {
                         if let Some(why) = s.light_input(op) {
                             chrome.status_note(why.to_owned());
@@ -888,14 +895,20 @@ impl App {
                 &self.egui_ctx,
                 &crate::render_live::Job {
                     size: chrome.render.px,
-                    key: (active_tab, s.version(), [style.face_front, style.face_back]),
+                    key: (
+                        active_tab,
+                        s.version(),
+                        [style.face_front, style.face_back],
+                        s.render().clay,
+                    ),
                     scene,
                     style,
                     camera: s.camera(),
                     lens: s.lens(),
                     surface: &surface,
                     lighting: crate::render_live::lighting_of(s),
-                    denoise: chrome.prefs.denoise,
+                    settings: crate::render_live::settings_of(s.render(), chrome.prefs.denoise),
+                    samples: s.render().samples,
                     paused: chrome.render.paused,
                     save: std::mem::take(&mut chrome.render.save),
                 },

@@ -1080,6 +1080,15 @@ fn lamps_and_a_sky_round_trip() {
     });
     d.run(Command::Batch { commands });
     d.run(Command::DeleteLight { id: LightId(1) });
+    d.run(Command::SetRender {
+        settings: prism_doc::RenderSettings {
+            samples: 2000,
+            look: prism_doc::Look::Film,
+            blur: 0.1,
+            focus: Some(at),
+            ..Default::default()
+        },
+    });
     let c = Contents {
         assembly: d.assembly().clone(),
         settings: Settings::default(),
@@ -1089,6 +1098,8 @@ fn lamps_and_a_sky_round_trip() {
     assert_eq!(back.lights().0.len(), 2);
     assert_eq!(back.lights(), was.lights());
     assert_eq!(back.environment(), was.environment());
+    assert_eq!(back.render(), was.render());
+    assert_eq!(back.render().focus, Some(at));
     let level = |a: &prism_doc::Assembly| {
         let s = a.image(&id).expect("kept").sky().expect("light");
         (s.width, s.height, s.level)

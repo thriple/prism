@@ -1,3 +1,5 @@
+**New: Render Settings** (in the Render menu). Quality, exposure, warmth, a film look, focus blur (click in the Render View on what should be sharp), and Clay to see only the form.
+
 **New: Denoise** (in the Render View). The picture looks clean after a few samples instead of hundreds. It is on to start with; switch it off in the window's title bar or the Render menu.
 
 **More room for the model.** Tool buttons are smaller, and the bar around the menus, Effects and Record is gone, so the top and the left rail take much less space.

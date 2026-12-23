@@ -278,6 +278,7 @@ pub fn is_silent(c: &Command) -> bool {
         | C::EditLight { .. }
         | C::DeleteLight { .. }
         | C::SetEnvironment { .. }
+        | C::SetRender { .. }
         | C::AddGuide { .. }
         | C::AddDimension { .. }
         | C::MoveDimension { .. }
