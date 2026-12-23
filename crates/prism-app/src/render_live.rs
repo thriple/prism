@@ -88,6 +88,12 @@ pub fn surface_of(s: &prism_tools::Session, id: prism_topo::MaterialId) -> Optio
         coat: p.coat,
         coat_roughness: p.coat_roughness,
         bump,
+        grain: if p.grain > 0.0 {
+            prism_doc::material::grain_size(p.grain)
+        } else {
+            0.0
+        },
+        film: [p.film, p.film_shift],
     })
 }
 

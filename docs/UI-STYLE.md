@@ -40,6 +40,11 @@ In the kit, controls are one opaque raised material, and some parts (slider rail
 | accent | `#02ceff` | Focus ring, the "active tool" dot, selection highlights |
 | aurora base / 1 to 5 | `#0d1030`, `#3f3cc0`, `#e0457a`, `#0aa3d6`, `#a177ff`, `#2fd4a0` | The aurora behind glass cutouts (`aurora.ts` in the kit). Not used for ordinary controls. |
 
+## Paint window (brief 70)
+- Its section icons are the kit's Dock Panel: a row at the bottom of a sunken card, the open one with its name. Unlike the kit's, it does not close on a click outside.
+- These icons are layered and in full colour (`PAINT_*` in `theme.rs`), the one place where a window's icons are. A dot in the accent colour marks a section in use.
+- Small sliders (`SoftSlider::small`) have a light ring round the handle, so it shows on a coloured rail.
+
 ## Tool icons (brief 61)
 - 24 by 24 units, 1.7 stroke, round caps and joins, drawn at 18 px on the dock. Written as small SVG snippets in `prism-app/src/actions/table.rs` (`ICONS`), drawn by `prism_ui::icon` (lines, plus filled shapes cut into triangles, so they stay sharp at any size).
 - **Colour only on the dock.** Each toolset has one dominant colour (table below). Menus, context menus, command search and greyed-out buttons draw the same icons all in ink.

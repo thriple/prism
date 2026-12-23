@@ -1564,7 +1564,7 @@ pub const ACTIONS: &[RawAction] = &[
     },
     RawAction {
         id: "render.materials",
-        name: "Materials…",
+        name: "Paint and Materials…",
         key: "",
         proto_run: "",
         when: "",
@@ -1641,7 +1641,7 @@ pub const ACTIONS: &[RawAction] = &[
     },
     RawAction {
         id: "win.materials",
-        name: "Materials",
+        name: "Paint and Materials",
         key: "",
         proto_run: "",
         when: "",

@@ -17,6 +17,10 @@ pub struct SoftSlider<'a> {
     step: f32,
     label: String,
     suffix: String,
+    width: f32,
+    handle: f32,
+    rail: f32,
+    colours: Vec<egui::Color32>,
 }
 
 impl<'a> SoftSlider<'a> {
@@ -30,6 +34,10 @@ impl<'a> SoftSlider<'a> {
             step: 0.0,
             label: label.into(),
             suffix: String::new(),
+            width: size::SLIDER_WIDTH,
+            handle: size::SLIDER_HANDLE,
+            rail: size::SLIDER_RAIL,
+            colours: Vec::new(),
         }
     }
 
@@ -37,6 +45,20 @@ impl<'a> SoftSlider<'a> {
     /// the arrow keys then move a hundredth of the range).
     pub fn step(mut self, step: f32) -> Self {
         self.step = step;
+        self
+    }
+
+    /// A small one, this wide, for rows of several.
+    pub fn small(mut self, width: f32) -> Self {
+        self.width = width;
+        self.handle = size::SLIDER_SMALL_HANDLE;
+        self.rail = size::SLIDER_SMALL_RAIL;
+        self
+    }
+
+    /// The rail shows these colours, evenly spread from end to end.
+    pub fn colours(mut self, colours: Vec<egui::Color32>) -> Self {
+        self.colours = colours;
         self
     }
 
@@ -59,9 +81,9 @@ pub(crate) fn snap(v: f32, min: f32, max: f32, step: f32) -> f32 {
 impl Widget for SoftSlider<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let (min, max) = (*self.range.start(), *self.range.end());
-        let handle = size::SLIDER_HANDLE;
+        let handle = self.handle;
         let (rect, mut response) =
-            ui.allocate_exact_size(vec2(size::SLIDER_WIDTH, handle), Sense::click_and_drag());
+            ui.allocate_exact_size(vec2(self.width, handle), Sense::click_and_drag());
         let travel = (rect.width() - handle).max(1.0);
         let span = (max - min).max(f32::EPSILON);
 
@@ -135,7 +157,7 @@ impl Widget for SoftSlider<'_> {
 
         if ui.is_rect_visible(rect) {
             let painter = ui.painter();
-            let rail = Rect::from_center_size(rect.center(), vec2(rect.width(), size::SLIDER_RAIL));
+            let rail = Rect::from_center_size(rect.center(), vec2(rect.width(), self.rail));
             let split = rect.left() + cx;
             let tints = [
                 Tint {
@@ -147,7 +169,11 @@ impl Widget for SoftSlider<'_> {
                     frost: color::FROST_RAIL_EMPTY,
                 },
             ];
-            glass::well_tinted(painter, rail, radius::ROUND, &tints, depth::RAIL_WELL);
+            if self.colours.len() > 1 {
+                painter.add(rainbow(rail, &self.colours));
+            } else {
+                glass::well_tinted(painter, rail, radius::ROUND, &tints, depth::RAIL_WELL);
+            }
 
             let scale = 1.0 + (motion::HANDLE_GROW - 1.0) * grow;
             let centre = pos2(split, rect.center().y);
@@ -162,8 +188,10 @@ impl Widget for SoftSlider<'_> {
                 color::SURFACE,
             );
             // The dimple: a small pressed-in dot that lights up while held.
-            let dimple =
-                Rect::from_center_size(centre, vec2(size::SLIDER_DIMPLE, size::SLIDER_DIMPLE));
+            let dimple = Rect::from_center_size(
+                centre,
+                vec2(size::SLIDER_DIMPLE, size::SLIDER_DIMPLE) * (handle / size::SLIDER_HANDLE),
+            );
             let fill = if held { color::ACCENT } else { color::SURFACE };
             emboss::soft(
                 &mut shapes,
@@ -174,6 +202,10 @@ impl Widget for SoftSlider<'_> {
                 fill,
             );
             super::paint(painter, shapes);
+            if handle < size::SLIDER_HANDLE {
+                let r = knob.width() * 0.5 - 1.0;
+                painter.circle_stroke(centre, r, color::handle_ring());
+            }
             super::focus(painter, &response, knob, radius::ROUND);
 
             if tip > 0.01 {
@@ -182,6 +214,31 @@ impl Widget for SoftSlider<'_> {
         }
         response
     }
+}
+
+/// A round-ended bar running through `colours`.
+fn rainbow(rail: Rect, colours: &[egui::Color32]) -> egui::Shape {
+    const STEPS: usize = 64;
+    let mut mesh = egui::Mesh::default();
+    let r = rail.height() * 0.5;
+    for i in 0..=STEPS {
+        // Closer together at the round ends.
+        let t = 0.5 - 0.5 * (std::f32::consts::PI * i as f32 / STEPS as f32).cos();
+        let x = rail.left() + t * rail.width();
+        let end = (r - (x - rail.left()).min(rail.right() - x)).max(0.0);
+        let half = (r * r - end * end).max(0.0).sqrt();
+        let at = t * (colours.len() - 1) as f32;
+        let k = (at as usize).min(colours.len() - 2);
+        let c = colours[k].lerp_to_gamma(colours[k + 1], at - k as f32);
+        mesh.colored_vertex(pos2(x, rail.center().y - half), c);
+        mesh.colored_vertex(pos2(x, rail.center().y + half), c);
+        if i > 0 {
+            let n = 2 * i as u32;
+            mesh.add_triangle(n - 2, n - 1, n);
+            mesh.add_triangle(n - 1, n, n + 1);
+        }
+    }
+    egui::Shape::mesh(mesh)
 }
 
 /// The value bubble above the handle, popping up as `t` goes from 0 to 1.

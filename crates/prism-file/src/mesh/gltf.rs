@@ -792,6 +792,16 @@ fn light_out(
             json!({"clearcoatFactor": s.coat, "clearcoatRoughnessFactor": s.coat_roughness}),
         );
     }
+    if s.film > 0.0 {
+        ext(
+            "KHR_materials_iridescence",
+            json!({
+                "iridescenceFactor": s.film,
+                "iridescenceIor": prism_doc::material::FILM_IOR,
+                "iridescenceThicknessMaximum": prism_doc::material::film_thickness(s.film_shift),
+            }),
+        );
+    }
     if s.glow > 0.0 {
         ext(
             "KHR_materials_emissive_strength",
@@ -821,6 +831,15 @@ fn light_in(x: &Value, textured: bool, s: &mut prism_doc::Principled) {
     s.coat = num("KHR_materials_clearcoat", "clearcoatFactor", 0.0).clamp(0.0, 1.0);
     s.coat_roughness =
         num("KHR_materials_clearcoat", "clearcoatRoughnessFactor", 0.0).clamp(0.0, 1.0);
+    s.film = num("KHR_materials_iridescence", "iridescenceFactor", 0.0).clamp(0.0, 1.0);
+    if s.film > 0.0 {
+        let thick = num(
+            "KHR_materials_iridescence",
+            "iridescenceThicknessMaximum",
+            400.0,
+        );
+        s.film_shift = prism_doc::material::film_shift(thick);
+    }
     let c: Vec<f32> = x
         .get("emissiveFactor")
         .and_then(Value::as_array)

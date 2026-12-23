@@ -28,6 +28,10 @@ pub struct Surface {
     pub coat: f32,
     pub coat_roughness: f32,
     pub bump: Option<Bump>,
+    /// How wide the bumps of its grain are, in metres (0: smooth).
+    pub grain: f32,
+    /// A thin film over it: how strong, and its shift.
+    pub film: [f32; 2],
 }
 
 /// Relief from an image's brightness, at the size and place of the
@@ -59,6 +63,8 @@ impl Default for Surface {
             coat: 0.0,
             coat_roughness: 0.0,
             bump: None,
+            grain: 0.0,
+            film: [0.0; 2],
         }
     }
 }
@@ -113,7 +119,9 @@ pub struct Mat {
     coat_roughness: f32,
     /// How bright its glow is, on average.
     brightness: f32,
-    pad: [u32; 2],
+    grain: f32,
+    /// The film's two numbers, 16 bits each.
+    film: u32,
 }
 
 /// One side of a glowing triangle: twice its number, and 1 for the back;
@@ -212,6 +220,11 @@ impl Mat {
             ior: s.ior.clamp(1.0, 4.0),
             coat: s.coat.clamp(0.0, 1.0),
             coat_roughness: s.coat_roughness.clamp(0.0, 1.0),
+            grain: s.grain.max(0.0),
+            film: {
+                let [a, b] = s.film.map(|x| (x.clamp(0.0, 1.0) * 65535.0).round() as u32);
+                a | b << 16
+            },
             brightness: shown[0] * 0.2126 + shown[1] * 0.7152 + shown[2] * 0.0722,
             ..bytemuck::Zeroable::zeroed()
         }

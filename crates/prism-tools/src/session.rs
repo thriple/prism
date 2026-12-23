@@ -888,6 +888,8 @@ pub struct Session {
     /// samples (Alt tapped), and what is under it.
     brush: Brush,
     brush_copy: Option<prism_doc::Material>,
+    /// The images a mixed brush uses.
+    brush_images: Vec<prism_doc::Image>,
     sampling: bool,
     paint_at: Option<paint::PaintAt>,
     /// Push/Pull's last distance, for double-click.
@@ -1078,6 +1080,7 @@ impl Session {
             alt_held: false,
             brush: Brush::default(),
             brush_copy: None,
+            brush_images: Vec::new(),
             sampling: false,
             paint_at: None,
             last_push: None,
@@ -1651,6 +1654,7 @@ impl Session {
                     .material(id)
                     .or(self.brush_copy.as_ref())
                     .cloned(),
+                Brush::Mix => self.brush_copy.clone(),
                 _ => None,
             },
             materials: self

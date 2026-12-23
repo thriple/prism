@@ -38,7 +38,9 @@ struct Mat {
     glow: vec3f, glow_image: u32,
     // How far white stands above black in the bump image.
     bump: f32, glass: f32, ior: f32, coat: f32,
-    coat_roughness: f32, brightness: f32, p0: u32, p1: u32,
+    // `grain`: how wide the bumps of its grain are; `film`: how strong a
+    // thin film is, and its shift, packed.
+    coat_roughness: f32, brightness: f32, grain: f32, film: u32,
 }
 // One side of a glowing triangle (twice its number, and 1 for the back),
 // and the share of all the light given up to and with it.
@@ -281,6 +283,41 @@ fn slope(m: Mat, h: Hit, front: bool) -> vec3f {
     return g / max(dot(n, n), 1e-30);
 }
 
+// A fixed number from -0.5 to 0.5 for a whole place.
+fn speck(at: vec3i) -> f32 {
+    var h = bitcast<u32>(at.x) * 0x9e3779b1u + bitcast<u32>(at.y) * 0x85ebca77u
+        + bitcast<u32>(at.z) * 0xc2b2ae3du;
+    h = (h ^ (h >> 15u)) * 0x2c1b3c6du;
+    h = (h ^ (h >> 12u)) * 0x297a2d39u;
+    return f32((h ^ (h >> 15u)) & 0xffffu) / 65535.0 - 0.5;
+}
+
+fn speckle(p: vec3f) -> f32 {
+    let f = floor(p);
+    let i = vec3i(f);
+    let t = p - f;
+    let k = t * t * (3.0 - 2.0 * t);
+    var c: array<f32, 4>;
+    for (var j = 0; j < 4; j++) {
+        let at = i + vec3i(0, j & 1, j >> 1);
+        c[j] = mix(speck(at), speck(at + vec3i(1, 0, 0)), k.x);
+    }
+    return mix(mix(c[0], c[1], k.y), mix(c[2], c[3], k.y), k.z);
+}
+
+// The normal n at p, leant by the surface's bump image and its grain.
+fn lean(m: Mat, h: Hit, front: bool, p: vec3f, n: vec3f) -> vec3f {
+    var out = n;
+    if m.bump > 0.0 { out = normalize(out - slope(m, h, front)); }
+    if m.grain > 0.0 {
+        // Half a bump across; deeper on a rougher surface.
+        let q = p / m.grain * 2.0;
+        let to = vec3f(speckle(q), speckle(q + 31.7), speckle(q + 77.3));
+        out = normalize(out + (0.25 + 1.1 * m.roughness) * to);
+    }
+    return out;
+}
+
 // How much light goes straight by a face to what it would shade. Glass
 // casts a light shadow in its colour; the light it would gather is left
 // out.
@@ -308,6 +345,8 @@ struct Look {
     // same on both sides, and lets light straight through.
     eta: f32, thin: bool,
     matt: bool,
+    // The film: how strong, and its shift.
+    film: vec2f,
 }
 
 fn look(m: Mat, c: vec4f, front: bool, solid: bool) -> Look {
@@ -319,21 +358,38 @@ fn look(m: Mat, c: vec4f, front: bool, solid: bool) -> Look {
         // A solid's colour is met going in and coming out: half each.
         m.glass, select(c.rgb, sqrt(c.rgb), solid),
         select(1.0 / m.ior, m.ior, solid && !front), !solid,
-        false,
+        false, unpack2x16unorm(m.film),
     );
 }
 
 fn paper(c: vec3f) -> Look {
-    return Look(c, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, c, 1.0, true, true);
+    return Look(c, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, c, 1.0, true, true, vec2f(0.0));
 }
 
 fn schlick(f0: vec3f, c: f32) -> vec3f {
     return f0 + (1.0 - f0) * pow(clamp(1.0 - c, 0.0, 1.0), 5.0);
 }
 
-// How much is reflected at a cosine: Schlick's sum, or for glass the exact
-// one, which knows when none gets out.
+// How much of each colour a thin film reflects (as `film` in prism-doc's
+// material.rs).
+fn thin_film(c: f32, shift: f32) -> vec3f {
+    let inside = sqrt(max(1.0 - (1.0 - c * c) / 1.96, 0.0));
+    let way = 2.8 * (150.0 + 600.0 * shift) * inside;
+    return 0.5 - 0.5 * cos(2.0 * PI * way / vec3f(610.0, 540.0, 450.0));
+}
+
+// How much is reflected at a cosine, by the film as strong as it is.
 fn fresnel(k: Look, c: f32) -> vec3f {
+    let f = bare_fresnel(k, c);
+    if k.film.x == 0.0 { return f; }
+    let rim = pow(clamp(1.0 - c, 0.0, 1.0), 5.0);
+    let coloured = thin_film(c, k.film.y) * mix(0.35, 1.0, k.metal);
+    return mix(f, max(mix(coloured, vec3f(1.0), rim), f * (1.0 - k.metal)), k.film.x);
+}
+
+// Without a film: Schlick's sum, or for glass the exact one, which knows
+// when none gets out.
+fn bare_fresnel(k: Look, c: f32) -> vec3f {
     let metal = schlick(k.base, c);
     if k.glass == 0.0 { return mix(schlick(vec3f(k.f0), c), metal, k.metal); }
     let s2 = k.eta * k.eta * (1.0 - c * c);
@@ -819,9 +875,9 @@ fn path(o0: vec3f, d0: vec3f) -> vec3f {
             start = p - (min(dot(q0, n0), 0.0) * n0 * w.x
                 + min(dot(q1, n1), 0.0) * n1 * w.y
                 + min(dot(q2, n2), 0.0) * n2 * w.z);
-            if m.bump > 0.0 {
+            if m.bump > 0.0 || m.grain > 0.0 {
                 bumped = true;
-                n = normalize(n - slope(m, h, front));
+                n = lean(m, h, front, p, n);
             }
             // Never a normal that faces away from the eye.
             let away = dot(n, d);
@@ -1059,7 +1115,7 @@ fn look_through(o0: vec3f, d0: vec3f) -> Guide {
         let s = shades[h.tri];
         var n = normalize((s.n[0].xyz * (1.0 - h.u - h.v) + s.n[1].xyz * h.u + s.n[2].xyz * h.v)
             * select(-1.0, 1.0, front));
-        if m.bump > 0.0 { n = normalize(n - slope(m, h, front)); }
+        n = lean(m, h, front, p, n);
         let k = look(m, c, front, tri.solid == 1u);
         if k.alpha < CLEAR && k.glass > 0.5 {
             var l = d;

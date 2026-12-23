@@ -52,6 +52,22 @@ mod imp {
         None
     }
 
+    /// Ask for a set of swatches for the Paint window.
+    pub fn pick_swatches() -> Result<Option<Opened>, String> {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Prism swatches", &[crate::swatches::EXT])
+            .pick_file()
+        else {
+            return Ok(None);
+        };
+        crate::doc_files::open_path(&path.display().to_string()).map(Some)
+    }
+
+    /// Web only.
+    pub fn take_picked_swatches() -> Option<Result<Opened, String>> {
+        None
+    }
+
     /// Ask for a `.prism` file for the components library.
     pub fn pick_library() -> Result<Option<Opened>, String> {
         let Some(path) = rfd::FileDialog::new()
@@ -151,6 +167,7 @@ mod imp {
         static PICKED: RefCell<Option<Result<Opened, String>>> = const { RefCell::new(None) };
         static PICKED_IMAGE: RefCell<Option<Result<Opened, String>>> = const { RefCell::new(None) };
         static PICKED_LIBRARY: RefCell<Option<Result<Opened, String>>> = const { RefCell::new(None) };
+        static PICKED_SWATCHES: RefCell<Option<Result<Opened, String>>> = const { RefCell::new(None) };
         static DROPPED: RefCell<Option<Result<Opened, String>>> = const { RefCell::new(None) };
         static LISTENING: RefCell<bool> = const { RefCell::new(false) };
     }
@@ -184,6 +201,15 @@ mod imp {
 
     pub fn take_picked_image() -> Option<Result<Opened, String>> {
         PICKED_IMAGE.with(|p| p.borrow_mut().take())
+    }
+
+    /// A set of swatches; it comes later, through [`take_picked_swatches`].
+    pub fn pick_swatches() -> Result<Option<Opened>, String> {
+        pick_into(&[crate::swatches::EXT], &PICKED_SWATCHES)
+    }
+
+    pub fn take_picked_swatches() -> Option<Result<Opened, String>> {
+        PICKED_SWATCHES.with(|p| p.borrow_mut().take())
     }
 
     /// A `.prism` file for the library; it comes later, through

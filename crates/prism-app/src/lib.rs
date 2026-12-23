@@ -30,6 +30,7 @@ mod render_final;
 mod render_live;
 pub mod settings;
 mod storage;
+pub mod swatches;
 mod tabs;
 pub mod toolbars;
 mod transfer;

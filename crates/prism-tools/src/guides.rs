@@ -364,7 +364,7 @@ pub fn guide(tool: &str) -> Option<Guide> {
         s::PAINT => g(
             "Paint faces with the chosen material.",
             &[
-                "Pick a material in the Materials window, then click faces.",
+                "Pick a swatch in the Paint window, then click faces.",
                 "Alt samples the material under the cursor.",
             ],
         ),

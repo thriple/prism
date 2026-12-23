@@ -31,6 +31,10 @@ pub enum Brush {
     Material(MaterialId),
     /// A built-in colour (`PALETTE`), added to the document when first used.
     Palette(usize),
+    /// The material being made in the Paint window (the session's copy):
+    /// added to the document when it is painted with. Changing it leaves
+    /// what is already painted alone.
+    Mix,
 }
 
 impl Default for Brush {
@@ -109,6 +113,17 @@ impl Session {
     fn brush_look(&self) -> (String, Rgba) {
         match self.brush {
             Brush::Default => ("Default".to_owned(), self.style.face_front),
+            Brush::Mix => match &self.brush_copy {
+                Some(m) => {
+                    let image = m.texture.as_ref().and_then(|t| {
+                        let i = self.brush_images.iter().find(|i| i.id() == t.image)?;
+                        Some(Rgba(i.viewport()?.average))
+                    });
+                    let c = image.unwrap_or(Rgba(m.srgba()));
+                    (m.name.clone(), c.with_alpha(255))
+                }
+                None => ("Default".to_owned(), self.style.face_front),
+            },
             Brush::Palette(i) => {
                 let (name, c) = PALETTE[i % PALETTE.len()];
                 (name.to_owned(), Rgba::rgb(c[0], c[1], c[2]))
@@ -132,6 +147,31 @@ impl Session {
                 None => ("Default".to_owned(), self.style.face_front),
             },
         }
+    }
+
+    /// The material the Paint Bucket holds, while it is not one of the
+    /// document's: a mix, a built-in colour, or one that Undo took away.
+    pub fn mix(&self) -> Option<Material> {
+        match self.brush {
+            Brush::Default => None,
+            Brush::Palette(i) => {
+                let (name, c) = PALETTE[i % PALETTE.len()];
+                Some(Material::colour(name, c))
+            }
+            Brush::Mix => self.brush_copy.clone(),
+            Brush::Material(id) if self.doc.assembly().material(id).is_some() => None,
+            Brush::Material(_) => self.brush_copy.clone(),
+        }
+    }
+
+    /// Paint with `m` from now on; `images` are those it uses, if they may
+    /// be new (`None` keeps the ones given before).
+    pub fn set_mix(&mut self, m: Material, images: Option<Vec<prism_doc::Image>>) {
+        self.brush_copy = Some(m);
+        if let Some(i) = images {
+            self.brush_images = i;
+        }
+        self.set_brush(Brush::Mix);
     }
 
     pub(super) fn paint_hover(&mut self, s: DVec2, view: &View) {
@@ -270,6 +310,30 @@ impl Session {
                 Some(m) => self.adding(m.clone()),
                 None => (None, None),
             },
+            Brush::Mix => {
+                let Some(m) = &self.brush_copy else {
+                    return (None, None);
+                };
+                // The document may have given it a number after its name.
+                let (mats, _) = self.doc.assembly().materials();
+                let same = mats.iter().find(|(_, x)| {
+                    let mut x = (*x).clone();
+                    let named = x.name.starts_with(&m.name);
+                    x.name.clone_from(&m.name);
+                    named && x == *m
+                });
+                if let Some((id, _)) = same {
+                    return (None, Some(*id));
+                }
+                let (add, id) = self.adding(m.clone());
+                let mut commands: Vec<Command> = m
+                    .images()
+                    .filter_map(|id| self.brush_images.iter().find(|i| i.id() == *id))
+                    .map(|i| Command::AddImage { image: i.clone() })
+                    .collect();
+                commands.extend(add);
+                (Some(Command::Batch { commands }), id)
+            }
             Brush::Palette(i) => {
                 let (name, c) = PALETTE[i % PALETTE.len()];
                 self.adding(Material::colour(name, c))
@@ -361,8 +425,11 @@ impl Session {
             None => paint,
         };
         if self.run(c) {
-            // From now on the brush is the material just added.
-            if let Some(m) = material {
+            // From now on the brush is the material just added (a mix stays
+            // one, so changing it does not change what is painted).
+            if let Some(m) = material
+                && self.brush != Brush::Mix
+            {
                 self.take_brush(Brush::Material(m));
             }
         }

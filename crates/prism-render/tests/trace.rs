@@ -1107,3 +1107,86 @@ fn it_is_coarse_while_moving_and_full_at_rest() {
     // A move while at rest is coarse at once.
     assert_eq!(frame(0.3, true), (true, true, 1, W / 4));
 }
+
+/// A film gives a mirror the colours the sum says, seen from right above;
+/// over paint they are fainter, but there.
+#[test]
+fn a_thin_film_colours_what_is_reflected() {
+    let Some(g) = gpu() else { return };
+    let grey = Rgba::rgb(188, 188, 188);
+    let style = Style {
+        sky_top: grey,
+        sky_horizon: grey,
+        show_ground: false,
+        diffuse: 0.0,
+        ..Style::default()
+    };
+    let s = squares(&[(DVec3::ZERO, 5.0, 1.0, Rgba::rgb(60, 60, 60))]);
+    let c = looking_at(DVec3::ZERO, DVec3::new(0.0, -0.01, 8.0));
+    let seen = |metalness: f32, film: [f32; 2]| {
+        let look = Surface {
+            roughness: 0.1,
+            metalness,
+            film,
+            ..Default::default()
+        };
+        let px = shot(&g, &s, c, &style, look, 32);
+        let mut sum = [0.0; 3];
+        for y in H / 2 - 5..H / 2 + 5 {
+            for x in W / 2 - 5..W / 2 + 5 {
+                for (k, to) in sum.iter_mut().enumerate() {
+                    *to += f64::from(px[(y * W + x) as usize][k]) / 100.0;
+                }
+            }
+        }
+        sum
+    };
+    for shift in [0.1, 0.35, 0.6, 0.9] {
+        let want = prism_doc::material::film(1.0, shift);
+        for metalness in [1.0, 0.0] {
+            let got = seen(metalness, [1.0, shift]);
+            for (a, b) in [(0, 1), (1, 2), (0, 2)] {
+                if (want[a] - want[b]).abs() > 0.2 {
+                    let same = (want[a] > want[b]) == (got[a] > got[b] + 1.0);
+                    assert!(same, "{shift} {metalness}: {got:?} {want:?}");
+                }
+            }
+        }
+    }
+    let plain = seen(1.0, [0.0, 0.5]);
+    assert!((plain[0] - plain[2]).abs() < 3.0, "no film: {plain:?}");
+}
+
+/// Grain makes a face lit from the side uneven, and no brighter as a whole.
+#[test]
+fn grain_shows_in_light_from_the_side() {
+    let Some(g) = gpu() else { return };
+    let s = squares(&[(DVec3::ZERO, 2.0, 1.0, Rgba::rgb(200, 200, 200))]);
+    let c = looking_at(DVec3::ZERO, DVec3::new(0.0, -4.0, 4.0));
+    let style = Style {
+        light: [-1.0, 0.0, 0.6],
+        show_ground: false,
+        ..Style::default()
+    };
+    let spread = |grain: f32| {
+        let look = Surface {
+            roughness: 0.5,
+            grain,
+            ..Default::default()
+        };
+        let px = shot(&g, &s, c, &style, look, 64);
+        let (x, y) = (W / 2 - 15..W / 2 + 15, H / 2 - 15..H / 2 + 15);
+        let m = mean(&px, x.clone(), y.clone());
+        let mut sum = 0.0;
+        for j in y {
+            for i in x.clone() {
+                sum += (mean(&px, i..i + 1, j..j + 1) - m).powi(2);
+            }
+        }
+        (m, (sum / 900.0).sqrt())
+    };
+    let (smooth, even) = spread(0.0);
+    let (rough, uneven) = spread(0.3);
+    assert!(uneven > 3.0 * even + 2.0, "{uneven} {even}");
+    assert!((rough - smooth).abs() < 60.0, "{rough} {smooth}");
+}

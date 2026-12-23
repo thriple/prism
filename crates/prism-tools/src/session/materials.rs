@@ -1,9 +1,8 @@
 //! The Materials window's side of the session (Basic Materials 1c): the
-//! document's materials as rows, the window's requests (pick, new,
+//! document's materials as rows, the window's requests (pick, mix,
 //! duplicate, delete, purge, edit), what Entity Info says about materials,
 //! and Select > All with the Same Material.
 
-use prism_doc::material::PALETTE;
 use prism_doc::{Command, Image, Material, Texture};
 use prism_ops::Selection;
 use prism_topo::MaterialId;
@@ -46,8 +45,9 @@ pub struct TextureRow {
 pub enum MaterialOp {
     /// Paint with it: the Paint Bucket is chosen.
     Pick(Brush),
-    /// A new plain material (a colour from the palette), picked.
-    New,
+    /// Paint with this one, not yet in the document, and the images it
+    /// uses (`None`: the same as before). Leaves the tool as it is.
+    Mix(Material, Option<Vec<Image>>),
     Duplicate(MaterialId),
     /// Faces using it go back to Default.
     Delete(MaterialId),
@@ -221,17 +221,7 @@ impl Session {
                 self.set_brush(b);
                 return Some(PAINT);
             }
-            MaterialOp::New => {
-                // The palette colour after the ones already used.
-                let n = self.doc.assembly().materials().0.len();
-                let (name, c) = PALETTE[n % PALETTE.len()];
-                if self.run(Command::AddMaterial {
-                    material: Material::colour(name, c),
-                }) {
-                    self.set_brush(Brush::Material(next));
-                    return Some(PAINT);
-                }
-            }
+            MaterialOp::Mix(m, images) => self.set_mix(m, images),
             MaterialOp::Duplicate(id) => {
                 let m = self.doc.assembly().material(id).cloned()?;
                 if self.run(Command::AddMaterial { material: m }) {

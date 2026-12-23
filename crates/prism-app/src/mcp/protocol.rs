@@ -511,7 +511,10 @@ pub fn tools() -> Value {
                     "glow_colour": {"type": ["string", "null"], "description": "#rrggbb, or null for its own colour or image."},
                     "coat": {"type": "number", "description": "A clear shiny layer on top, 0 to 1."},
                     "coat_roughness": {"type": "number", "description": "0 to 1."},
-                    "bump": {"type": "number", "description": "Relief from its bump image, or its texture, 0 to 1."}
+                    "bump": {"type": "number", "description": "Relief from its bump image, or its texture, 0 to 1."},
+                    "grain": {"type": "number", "description": "Size of the grain in the surface, 0 (none), fine satin, to 1 (hammered); roughness makes it deeper."},
+                    "film": {"type": "number", "description": "A thin iridescent film, 0 to 1."},
+                    "film_shift": {"type": "number", "description": "Which colours the film gives, 0 to 1."}
                 },
                 "required": ["material"],
             },

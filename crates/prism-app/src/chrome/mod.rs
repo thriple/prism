@@ -3,6 +3,8 @@
 //! command search, the hotkeys window and the Planned Features window.
 
 mod arraying;
+mod ball;
+mod colours;
 mod components;
 mod deforming;
 mod drafting;
@@ -147,6 +149,9 @@ pub struct Chrome {
     /// Each texture image's picture in the Materials window (View &
     /// Materials Polish part 5).
     pub image_pictures: std::collections::BTreeMap<prism_doc::ImageId, egui::TextureHandle>,
+    /// The Paint window's swatches, and the balls it draws.
+    pub swatches: crate::swatches::Swatches,
+    balls: ball::Balls,
     /// The components library as last listed (brief 62 part C).
     pub library: crate::library::Library,
     /// The extra library folders (Preferences).
@@ -219,6 +224,7 @@ impl Chrome {
             .unwrap_or_else(|| Keymap::from_preset(Preset::SketchUp, &reg));
         let mut c = Self::with_keymap(platform, keymap);
         c.persist = true;
+        c.swatches = crate::swatches::Swatches::load();
         c.library_folders = crate::library::extra_folders();
         let mcp = storage::load_mcp()
             .and_then(|t| serde_json::from_str(&t).ok())
@@ -272,6 +278,8 @@ impl Chrome {
             component_pictures: Default::default(),
             style_pictures: Default::default(),
             image_pictures: Default::default(),
+            swatches: Default::default(),
+            balls: Default::default(),
             library: Default::default(),
             library_folders: Vec::new(),
             component_ops: Vec::new(),
@@ -345,6 +353,7 @@ impl Chrome {
     /// only gathered then).
     pub fn panels_open(&self) -> bool {
         self.panels.any_open()
+            || self.panels.materials
             || self.fillet_shown()
             || self.loft_shown()
             || self.shell_shown()
@@ -503,10 +512,9 @@ impl Chrome {
                 self.active_tool = id;
                 self.note = None;
                 // The Paint Bucket brings its Materials window (owner,
-                // 2026-11-12), unfolded.
+                // 2026-11-12).
                 if id == "tool.paint" {
                     self.panels.materials = true;
-                    self.panels.folded.remove("Materials");
                 }
                 // The lamps' tools bring the Lights window (brief 69).
                 if prism_tools::session::light_tool(id) {
@@ -868,6 +876,7 @@ impl Chrome {
         features::show(self, ctx);
         hotkeys::show(self, ctx);
         panels::show(self, ctx);
+        materials::show(self, ctx, layout.viewport);
         toolbar_list::show(self, ctx);
         updates::show(self, ctx);
         mcp_window::show(self, ctx);
@@ -1133,15 +1142,14 @@ mod tests {
     }
 
     /// Choosing the Paint Bucket opens the Materials window (owner,
-    /// 2026-11-12), unfolded if it was folded.
+    /// 2026-11-12).
     #[test]
     fn the_paint_bucket_opens_the_materials_window() {
         let mut c = chrome();
         assert!(!c.panels.materials);
-        c.panels.folded.insert("Materials");
         c.run("tool.paint", Source::Key);
         assert_eq!(c.active_tool, "tool.paint");
-        assert!(c.panels.materials && !c.panels.folded.contains("Materials"));
+        assert!(c.panels.materials && !c.side_open(), "it floats");
     }
 
     /// Solid > Validate and Heal opens the Solids window, unfolded

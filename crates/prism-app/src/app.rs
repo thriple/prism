@@ -489,6 +489,11 @@ impl App {
             if chrome.components.as_ref().is_some_and(|w| w.library) && !chrome.library.listed {
                 chrome.library.list();
             }
+            match crate::mesh_files::take_picked_swatches() {
+                Some(Ok(o)) => chrome.import_swatches(&o.bytes),
+                Some(Err(e)) => chrome.status_note(format!("Could not import: {e}")),
+                None => {}
+            }
             match crate::mesh_files::take_picked_library() {
                 Some(Ok(o)) => chrome.library.add_opened(&o.name, &o.bytes),
                 Some(Err(e)) => chrome.status_note(format!("Could not open: {e}")),
@@ -604,6 +609,7 @@ impl App {
                     render_next: chrome.render.next.as_ref().map(|(_, f)| f.clone()),
                     rendering: chrome.render.image.is_some(),
                     materials: s.material_rows(),
+                    mix: s.mix(),
                     purge: s.purge_counts(),
                     brush: s.brush(),
                     default_colour: s.style.face_front.0,
@@ -727,6 +733,35 @@ impl App {
                     crate::chrome::PanelOp::Light(op) => {
                         if let Some(why) = s.light_input(op) {
                             chrome.status_note(why.to_owned());
+                        }
+                    }
+                    crate::chrome::PanelOp::KeepSwatch(id, at) => {
+                        chrome.keep_swatch(s, id, at);
+                    }
+                    crate::chrome::PanelOp::ImportSwatches => {
+                        match crate::mesh_files::pick_swatches() {
+                            Ok(Some(o)) => chrome.import_swatches(&o.bytes),
+                            // On the web the file comes later.
+                            Ok(None) => {}
+                            Err(e) => chrome.status_note(format!("Could not import: {e}")),
+                        }
+                    }
+                    crate::chrome::PanelOp::ExportSwatches => {
+                        let text = chrome.swatches.text();
+                        let make = |n: &str| {
+                            vec![(
+                                format!("{n}.{}", crate::swatches::EXT),
+                                text.clone().into_bytes(),
+                            )]
+                        };
+                        match crate::mesh_files::save_all(
+                            "Prism Swatches",
+                            crate::swatches::EXT,
+                            &make,
+                        ) {
+                            Ok(Some(to)) => chrome.status_note(format!("Swatches saved to {to}")),
+                            Ok(None) => {}
+                            Err(e) => chrome.status_note(format!("Could not export: {e}")),
                         }
                     }
                     crate::chrome::PanelOp::LoadImage(to) => {

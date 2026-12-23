@@ -76,6 +76,18 @@ pub mod color {
         })
     }
 
+    /// The Paint window's section icons.
+    pub const PAINT_RED: Color32 = Color32::from_rgb(0xff, 0x6b, 0x6b);
+    pub const PAINT_YELLOW: Color32 = Color32::from_rgb(0xff, 0xd1, 0x5c);
+    pub const PAINT_GREEN: Color32 = Color32::from_rgb(0x5f, 0xd9, 0x8b);
+    pub const PAINT_BLUE: Color32 = Color32::from_rgb(0x6f, 0x9d, 0xff);
+    pub const PAINT_GOLD: Color32 = Color32::from_rgb(0xe8, 0xb4, 0x5a);
+    pub const PAINT_GLASS: Color32 = Color32::from_rgb(0x8f, 0xdc, 0xf2);
+    pub const PAINT_PINK: Color32 = Color32::from_rgb(0xff, 0x7a, 0xc6);
+    pub const PAINT_VIOLET: Color32 = Color32::from_rgb(0xa9, 0x8b, 0xff);
+    pub const PAINT_MINT: Color32 = Color32::from_rgb(0x5c, 0xe6, 0xcf);
+    pub const PAINT_LAMP: Color32 = Color32::from_rgb(0xff, 0xb3, 0x4d);
+
     /// A swatch's edge, and its ring when chosen (or hovered).
     pub fn swatch_edge() -> egui::Stroke {
         egui::Stroke::new(1.0, FLOAT_EDGE)
@@ -85,6 +97,11 @@ pub mod color {
             super::size::SWATCH_RING,
             if chosen { ACCENT } else { MUTED },
         )
+    }
+
+    /// The light ring round a small slider's handle.
+    pub fn handle_ring() -> egui::Stroke {
+        egui::Stroke::new(1.5, INK)
     }
 
     /// A tool cursor's outline, its white halo, and the pail's rim.
@@ -201,6 +218,8 @@ pub mod size {
     pub const SLIDER_RAIL: f32 = 14.0;
     pub const SLIDER_HANDLE: f32 = 30.0;
     pub const SLIDER_DIMPLE: f32 = 10.0;
+    pub const SLIDER_SMALL_HANDLE: f32 = 20.0;
+    pub const SLIDER_SMALL_RAIL: f32 = 10.0;
     pub const SELECT_WIDTH: f32 = 240.0;
     pub const LIST_GAP: f32 = 14.0;
     pub const LIST_PAD: f32 = 6.0;
@@ -346,6 +365,20 @@ pub mod size {
     /// A material's swatch in the Materials window, and its ring when chosen.
     pub const SWATCH: f32 = 30.0;
     pub const SWATCH_RING: f32 = 2.0;
+    pub const SWATCH_GAP: f32 = 7.0;
+    /// The Paint window: its width inside, the result's well and ball, a
+    /// slider row and its label and value, the page's least height, and the
+    /// section icons with the dot on those in use.
+    pub const PAINT_WIDTH: f32 = 340.0;
+    pub const PAINT_WELL: f32 = 88.0;
+    pub const PAINT_BALL: f32 = 74.0;
+    pub const PAINT_ROW: f32 = 28.0;
+    pub const PAINT_LABEL: f32 = 84.0;
+    pub const PAINT_VALUE: f32 = 40.0;
+    pub const PAINT_PAGE: f32 = 196.0;
+    pub const PAINT_TAB: f32 = 36.0;
+    pub const PAINT_ICON: f32 = 20.0;
+    pub const PAINT_DOT: f32 = 3.0;
     pub const SMALL_BUTTON_PAD: f32 = 12.0;
 }
 

@@ -532,6 +532,7 @@ fn gltf_carries_how_a_material_takes_light() {
         m.texture = None;
         let s = m.surface_mut();
         (s.glass, s.ior, s.coat, s.coat_roughness) = (0.75, 1.33, 0.5, 0.25);
+        (s.film, s.film_shift) = (0.5, 0.5);
         s.glow = 8.0;
     };
     let lamp = |m: &mut prism_doc::Material| {

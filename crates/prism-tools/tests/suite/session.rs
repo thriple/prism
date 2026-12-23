@@ -4152,16 +4152,29 @@ use prism_tools::session::{EntityInfo, MaterialOp};
 fn the_materials_window_makes_picks_edits_and_deletes_materials() {
     let mut d = Driver::empty();
     paint_box(&mut d);
-    // New: a palette colour, picked, with the Paint Bucket.
-    assert_eq!(d.s.material_op(MaterialOp::New), Some(PAINT));
+    // A mix is not in the document until it is painted with.
+    let red = prism_doc::Material::colour("Red", [200, 30, 30]);
+    assert_eq!(d.s.material_op(MaterialOp::Mix(red.clone(), None)), None);
+    assert!(d.s.material_rows().is_empty());
+    d.tool(PAINT);
+    let top = DVec3::new(1.0, 1.0, 2.0);
+    d.click(top);
     let rows = d.s.material_rows();
     assert_eq!(rows.len(), 1);
     let a = rows[0].id;
-    assert_eq!(d.s.brush(), Brush::Material(a));
-    assert!(!rows[0].used, "not painted yet");
-    // Paint the top with it: used now, listed first.
-    d.tool(PAINT);
-    d.click(DVec3::new(1.0, 1.0, 2.0));
+    assert_eq!((d.s.brush(), d.s.mix()), (Brush::Mix, Some(red)));
+    // Changed, it leaves what is painted alone, and takes a number after
+    // its name; painting again adds nothing.
+    let blue = prism_doc::Material::colour("Red", [30, 30, 200]);
+    d.s.material_op(MaterialOp::Mix(blue, None));
+    for side in [DVec3::new(1.0, 0.0, 1.0), DVec3::new(2.0, 1.0, 1.0)] {
+        d.click(side);
+    }
+    assert_eq!(d.s.material_rows().len(), 2);
+    assert_eq!(paint_of(&d, top).front, Some(a));
+    act(&mut d, "edit.undo");
+    act(&mut d, "edit.undo");
+    assert_eq!(d.s.material_rows().len(), 1);
     assert_eq!(d.s.material_op(MaterialOp::Duplicate(a)), Some(PAINT));
     let rows = d.s.material_rows();
     assert_eq!(rows.len(), 2);

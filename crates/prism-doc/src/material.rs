@@ -41,6 +41,44 @@ pub struct Principled {
     /// ([`BUMP_DEPTH`]).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub bump: f32,
+    /// The size of the grain in the surface, 0 (none) to 1 (hammered);
+    /// how deep it is follows the roughness ([`grain_size`]).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub grain: f32,
+    /// A thin film that colours its reflections by the angle: how strong,
+    /// and how far the colours are shifted round, 0 to 1 each.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub film: f32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub film_shift: f32,
+}
+
+/// How thick the film is at a shift, in nanometres.
+pub fn film_thickness(shift: f32) -> f32 {
+    150.0 + 600.0 * shift
+}
+
+/// The shift that makes a film this thick.
+pub fn film_shift(nanometres: f32) -> f32 {
+    ((nanometres - 150.0) / 600.0).clamp(0.0, 1.0)
+}
+
+/// The index of refraction of the film.
+pub const FILM_IOR: f32 = 1.4;
+
+/// How much red, green and blue a thin film reflects, seen at a cosine:
+/// light from its two sides meets in step or out of step.
+pub fn film(cosine: f32, shift: f32) -> [f32; 3] {
+    let inside = (1.0 - (1.0 - cosine * cosine) / (FILM_IOR * FILM_IOR))
+        .max(0.0)
+        .sqrt();
+    let way = 2.0 * FILM_IOR * film_thickness(shift) * inside;
+    [610.0, 540.0, 450.0].map(|wave| 0.5 - 0.5 * (std::f32::consts::TAU * way / wave).cos())
+}
+
+/// How wide the bumps of a grain are, in metres: 0.5 mm to 200 mm.
+pub fn grain_size(grain: f32) -> f32 {
+    0.0005 * 400f32.powf(grain.clamp(0.0, 1.0))
 }
 
 /// Window glass, and most clear plastics and varnishes.
@@ -75,6 +113,9 @@ impl Default for Principled {
             coat: 0.0,
             coat_roughness: 0.0,
             bump: 0.0,
+            grain: 0.0,
+            film: 0.0,
+            film_shift: 0.0,
         }
     }
 }

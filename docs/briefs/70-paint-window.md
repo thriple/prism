@@ -1,6 +1,6 @@
 # 70: Paint (the selection, and one window for materials)
 
-Status: **part 1 built (2026-12-23). Parts 2 to 5 are a proposal, waiting for the owner's yes.**
+Status: **built (2026-12-23), all five parts.** The owner said yes to the mockup and asked for colour in the section icons. What was decided along the way: DECISIONS #76.
 
 **Goal.** Paint what is selected in one click, and make colours, metal, glass, glow and iridescence in one small floating window whose swatches belong to the app.
 
@@ -16,9 +16,9 @@ Paint on a selection paints all of it. A colour selector with CMYK, RGB and HSB 
 
 ## Part 2: the window, colour and swatches
 - One floating window, **Paint**, in place of the Materials card. It stays open while painting (the kit's panel closes on a click outside; this one must not).
-- Always visible: the result as a larger swatch, and the swatches. Below them the kit's Dock Panel row of icons: Colour, Metal, Glass, Iridescent, Glow. The icons are pages of one material, not kinds, so they combine; a dot marks each one in use.
+- Always visible: the result as a larger swatch, and the swatches. Below them the kit's Dock Panel row of icons: Colour, Metal, Glass, Iridescent, Glow. The icons are in colour. They are pages of one material, not kinds, so they combine; a dot marks each one in use. A sixth, More, has opacity, clear coat, textures and bump.
 - Colour: CMYK, RGB or HSB sliders and a hex box. CMYK is the plain formula, not a print profile.
-- Swatches: today's colours to start with, saved in the app. Drag the result onto the row to add one, onto a swatch to replace it; right-click to edit, rename or delete. A swatch is a whole material. Painting copies it into the document, so changing a swatch later does not change what is painted.
+- Swatches: today's colours to start with, saved in the app. Drag the result onto the row to add one, onto a swatch to replace it; right-click to edit, replace, duplicate or delete (rename: edit it, change the name, Update Swatch). A swatch is a whole material. Painting copies it into the document, so changing a swatch later does not change what is painted.
 - Export and import a set as one file, images included. Import adds to the swatches.
 - The document's own materials, textures, opacity, clear coat and bump stay reachable in the same window.
 

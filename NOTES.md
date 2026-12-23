@@ -75,7 +75,7 @@ Things noticed while building that are outside the current chunk, defaults that 
 
 ## For the next Claude Code session (written 2026-11-05)
 
-**Now (2026-12-22):** Rendering, brief 69. Parts 1 to 4 and 5a to 5c (Render Settings, Render Image, Render in the viewport) are built; 5d (EXR, see-through background, passes, queue) is next: the slices are listed in the brief. Brief 70 (Paint): part 1, painting the selection, is built; the Paint window waits for the owner's yes. Cage & Subdivision parts 3 to 7 are paused.
+**Now (2026-12-22):** Rendering, brief 69. Parts 1 to 4 and 5a to 5c (Render Settings, Render Image, Render in the viewport) are built; 5d (EXR, see-through background, passes, queue) is next: the slices are listed in the brief. Brief 70 (Paint: the selection, and the Paint window) is built. Cage & Subdivision parts 3 to 7 are paused.
 
 **Start here (updated 2026-12-02):** read `docs/HANDOFF.md`, its first section: where the project is, what comes next, and how the owner works.
 
@@ -6245,3 +6245,14 @@ Built 2026-12-23. A click on a selected face or group paints all that is
 selected (`Command::PaintAll` for groups; `Session::paints_selection`
 decides). Left over: flat faces selected together but turned opposite ways
 get the paint on the same side (front or back), not each on the side seen.
+
+## Paint window (brief 70 parts 2 to 5, 2026-12-23)
+
+- `chrome/materials.rs` is the window, `chrome/ball.rs` draws the balls on the CPU (small pictures, kept until the material changes), `chrome/colours.rs` turns HSB, RGB, CMYK and hex into each other, `swatches.rs` keeps and reads the set (`swatches.json` in the settings folder; exported as `.swatches`, the same text, images included).
+- `Brush::Mix` in `prism-tools` is a material held by the session, not the document. Painting with it adds it, or re-uses one that is the same.
+- The balls are a likeness, not a render: one sky, one window, one lamp. Metal, glass, film, grain and glow can be told apart; the Render View has the last word.
+- Grain is a bump worked out from the point on the surface, so it needs no image and has no seams. It is in world size: a scaled group does not scale it.
+- Not in glTF: grain (there is no extension for it). The film is, as KHR_materials_iridescence.
+- The usual (not rendered) view shows neither grain nor film.
+- A mix cannot be given an image in the window: paint with it first, then pick it under In Model. New from Image makes one with an image at once.
+- Two names clashed in `trace.wgsl` and no test but the GPU ones can see that: run `cargo test -p prism-render --test trace` after any change there.

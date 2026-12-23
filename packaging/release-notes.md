@@ -1,3 +1,9 @@
+**New: the Paint window** (Paint Bucket, or Window > Paint and Materials). One small window that stays open while you paint. Mix a colour with HSB, RGB or CMYK sliders or a hex code, and see it on a lit ball. The icons add Metal, Glass, Iridescent and Glow to the same paint.
+
+**Your own swatches.** Drag the ball into the swatches to keep it, or onto one to replace it; right-click a swatch to edit, duplicate or delete it. They are kept in the app, for every file, and Export and Import move a set to another computer.
+
+**New in renders: grain and iridescence.** Grain size takes metal from fine satin to coarse hammered. Iridescent puts a thin shifting film, as on pearl, soap or a beetle, over paint, metal or glass.
+
 **Paint everything selected.** Select faces, a whole body, groups or components, then click any of them with the Paint Bucket: all of it takes the colour, in one undo step.
 
 **New: the Render View fills the viewport.** Switch it on with **Render** at the top right; its settings open beside it. Orbit, select and draw as usual: the picture is coarser while you move and sharpens when you stop. The bar at the bottom has the samples, Pause and Denoise.
@@ -14,7 +20,7 @@
 
 **New: sky images.** Light the scene with a panorama (HDR, EXR, PNG or JPEG), turn it, and show it behind the model or not. Dropping an HDR or EXR file on the window loads it.
 
-**New: glass, glow, clear coat and bump** (Window > Materials, seen in the Render View). Glass bends light, tints it, and frosts with roughness. Glowing faces light the scene, in their own colour, their image, or a colour you pick. Clear coat adds a lacquer layer. Bump gives relief from the texture or an image of its own. glTF export carries them all.
+**New: glass, glow, clear coat and bump** (in the Paint window, seen in the Render View). Glass bends light, tints it, and frosts with roughness. Glowing faces light the scene, in their own colour or their image. Clear coat adds a lacquer layer. Bump gives relief from the texture or an image of its own. glTF export carries them all.
 
 **Fixed:** Ctrl+Z and other Ctrl shortcuts work right after you use a slider or a button in a panel.
 

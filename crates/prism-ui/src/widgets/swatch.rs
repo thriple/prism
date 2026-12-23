@@ -40,3 +40,17 @@ fn ring(ui: &Ui, rect: egui::Rect, response: Response, chosen: bool) -> Response
     }
     response
 }
+
+/// A clickable round swatch (the picture has the ball), ringed when chosen.
+pub fn ball_swatch(ui: &mut Ui, picture: TextureId, chosen: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(size::SWATCH, size::SWATCH), Sense::click());
+    egui::Image::new((picture, rect.size())).paint_at(ui, rect);
+    if chosen || response.hovered() {
+        ui.painter().circle_stroke(
+            rect.center(),
+            rect.width() * 0.5 + size::SWATCH_RING * 0.5,
+            color::swatch_ring(chosen),
+        );
+    }
+    response
+}

@@ -64,6 +64,11 @@ pub enum PanelOp {
     /// The Materials window.
     Material(prism_tools::session::MaterialOp),
     LoadImage(ImageTo),
+    /// The Paint window: put a material of the document in the swatches
+    /// (in place of one), or import or export the set.
+    KeepSwatch(prism_topo::MaterialId, Option<usize>),
+    ImportSwatches,
+    ExportSwatches,
     /// Pick a tool.
     Tool(&'static str),
     /// The Lights window.
@@ -165,6 +170,8 @@ pub struct PanelData {
     /// The materials and images Purge Unused would remove.
     pub purge: (usize, usize),
     pub brush: prism_tools::session::Brush,
+    /// What the brush holds that the document does not have.
+    pub mix: Option<prism_doc::Material>,
     pub default_colour: [u8; 4],
     /// The Fillet window (while its tool is active).
     pub round: Option<prism_tools::session::RoundPanel>,
@@ -232,7 +239,7 @@ pub struct Panels {
     pub view: bool,
     /// The Materials window, and the chosen material's name being edited.
     pub materials: bool,
-    pub material_name: Option<(prism_topo::MaterialId, String)>,
+    pub paint: super::materials::Window,
     /// The Lights window, and the picked lamp's name and sizes being typed.
     pub lights: bool,
     /// Render Settings.
@@ -338,7 +345,6 @@ impl Panels {
             || self.health
             || self.solids
             || self.view
-            || self.materials
             || self.lights
             || self.render
             || self.align
@@ -356,11 +362,6 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
     };
     let data = chrome.panel_data.clone();
     let style_pictures = chrome.style_pictures.clone();
-    let image_pictures: std::collections::BTreeMap<_, _> = chrome
-        .image_pictures
-        .iter()
-        .map(|(k, t)| (k.clone(), t.id()))
-        .collect();
     let mut p = chrome.panels.clone();
     let mut prefs = chrome.prefs.clone();
     let mut ops = Vec::new();
@@ -416,7 +417,6 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) {
                     super::feel::card(ui, &mut p, &mut prefs);
                     super::inspector::card(ui, &mut p, &data, &mut ops);
                     info(ui, &mut p, &data, &mut ops);
-                    super::materials::card(ui, &mut p, &data, &image_pictures, &mut ops);
                     super::lights::card(ui, &mut p, &data, &mut ops);
                     super::render_settings::card(ui, &mut p, &data, &mut prefs, &mut ops);
                     outliner(ui, &mut p, &data, &mut ops);

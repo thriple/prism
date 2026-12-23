@@ -326,6 +326,9 @@ impl AppHost<'_> {
                 "coat": r.material.surface().coat,
                 "coat_roughness": r.material.surface().coat_roughness,
                 "bump": r.material.surface().bump,
+                "grain": r.material.surface().grain,
+                "film": r.material.surface().film,
+                "film_shift": r.material.surface().film_shift,
                 "bump_image": r.bump_image.map(|t| t.pixels),
                 "used": r.used,
                 // A textured material's colour above is its image's average.
@@ -1221,6 +1224,9 @@ impl AppHost<'_> {
             ("coat", &mut p.coat, 0.0, 1.0),
             ("coat_roughness", &mut p.coat_roughness, 0.0, 1.0),
             ("bump", &mut p.bump, 0.0, 1.0),
+            ("grain", &mut p.grain, 0.0, 1.0),
+            ("film", &mut p.film, 0.0, 1.0),
+            ("film_shift", &mut p.film_shift, 0.0, 1.0),
         ] {
             let Some(v) = args.get(key) else { continue };
             match v.as_f64() {
