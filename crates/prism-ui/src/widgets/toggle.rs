@@ -12,6 +12,7 @@ use crate::theme::{self, color, depth, motion, radius, size};
 pub struct SoftToggle<'a> {
     on: &'a mut bool,
     label: String,
+    small: bool,
 }
 
 impl<'a> SoftToggle<'a> {
@@ -19,7 +20,14 @@ impl<'a> SoftToggle<'a> {
         Self {
             on,
             label: label.into(),
+            small: false,
         }
+    }
+
+    /// The smaller switch of the top strip.
+    pub fn small(mut self) -> Self {
+        self.small = true;
+        self
     }
 }
 
@@ -28,7 +36,11 @@ impl Widget for SoftToggle<'_> {
         let galley = ui
             .painter()
             .layout_no_wrap(self.label.clone(), theme::body(), color::INK);
-        let [w, h] = size::TOGGLE;
+        let [w, h] = if self.small {
+            size::TOGGLE_SMALL
+        } else {
+            size::TOGGLE
+        };
         // No label, no gap: the switch alone (a narrow menu bar).
         let gap = if self.label.is_empty() {
             0.0

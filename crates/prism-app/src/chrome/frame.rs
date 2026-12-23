@@ -14,7 +14,7 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) -> Layout {
     let screen = ctx.viewport_rect();
     let g = size::GAP;
     let top = Rect::from_min_size(
-        screen.min + vec2(g, g),
+        screen.min + vec2(g, 0.0),
         vec2(screen.width() - 2.0 * g, size::TOP_BAR_HEIGHT),
     );
     let status = Rect::from_min_max(
@@ -23,12 +23,11 @@ pub(super) fn show(chrome: &mut Chrome, ctx: &Context) -> Layout {
     );
     // The top dock, under the menu bar: no space when it is empty.
     let top_h = dock::top_height(chrome, top.width());
-    let top_dock =
-        Rect::from_min_size(pos2(top.left(), top.bottom() + g), vec2(top.width(), top_h));
+    let top_dock = Rect::from_min_size(pos2(top.left(), top.bottom()), vec2(top.width(), top_h));
     let body_top = if top_h > 0.0 {
-        top_dock.bottom() + g
+        top_dock.bottom() + size::TOP_GAP
     } else {
-        top.bottom() + g
+        top.bottom()
     };
     let body_bottom = status.top();
     // The left rail: no space when it is empty either.
@@ -371,17 +370,6 @@ fn top_bar(chrome: &mut Chrome, ctx: &Context, rect: Rect) {
         .fixed_pos(rect.min)
         .show(ctx, |ui| {
             let (bar, _) = ui.allocate_exact_size(rect.size(), Sense::hover());
-            let mut shapes = Vec::new();
-            emboss::soft(
-                &mut shapes,
-                bar,
-                radius::CARD,
-                1.0,
-                depth::CARD,
-                color::SURFACE,
-            );
-            ui.painter().extend(shapes);
-
             // A narrow window (owner, 2026-12-03): first the corner
             // switches lose their labels, then the menu titles tighten, then
             // the app's name goes, and last the menus that still do not fit
@@ -592,7 +580,7 @@ fn corner_left(ui: &egui::Ui, bar: Rect, labels: bool) -> f32 {
         } else {
             0.0
         };
-        text + size::TOGGLE[0]
+        text + size::TOGGLE_SMALL[0]
     };
     bar.right()
         - size::TOP_BAR_PAD
@@ -619,7 +607,7 @@ fn soft_switch(
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), theme::body(), color::INK);
-    let [w, h] = size::TOGGLE;
+    let [w, h] = size::TOGGLE_SMALL;
     let width = if label.is_empty() {
         w
     } else {
@@ -628,7 +616,7 @@ fn soft_switch(
     let r = Rect::from_min_size(pos2(right - width, y - h * 0.5), vec2(width, h));
     let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(r));
     let resp = inner
-        .add(SoftToggle::new(&mut on, label))
+        .add(SoftToggle::new(&mut on, label).small())
         .on_hover_text(hover);
     if resp.changed() {
         chrome.run(id, super::Source::Menu);

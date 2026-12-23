@@ -1,3 +1,5 @@
+**More room for the model.** Tool buttons are smaller, and the bar around the menus, Effects and Record is gone, so the top and the left rail take much less space.
+
 **New: lights** (Render > Add Light, seen in the Render View). Add point, spot and area lamps: click what to light, then where the lamp goes. Drag a lamp or its target to move it. Render > Lights mixes the sky, the sun and every lamp, with brightness, colour, size and Solo.
 
 **New: sky images.** Light the scene with a panorama (HDR, EXR, PNG or JPEG), turn it, and show it behind the model or not. Dropping an HDR or EXR file on the window loads it.

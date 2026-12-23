@@ -41,7 +41,7 @@ In the kit, controls are one opaque raised material, and some parts (slider rail
 | aurora base / 1 to 5 | `#0d1030`, `#3f3cc0`, `#e0457a`, `#0aa3d6`, `#a177ff`, `#2fd4a0` | The aurora behind glass cutouts (`aurora.ts` in the kit). Not used for ordinary controls. |
 
 ## Tool icons (brief 61)
-- 24 by 24 units, 1.7 stroke, round caps and joins, drawn at 22 px on the dock. Written as small SVG snippets in `prism-app/src/actions/table.rs` (`ICONS`), drawn by `prism_ui::icon` (lines, plus filled shapes cut into triangles, so they stay sharp at any size).
+- 24 by 24 units, 1.7 stroke, round caps and joins, drawn at 18 px on the dock. Written as small SVG snippets in `prism-app/src/actions/table.rs` (`ICONS`), drawn by `prism_ui::icon` (lines, plus filled shapes cut into triangles, so they stay sharp at any size).
 - **Colour only on the dock.** Each toolset has one dominant colour (table below). Menus, context menus, command search and greyed-out buttons draw the same icons all in ink.
 - In a snippet, `stroke="t"` draws a line in the toolset's colour; no `stroke` is ink; `stroke="none"` leaves the outline out. `fill="t"` or `fill="ink"` fills the shape, faded by `fill-opacity` (about .2 to .35 for a body, 1 for a dot). `opacity` fades a line (hidden or "before" parts, dashed).
 - Draw and Camera colour the whole icon. Edit, Construct, Shapes, Copy & place, Solid and Fabricate draw the object in ink and the part the tool makes or changes in colour. Principal (Select, Erase, Paint) stays ink.
@@ -79,7 +79,7 @@ Every control has four shadows so it can animate smoothly between raised and pre
 ## Shapes and sizes
 - Dock buttons are 48 × 48 px with a 16 px corner radius. Menu bar buttons are 34 px tall with an 11 px radius. Menus have a 14 px radius, 6 px padding and a 212 px minimum width. Large cards and windows use a 24 px radius.
 - Grooves (dividers between button groups) are 4 px tall inset lines. Progress bars and slider tracks are inset wells.
-- Corners mix big and small radii for an asymmetric feel (the kit uses things like 14 / 14 / 14 / 4). Hit targets are at least 40 to 44 px, except in dense tool docks, where the prototype's 48 px buttons apply.
+- Corners mix big and small radii for an asymmetric feel (the kit uses things like 14 / 14 / 14 / 4). Hit targets are at least 40 to 44 px, except in dense tool docks, where buttons are 32 px (DECISIONS #71).
 - Spacing is generous. Nothing is flat or outlined: depth comes from the shadows.
 
 ## Motion

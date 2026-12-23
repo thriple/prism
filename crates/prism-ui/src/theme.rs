@@ -145,7 +145,7 @@ pub mod radius {
     /// Use for pills and circles: larger than any control is tall.
     pub const ROUND: f32 = 1000.0;
     /// Tool dock buttons, menu rows, the top bar and dialogs (prototype CSS).
-    pub const DOCK_BUTTON: f32 = 14.0;
+    pub const DOCK_BUTTON: f32 = 10.0;
     pub const MENU_ROW: f32 = 9.0;
     pub const MEASURE: f32 = 14.0;
     pub const PILL: f32 = 4.0;
@@ -193,6 +193,8 @@ pub mod size {
     pub const TOGGLE: [f32; 2] = [64.0, 34.0];
     /// The red dot by Record while it records (brief 60).
     pub const RECORD_DOT: f32 = 5.0;
+    /// The corner switches in the top strip.
+    pub const TOGGLE_SMALL: [f32; 2] = [44.0, 24.0];
     pub const TOGGLE_PAD: f32 = 4.0;
     pub const TOGGLE_DOT: f32 = 6.0;
     pub const SLIDER_WIDTH: f32 = 256.0;
@@ -254,7 +256,11 @@ pub mod size {
     // The app's frame, from the prototype's CSS.
     /// Space around and between the top bar, dock, viewport and status bar.
     pub const GAP: f32 = 16.0;
-    pub const TOP_BAR_HEIGHT: f32 = 52.0;
+    /// The strip at the very top with the menus and the corner switches: no
+    /// bar around it (owner, 2026-12-23: the top took too much room).
+    pub const TOP_BAR_HEIGHT: f32 = 40.0;
+    /// Under the top dock.
+    pub const TOP_GAP: f32 = 10.0;
     /// Document tabs under the menu bar: compact, so the viewport keeps
     /// its room (the owner's request).
     pub const TAB_HEIGHT: f32 = 22.0;
@@ -290,20 +296,20 @@ pub mod size {
     pub const DROP_STROKE: f32 = 1.0;
     pub const DROP_OUTSET: f32 = 2.0;
     pub const DROP_RADIUS: f32 = 4.0;
-    pub const MENU_BAR_BUTTON_HEIGHT: f32 = 34.0;
+    pub const MENU_BAR_BUTTON_HEIGHT: f32 = 28.0;
     pub const MENU_BAR_BUTTON_PAD: f32 = 12.0;
     pub const MENU_BAR_GAP: f32 = 2.0;
     /// Tool dock: two columns of square buttons.
-    pub const DOCK_BUTTON: f32 = 44.0;
-    pub const DOCK_GAP: f32 = 8.0;
-    pub const DOCK_PAD_X: f32 = 10.0;
-    pub const DOCK_PAD_Y: f32 = 14.0;
+    pub const DOCK_BUTTON: f32 = 32.0;
+    pub const DOCK_GAP: f32 = 5.0;
+    pub const DOCK_PAD_X: f32 = 8.0;
+    pub const DOCK_PAD_Y: f32 = 8.0;
     pub const DOCK_COLUMNS: usize = 2;
-    pub const DOCK_GROUP_GAP: f32 = 8.0;
-    pub const DOCK_ICON: f32 = 22.0;
-    pub const DOCK_DOT: f32 = 6.0;
-    pub const DOCK_DOT_INSET: f32 = 7.0;
-    pub const DOCK_HINT_INSET: [f32; 2] = [6.0, 3.0];
+    pub const DOCK_GROUP_GAP: f32 = 5.0;
+    pub const DOCK_ICON: f32 = 18.0;
+    pub const DOCK_DOT: f32 = 5.0;
+    pub const DOCK_DOT_INSET: f32 = 4.0;
+    pub const DOCK_HINT_INSET: [f32; 2] = [3.0, 1.0];
     /// The dock's scroll bar is thinner than its side padding, so it never
     /// pushes the buttons sideways or adds a horizontal scroll bar.
     pub const DOCK_SCROLL_BAR: f32 = 4.0;
@@ -374,7 +380,7 @@ pub mod depth {
     pub const BLUR_RAMP: f32 = 1.5;
 
     /// Tool dock buttons (prototype `.raised`: a = 5, hover 7, pressed b = 4).
-    pub const DOCK: f32 = 5.0;
+    pub const DOCK: f32 = 3.5;
     pub const DOCK_HOVER: f32 = 1.4;
     pub const DOCK_PRESSED: f32 = -0.8;
     /// Greyed dock buttons stay slightly raised (a = 2).

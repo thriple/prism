@@ -124,8 +124,7 @@ fn thickness(chrome: &Chrome, dock: Dock) -> usize {
 }
 
 /// The left rail's outer width for `cols` columns of buttons: the gaps
-/// between them and the side padding (two columns: the prototype's 116
-/// points).
+/// between them and the side padding (two columns: 85 points).
 pub fn width(cols: usize) -> f32 {
     let cols = cols as f32;
     2.0 * size::DOCK_PAD_X + cols * B + (cols - 1.0).max(0.0) * G
@@ -895,9 +894,8 @@ mod tests {
 
     #[test]
     fn two_columns_fit_with_room_for_the_scroll_bar() {
-        // 10 + 44 + 8 + 44 + 10, as the prototype's 116 px dock.
-        assert_eq!(width(2), 116.0);
-        assert_eq!(width(1), 64.0);
+        assert_eq!(width(2), 8.0 + 32.0 + 5.0 + 32.0 + 8.0);
+        assert_eq!(width(1), 48.0);
     }
 
     #[test]
@@ -915,9 +913,9 @@ mod tests {
         // Three buttons: one column, padding 4 and a grip.
         assert_eq!(
             float_size(3, 1),
-            vec2(4.0 + 44.0 + 4.0, 4.0 + 10.0 + 3.0 * 44.0 + 2.0 * 4.0 + 4.0)
+            vec2(4.0 + 32.0 + 4.0, 4.0 + 10.0 + 3.0 * 32.0 + 2.0 * 4.0 + 4.0)
         );
         // Eight buttons: two columns.
-        assert_eq!(float_size(8, 2).x, 4.0 + 2.0 * 44.0 + 4.0 + 4.0);
+        assert_eq!(float_size(8, 2).x, 4.0 + 2.0 * 32.0 + 4.0 + 4.0);
     }
 }
